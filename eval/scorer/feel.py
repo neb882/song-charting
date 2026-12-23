@@ -19,7 +19,7 @@ The pairing under every measure but F1@50: the audio's offset removed, then onse
   pads        drums. F1 over single hits: the paired onset holds the same pad with the same cymbal flag, both charts as
               heard (heard())
   cymbals     drums. Of the human's hi-hat (yellow), ride (blue) and crash (green) hits paired one cymbal to one, the
-              share on the same cymbal; none for a song with under 10 of that cymbal
+              share on the same cymbal; none for a chart with under 10 such pairs of that cymbal
   repeats     of the human's measures that are exactly the one before (eval/m8/lanes-drums/measure.py's definition: each
               chart on its own measure lines, a 1/48 grid), the share where the candidate's measure at that time repeats
               too; extra: the candidate's repeats where the human makes none
@@ -27,8 +27,10 @@ The pairing under every measure but F1@50: the audio's offset removed, then onse
               front (report.json's lead_in.pad_seconds, or --pad-seconds): the median, and the slope in ms a minute
 
 compare takes both arms' files for all songs; several files of one song and part in an arm are its seeds and are
-averaged. It prints the tables and, part by part, the verdict by RULE and GUARDS, over all songs and again without the
-songs flagged as contaminated (F3's exact_lane above 0.60 on guitar or bass).
+averaged; a measure one of them lacks is not compared on that song. It prints the tables and, part by part, the verdict
+by RULE and GUARDS over all songs and again without the songs flagged as contaminated (F3's exact_lane above 0.60 on guitar
+or bass): the last line, in bold, stands only where the two agree. A part missing in any chart gets no verdict; a song
+left out of an arm (its engine crashed) is named and left out of both.
 """
 import argparse
 import bisect
@@ -119,8 +121,7 @@ def cymbals(ro, co, pairs):
     for name, lane in CYMBALS.items():
         human = sum(lane in of(o) for o in ro)
         got = [of(co[j])[0] == lane for i, j in pairs if of(ro[i]) == [lane] and len(of(co[j])) == 1]
-        out[name] = {'kept': sum(got) / len(got) if got and human >= MIN_CYMBALS else None, 'n': len(got),
-                     'human': human}
+        out[name] = {'kept': sum(got) / len(got) if len(got) >= MIN_CYMBALS else None, 'n': len(got), 'human': human}
     return out
 
 
@@ -358,15 +359,14 @@ def load(files):
         for part, m in j['parts'].items():
             runs.setdefault((j['song'], part), []).append(m)
             if m['missing']:
-                warns.append('%s: %s is missing in the chart and scored 0' % (j['song'], part))
+                warns.append('%s: %s is missing in the chart: chart it, or leave the file out' % (j['song'], part))
     return runs, warns
 
 
 def values(ms, measure):
-    """The measure in each run (None where a run has none), and their mean."""
+    """The measure in each run (None where a run has none), and their mean, None unless every run has it."""
     v = [None if m['missing'] and measure not in ('f1_50', 'hand', 'pads', 'floor') else READ[measure](m) for m in ms]
-    some = [x for x in v if x is not None]
-    return v, float(np.mean(some)) if some else None
+    return v, None if None in v else float(np.mean(v))
 
 
 def compare(sc_files, f3_files):
@@ -399,20 +399,29 @@ def compare(sc_files, f3_files):
                     d[s][c] = b - a
                 cells.append('%s / %s (%s)' % (shown(a), shown(b), ' '.join(shown(x) for x in runs)))
             out.append('| %s%s | %s |' % (s, ' (flagged)' if s in flagged else '', ' | '.join(cells)))
+        gone = ['%s %s' % (arm, s) for s in songs for arm, runs in (('SC', sc), ('F3', f3))
+                if any(m['missing'] for m in runs[s, part])]
+        if gone:
+            out += ['', '%s: **NO VERDICT**, charts missing: %s' % (part, ', '.join(gone))]
+            continue
+        words = []
         for name, chosen in (('all songs', songs), ('without flagged songs', [s for s in songs if s not in flagged])):
             col = {c: [d[s][c] for s in chosen if c in d[s]] for c in COLUMNS[part]}
             decides, guards = RULE[part][0], GUARDS[part]
             word, broken = verdict(part, col)
-            gone = [sum(any(m['missing'] for m in arm[s, part]) for s in chosen) for arm in (sc, f3)]
-            out += ['', '%s, %s: **%s**. Broken guards: %s%s' % (
-                part, name, word, ', '.join(broken) or 'none',
-                '. MISSING charts scored 0: SC %d, F3 %d' % tuple(gone) if any(gone) else '')]
+            words.append(word)
+            blind = [g for g in guards if not col[g]]
+            out += ['', '%s, %s: %s. Broken guards: %s%s' % (
+                part, name, word, ', '.join(broken) or 'none', '. Not measured: ' + ', '.join(blind) if blind else '')]
             for c in [decides, *guards]:
                 ci, bs = interval(col[c]), bootstrap(col[c])
                 out.append('- %s (%s), F3 minus SC: %s' % (
                     c, 'decides' if c == decides else 'guard, not below %.2f' % guards[c],
                     'not measured' if not col[c] else 'mean %+.4f, %d songs, 95 %% t %s, bootstrap %s' % (
                         np.mean(col[c]), len(col[c]), *('[%+.4f, %+.4f]' % x if x else '-' for x in (ci, bs)))))
+        final = words[0] if words[0] == words[1] else (
+            'CANNOT TELL: the two readings differ (all songs: %s; without flagged songs: %s)' % tuple(words))
+        out += ['', '%s: **%s**' % (part, final)]
     return out
 
 

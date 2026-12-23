@@ -44,8 +44,8 @@ python eval/scorer/feel.py --ref REFS/<song>/ref --cand CHART_FOLDER --part guit
 python eval/scorer/feel.py compare --sc SC/*.json --f3 F3/*.json   # the tables, and a verdict part by part
 ```
 
-`compare` averages an arm's files of the same song and part (its seeds). A part the chart lacks scores 0, with a
-warning, so give `--part` for a folder that holds one part.
+`compare` averages an arm's files of the same song and part (its seeds). Give `--part` for a folder that holds one part:
+a part the chart lacks is marked missing, and `compare` gives that part no verdict until it is charted or left out.
 
 ## Golden charts (`golden.py`)
 

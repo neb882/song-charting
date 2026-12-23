@@ -102,13 +102,13 @@ def test_a_disco_flip_section_is_scored_as_heard():
 
 
 def test_cymbals_kept_by_hand():
-    ref = beats(*["y"] * 12, *["b"] * 10, *["g"] * 9)
+    ref = beats(*["y"] * 12, *["b"] * 10, *["g"] * 10)
     # hi-hats: 9 kept, 1 as a ride, 1 as a tom, 1 with a crash (the last two are not one cymbal to one)
-    # rides: 5 kept, 5 as crashes; crashes: all kept, but there are only 9
-    cand = beats(*["y"] * 9, "b", "Y", "yg", *["b"] * 5, *["g"] * 5, *["g"] * 9)
+    # rides: 5 kept, 5 as crashes; crashes: 9 kept, 1 as a tom, so only 9 are scored
+    cand = beats(*["y"] * 9, "b", "Y", "yg", *["b"] * 5, *["g"] * 5, *["g"] * 9, "G")
     assert score("drums", ref, cand)["cymbals"] == {
         "hihat": {"kept": 0.9, "n": 10, "human": 12}, "ride": {"kept": 0.5, "n": 10, "human": 10},
-        "crash": {"kept": None, "n": 9, "human": 9}}
+        "crash": {"kept": None, "n": 9, "human": 10}}
 
 
 def riff(*measures):
@@ -366,18 +366,40 @@ def test_compare_averages_the_seeds_and_reads_the_verdict_with_and_without_flagg
     assert "warning: f06 guitar is only in F3 and is left out" in out and "| f06" not in out
     assert "warning: f06 guitar has 1 of 2 runs in F3" in out
     assert "| f01 | 0.900 / 0.900 (0.900 0.900) | 0.500 / 0.600 (0.590 0.610) |" in out and "| f04 (flagged) |" in out
-    assert "guitar, all songs: **CANNOT TELL**. Broken guards: none\n" in out
-    assert "guitar, without flagged songs: **ADOPT F3**. Broken guards: none\n" in out
+    assert "guitar, all songs: CANNOT TELL. Broken guards: none\n" in out
+    assert "guitar, without flagged songs: ADOPT F3. Broken guards: none\n" in out
+    assert ("\nguitar: **CANNOT TELL: the two readings differ "
+            "(all songs: CANNOT TELL; without flagged songs: ADOPT F3)**") in out
     assert "- hand (decides), F3 minus SC: mean +0.1000, 3 songs, 95 % t [+0.0503, +0.1497]" in out
-    assert "MISSING" not in out
+    assert "NO VERDICT" not in out
 
 
-def test_compare_says_when_a_missing_chart_was_scored_0(tmp_path, capsys):
+def test_compare_gives_no_verdict_while_a_chart_is_missing(tmp_path, capsys):
     gone = {"missing": True, "f1_50": 0.0, "hand": {"f1": 0.0}, "floor": 0.0}
-    for k in (1, 2):
-        (tmp_path / f"sc{k}").write_text(json.dumps({"song": f"f0{k}", "warnings": [], "parts": {"guitar": gone}}))
-    f3 = [saved(tmp_path / f"f3{k}", f"f0{k}", 0.5) for k in (1, 2)]
-    F.main(["compare", "--sc", str(tmp_path / "sc1"), str(tmp_path / "sc2"), "--f3", *f3])
+    sc = [saved(tmp_path / f"sc{k}", f"f0{k}", 0.3) for k in (1, 2, 3)]
+    (tmp_path / "sc2").write_text(json.dumps({"song": "f02", "warnings": [], "parts": {"guitar": gone}}))
+    f3 = [saved(tmp_path / f"f3{k}", f"f0{k}", 0.5) for k in (1, 2, 3)]
+    F.main(["compare", "--sc", *sc, "--f3", *f3])
     out = capsys.readouterr().out
-    assert "guitar, all songs: **ADOPT F3**. Broken guards: none. MISSING charts scored 0: SC 2, F3 0\n" in out
-    assert "warning, SC: f01: guitar is missing in the chart and scored 0" in out
+    assert "\nguitar: **NO VERDICT**, charts missing: SC f02\n" in out and "ADOPT" not in out
+    assert "warning, SC: f02: guitar is missing in the chart" in out
+    F.main(["compare", "--sc", sc[0], sc[2], "--f3", *f3])   # the file left out: the song is out of both arms
+    out = capsys.readouterr().out
+    assert "warning: f02 guitar is only in F3 and is left out" in out and "\nguitar: **ADOPT F3**\n" in out
+
+
+def test_a_cymbal_counts_only_where_every_run_of_both_arms_has_it(tmp_path, capsys):
+    def drums(name, song, crash, ride):
+        m = {"missing": False, "f1_50": 0.9, "pads": {"f1": 0.9}, "repeats": {"kept": None, "human": 0, "extra": 0},
+             "cymbals": {"hihat": {"kept": 1.0}, "ride": {"kept": ride}, "crash": {"kept": crash}},
+             "lag": {"median_ms": 0.0, "slope_ms_per_min": 0.0}}
+        (tmp_path / name).write_text(json.dumps({"song": song, "warnings": [], "parts": {"drums": m}}))
+        return str(tmp_path / name)
+    sc = [drums(f"sc{k}", f"f0{k}", 0.5, None) for k in (1, 2, 3)]
+    # f03's second seed has too few crashes: the song's 0.0 in the first must not break the guard
+    f3 = [drums(f"f3{k}{s}", f"f0{k}", c, 0.1) for k, s, c in
+          ((1, 0, 0.5), (1, 1, 0.5), (2, 0, 0.5), (2, 1, 0.5), (3, 0, 0.0), (3, 1, None))]
+    F.main(["compare", "--sc", *sc, "--f3", *f3])
+    out = capsys.readouterr().out
+    assert "- crash kept (guard, not below -0.05), F3 minus SC: mean +0.0000, 2 songs" in out
+    assert "drums, all songs: CANNOT TELL. Broken guards: none. Not measured: ride kept\n" in out
