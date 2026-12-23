@@ -231,6 +231,16 @@ jobs:
           for t in s["tracks"]: print(f"  {t['instrument']} {t['difficulty']}: {len(t['notes'])} notes at {len({n['tick'] for n in t['notes']})} times")
           if not s["playable"] or len([t for t in s["tracks"] if t["notes"]]) != len(parts): sys.exit("not a playable chart with every part")
           EOF
+          cat > /c/sc-native/app/sampler.ps1 <<'EOF'
+          # The modules of our running processes, five times a second, until this is stopped: a check on the trace.
+          $seen = [Collections.Generic.HashSet[string]]::new()
+          while ($true) {
+            Get-Process node, python, ffmpeg -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:ROOT\*" } | ForEach-Object {
+              try { foreach ($m in $_.Modules) { if ($seen.Add($m.FileName)) { Add-Content "$env:DL\sampled.txt" $m.FileName -Encoding utf8 } } } catch { }
+            }
+            Start-Sleep -Milliseconds 200
+          }
+          EOF
           cat > /c/sc-native/app/signatures.ps1 <<'EOF'
           # Signatures of the files named in -List (one path a line): the unsigned ones, then a count for each signer.
           param([string]$List, [switch]$ShowAll)
@@ -248,7 +258,8 @@ jobs:
           "$(@($rows).Count) files, $($bad.Count) with no valid signature:"
           $bad | ForEach-Object { "  $($_.Status) | $($_.Signer) | $($_.Path)" }
           'files | status | signature | signer | key | root'
-          $rows | Group-Object Status, Type, Signer, Key, Root | Sort-Object Count -Descending | ForEach-Object { "  $($_.Count) | " + ($_.Name -replace ', ', ' | ') }
+          $rows | Group-Object Status, Type, Signer, Key, Root | Sort-Object Count -Descending | ForEach-Object { $g = $_.Group[0]; "  $($_.Count) | $($g.Status) | $($g.Type) | $($g.Signer) | $($g.Key) | $($g.Root)" }
+          'outside Windows, signed only by a Windows catalog:'; $rows | Where-Object { $_.Type -eq 'Catalog' -and $_.Path -notlike "$env:SystemRoot\*" } | ForEach-Object { "  $($_.Path)" }
           if ($ShowAll) { 'each file outside Windows:'; $rows | Where-Object Path -notlike "$env:SystemRoot\*" | ForEach-Object { "  $($_.Status) | $($_.Signer) | $($_.Path)" } }
           EOF
 
@@ -317,15 +328,7 @@ jobs:
       - name: Chart the clip, recording each file loaded
         run: |
           logman start sc-images -p Microsoft-Windows-Kernel-Process 0x50 5 -o "$env:DL\images.etl" -ets
-          $sampler = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', {
-            $seen = [Collections.Generic.HashSet[string]]::new()
-            while ($true) {
-              Get-Process node, python, ffmpeg -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:ROOT\*" } | ForEach-Object {
-                try { foreach ($m in $_.Modules) { if ($seen.Add($m.FileName)) { Add-Content "$env:DL\sampled.txt" $m.FileName -Encoding utf8 } } } catch { }
-              }
-              Start-Sleep -Milliseconds 200
-            }
-          }.ToString()
+          $sampler = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', "$env:ROOT\app\sampler.ps1"
           $path = $env:PATH; $env:PATH = "$env:ROOT\py;$env:ROOT\py\Library\bin;$env:SystemRoot\System32;$env:SystemRoot"
           & "$env:ROOT\py\python.exe" "$env:ROOT\app\make_clip.py" "$env:DL\clip.wav" 30
           & "$env:ROOT\py\python.exe" "$env:ROOT\app\chart.py" $env:ROOT "$env:DL\clip.wav" "$env:ROOT\work" drums bass guitar
@@ -374,12 +377,49 @@ jobs:
           'on disk:'; foreach ($d in 'node', 'py', 'engine', 'engine\node_modules', 'engine\node_modules\onnxruntime-node', 'engine\node_modules\onnxruntime-node\bin\napi-v6\win32\x64', 'scan-chart', 'models', 'work') { MB "$env:ROOT\$d" }
           MB $env:ROOT
 
+      - name: Windows' own Smart App Control rules, in audit mode, by signature alone
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: powershell
+        run: |
+          # The example policy that comes with Windows, without the cloud's reputation and only logging: from here on the
+          # kernel logs an event 3076 for each file these rules would block.
+          $src = "$env:SystemRoot\schemas\CodeIntegrity\ExamplePolicies\SmartAppControl.xml"; $xml = "$env:DL\sac.xml"
+          Get-ChildItem (Split-Path $src) | ForEach-Object Name
+          [xml]$p = Get-Content $src -Raw
+          'its options:'; $p.SiPolicy.Rules.Rule | ForEach-Object { "  $($_.Option)" }
+          foreach ($o in @($p.SiPolicy.Rules.Rule)) { if ($o.Option -in 'Enabled:Intelligent Security Graph Authorization', 'Enabled:Conditional Windows Lockdown Policy') { [void]$p.SiPolicy.Rules.RemoveChild($o) } }
+          $p.Save($xml)
+          Set-RuleOption -FilePath $xml -Option 3
+          Set-CIPolicyIdInfo -FilePath $xml -PolicyName 'SAC by signature, audit' -ResetPolicyID
+          [xml]$p = Get-Content $xml -Raw
+          'the options used:'; $p.SiPolicy.Rules.Rule | ForEach-Object { "  $($_.Option)" }
+          $cip = "$env:DL\$($p.SiPolicy.PolicyID).cip"
+          ConvertFrom-CIPolicy -XmlFilePath $xml -BinaryFilePath $cip
+          CiTool.exe --update-policy $cip -json
+          (CiTool.exe --list-policies -json | ConvertFrom-Json).Policies | Where-Object IsEnforced | ForEach-Object { "  $($_.FriendlyName) $($_.PolicyID)" }
+
       - name: The same folder under a path with a space and a non-ASCII letter
+        if: ${{ !cancelled() }}
         run: |
           $new = 'C:\Test für Musik\sc native'
           New-Item -ItemType Directory (Split-Path $new) | Out-Null
           Move-Item $env:ROOT $new
           Move-Item "$env:DL\clip.wav" 'C:\Test für Musik\clip é.wav'
           $env:PATH = "$new\py;$new\py\Library\bin;$env:SystemRoot\System32;$env:SystemRoot"; $env:PYTHONIOENCODING = 'utf-8'
-          & "$new\py\python.exe" "$new\app\chart.py" $new 'C:\Test für Musik\clip é.wav' "$new\work 2" drums
+          & "$new\py\python.exe" "$new\app\chart.py" $new 'C:\Test für Musik\clip é.wav' "$new\work 2" drums bass guitar
           exit $LASTEXITCODE
+
+      - name: What those rules would have blocked
+        if: ${{ !cancelled() }}
+        run: |
+          # Two controls that must be in the list: an unsigned program, and a signed module with one byte changed.
+          $new = 'C:\Test für Musik\sc native'
+          Start-Process "$new\py\Library\lib\nmake\x86_64-w64-mingw32-nmakehlp.exe" -Wait -WindowStyle Hidden
+          & "$new\py\python.exe" -c "import ctypes, sys; b = bytearray(open(sys.argv[1], 'rb').read()); b[0x50] ^= 1; open(sys.argv[2], 'wb').write(b); ctypes.WinDLL(sys.argv[2])" "$new\py\DLLs\_queue.pyd" "$env:DL\control.dll"
+          Start-Sleep 3
+          $n = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = 3076, 3077 } -ErrorAction SilentlyContinue | ForEach-Object {
+            $x = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $x[$_.Name] = $_.'#text' }
+            [pscustomobject]@{ Id = $_.Id; File = $x['File Name']; By = $x['Process Name'] }
+          }
+          "$(@($n).Count) events:"; $n | Group-Object Id, File, By | ForEach-Object { "  $($_.Count) | $($_.Name)" }
