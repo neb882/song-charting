@@ -1,0 +1,385 @@
+# A trial, on the branch win-native only: does charting run on Windows without WSL, using only files signed by their
+# makers? Everything goes into one empty folder: Node from nodejs.org, the engine (autochart) with its own lock and
+# weights, and Python, NumPy, SoundFile and ffmpeg from Anaconda's main channel. The clip is made by code. The run then
+# lists each program file those processes really loaded, with its signature.
+name: win-native
+
+on:
+  push:
+    branches: [win-native]
+
+permissions:
+  contents: read
+
+env:
+  ROOT: C:\sc-native
+  DL: C:\sc-dl
+  NODE_VERSION: 24.24.0
+  NODE_SHA256: 97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc
+
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: dvar0/autochart
+          ref: ced7d2aa2e259afe7066792d9693fb4859a5e28e
+          path: autochart
+          persist-credentials: false
+
+      - name: The machine
+        run: |
+          $cs = Get-CimInstance Win32_ComputerSystem; $os = Get-CimInstance Win32_OperatingSystem
+          "$($os.Caption), build $($os.BuildNumber); $($cs.NumberOfLogicalProcessors) logical cores; $([math]::Round($cs.TotalPhysicalMemory/1GB,1)) GB of memory"
+          (Get-CimInstance Win32_Processor).Name
+          & "$env:SystemRoot\System32\tar.exe" --version
+          New-Item -ItemType Directory $env:ROOT, $env:DL, "$env:ROOT\app", "$env:ROOT\py" | Out-Null
+
+      - name: Write the scripts
+        shell: bash
+        run: |
+          cat > /c/sc-native/app/packages.txt <<'EOF'
+          win-64/aom-3.14.0-h1653897_0.conda 178e85ee8e5484d72da8d9c625b85502382a76dac658efe2ba76cb3593dc3ccc
+          win-64/blas-1.0-openblas.conda 129a39b841a67da24e5d48ad965979838709f1a6b47eb2be2effbd55230673d3
+          win-64/bzip2-1.0.8-h2bbff1b_6.conda 4e30c9bfd4501555b0859c863e95ea044290babf3bf190b9d4fb38b06cf15c3c
+          noarch/ca-certificates-2026.12.3-h382c6e5_0.conda ad1a1f7e1a2021603c1c03d3a6dfaf1101124a673629332578fd69e420212676
+          win-64/cairo-1.18.6-h5c4e243_0.conda f7efcc25b6c8a419492f3dae1c750b4beb105917208a548831c78368b1b43695
+          win-64/cffi-2.1.1-py313h1c6eee0_0.conda 524edb2d9000623e0b258691254e36993da0f4cbf6c127cb991c97d697225271
+          win-64/dav1d-1.5.3-h4375697_1.conda d9a3d9610528b9c748789f0f73cd4fbc97c5df4793609eab8bb13a74cd1d4984
+          win-64/ffmpeg-8.1.2-hb9ab60f_2.conda 71042fb7ee46aec515d28f3f7fe8e092793803bf9a289ede92f3d5414e9bfbd3
+          win-64/fontconfig-2.18.2-h1abe22e_1.conda 4e7b3d63156fbaa23571e37dfe38fb16d52c7a5fb26c56f7e9d6b14ceed05650
+          win-64/freeglut-3.8.0-hfcef157_0.conda b3a557287c83187020b4adb1b199549adf2fcd133706172423106c6cf5458077
+          win-64/freetype-2.14.3-he7b5929_0.conda 6bb2f2d32418ee9ef1dc1f296b776ae04cf3585f79603c8864997950dd60685e
+          win-64/fribidi-1.0.16-h5da207d_1.conda b859089f0dd6ff76d68b505f0217d709c931ab5ec53aa3a198a63fbec1cdbd77
+          win-64/gdk-pixbuf-2.44.8-h735be92_0.conda 1d0d8bec860afbe1cde1ad8b03c535b142709209ebb13b665b575c0fe664fb84
+          win-64/glslang-15.3.0-h24d2405_1.conda 8274b6adc101b10bf322d2e5f9fc45710d568c883e7c76d57b856481df49dab5
+          win-64/graphite2-1.3.15-h781baf4_0.conda 7687dd07daed644db4a9cb521bf37ca7bd54c60ba1e526905e4028392a8717d6
+          win-64/gtest-1.18.0-h5f2e30a_0.conda 09942b0a8286ed610ce7932cf31bbc985eafc5fcc332643e36550d8581015eec
+          win-64/harfbuzz-12.3.0-h807c389_2.conda 4fba3b61a031df075042274cf72e19c67d3675eda04dca89ede408824530fc4d
+          win-64/icu-78.3-ha03e165_1.conda 8d298a06f4c3f93b2a2bb94cf7a1fa8f946b4f77e7ce8201be2a4e2018281589
+          win-64/lame-3.100-hbe34c35_2.conda 8fc9d497b59395c6b35b761dafe243fd75e3889143c8ff8201ada912415eab6e
+          win-64/lcms2-2.19.1-h5da84a9_1.conda fabde33712b6bd6cb7cff54c3254515b31393663251149cfa7cde87c31d19fcf
+          win-64/lerc-4.1.0-hac13702_2.conda 1188beb7e7baecc27f5260d5547df4f2cdce8f0b2dbecb7f2a1803a49c47a059
+          win-64/libdeflate-1.26-he974f32_0.conda 445fc1693759df37d97775b8bb1237e82e0026875d84fa9a2e6102d6bb6cf048
+          win-64/libexpat-2.10.0-hd7fb8db_0.conda aed34f647116abad1bd3e5d49c542efa0a43c3be0468aa9e72eea06693299844
+          win-64/libffi-3.4.8-h42d73b9_3.conda 52fa61549a14619aa53c0ae875f6d969fd97c92edffce64bfd7277e2557a726e
+          win-64/libflac-1.5.0-hab14c83_1.conda c6f9eeda7000e1dc8352bfe5d81c884fa68f686fe8f34c745c7d5a63a0bae030
+          win-64/libglib-2.88.3-h4dc0f17_2.conda 2077f5a1f6132e94045d26f03250d76d567774d1809719fec374a235ee0e5724
+          win-64/libiconv-1.18-hc89ec93_0.conda 73e19e873fad84ca239ccfd53a51830a8004a14b388a9d30a8c09ce3b8b386a2
+          win-64/libjpeg-turbo-3.1.3-h02ab6af_0.conda 9a2035766c9676bf758f838845eace7c6bdac9a33df0c8b68bceadc0ad0e0e32
+          win-64/libmpdec-4.0.1-h1c6eee0_0.conda 4e89181b2d9ec67a855517ff35c6901d649829a31ac9c366c5277bd56563fe50
+          win-64/libogg-1.3.5-hba34975_2.conda fce2ae2e65c379dafff26b80d0a09f09aada5c22db78c61c5561e33a7cb96955
+          win-64/libopenblas-0.3.34-h9d64744_0.conda fd53525f2ddb4b43c940973b000cd4c4991c3fa1685487671fb5df7c6de2bf9d
+          win-64/libopenjpeg-2.5.4-h1c6eee0_3.conda 48315f2440723b6b1ab761ccd0a1039f349336b3243115e86d36539e58c0b665
+          win-64/libopus-1.6.1-h1697a94_1.conda a28bf37044d750231cb909f364f4eab7a84084dee2f5078e94aeaeeb64ee34c9
+          win-64/libpng-1.6.56-h2854ad3_0.conda 2e312c63244cb54410ce0f356120ed40778cd6fc59769535a74de52b66f2be3d
+          win-64/librsvg-2.62.1-ha8335a1_1.conda 01f290a0b5287d29a90ce4c6f669c57f23b1440ef4f7bc7a12aa92ff62415acd
+          win-64/libsndfile-1.2.2-h95aeb3a_1.conda 1dc9587569b4b4955d3d83093bf46b4398a4c40dd26619e46f768a245019543f
+          win-64/libtheora-1.2.0-habf309d_1.conda 0fa26d17bef0c5626f27ad1918f78256894e9b24f7570dd537f5e2628964aa31
+          win-64/libtiff-4.7.2-h3f75659_1.conda 65ef7eceab8f50d8d4755ef49f740d94aca4d1f8cf5b1b98f7d6dc3265db8f02
+          win-64/libvorbis-1.3.7-he912a1a_1.conda 1e2cb3be47caed72ebedbfd4baedff0136340ab365f82315fc1eacaf58760abb
+          win-64/libwebp-base-1.6.0-hbf3958f_0.conda 84fa8061f0dbf3ec512beda59c3c090187543e67c654662e37577a10ef812934
+          win-64/libxml2-2.15.4-h39d8ac2_0.conda a7a26571ccb701ac18b6ad28a21074de0bb9f7460e8afec2890ea4a5355c250c
+          win-64/libzlib-1.3.2-h1c6eee0_0.conda ee9ff49405717b96ec8d9b586beaaf96b741ffc4d37df6623f1d599ab8bdbb14
+          win-64/lz4-c-1.9.4-h1c6eee0_5.conda 90ce16a742f607e090e7c96bd42f6a0e0217c42dab961b023d127069a4b70bfa
+          win-64/mpg123-1.33.7-h471fb57_0.conda bf0689313413e546ff61f35fd51d92dc67000899b54b598f8303d9abb1660584
+          win-64/numpy-2.5.5-py313h97159ae_0.conda d064cada407ad4123df130120593ce5373d37b2f895ec0893dff46122ddd8d69
+          win-64/numpy-base-2.5.5-py313h5fb7a88_0.conda 8d47f6f95a011dd4ab76c38cf4124c388027e5ff58096936515b45fef9a7c56c
+          win-64/openh264-2.6.0-hfbc89d2_1.conda f8160b279e8206a6e0c7ed74f74a796aebab0c248400cadfb62f8420693e683a
+          win-64/openjpeg-2.5.4-h98153a0_3.conda a35e8048be0ec3b8254946195112a2aab7b18c87adf34ccd910ee1ff8da801ae
+          win-64/openssl-3.5.10-hbb43b14_0.conda eaed11c095bee73e2a7bd5a0fb81393618d136d3e743dea5bf8b793b0366b3f9
+          win-64/pango-1.58.2-h98158a7_0.conda 5c8aad63735f9c135ef45fe936d98c9da98c0f98b8c9dda0a0f7db33196cedf1
+          win-64/pcre2-10.49-hc0f87b2_0.conda 4a66a86f7e5d69df1c7b9eb8f5d6fb24e4197def0277111576359f962928f610
+          win-64/pixman-0.46.4-h0701eb8_1.conda 7bc957aabb82bc101129fe84a7132738661d09b1db35b29670b3cffcca5e7867
+          win-64/pycparser-3.12-py313haa95532_0.conda a48a1cef0b7cb044ca9db15a36b52480c59ae028b2ce7354d0ce85ce94ed37fa
+          win-64/pysoundfile-0.13.1-py313haa95532_0.conda 3a3de89ca26755b49a50431af379e714aaae8d4c57eaed6c5abb9509bcb34422
+          win-64/python-3.13.18-h2e1fde4_100_cp313.conda 420254ff7ff353f72b4d8e59766b020ea3845818a279b32a8384d62c296c4ca1
+          win-64/python_abi-3.13-5_cp313.conda e7f20986020710b7b531f2febe61dab3e42f580f6a596e47cbb585156626f38b
+          win-64/shaderc-2025.5-h38ea4ca_2.conda 2fe20567c93ae4c36727be72ddf111ae811d94b3b38b42eab7158340498d3748
+          win-64/spirv-tools-2026.4-h169ad4e_0.conda 66c4d185268243d3daaedfff1d7f05d67da1379c098399ebc038b29a2cf8cf91
+          win-64/sqlite-3.54.1-hee5a0db_0.conda ad16ab11e8ad65c402e5bf844d7b3517e50ec659a816754f1f3582fd65c3df28
+          win-64/svt-av1-3.1.2-hd7fb8db_1.conda f204afb520040abf3dc87eb645da9be719fbf42bc62dfe35ab5ed328009e02d1
+          win-64/tk-8.6.15-hf199647_0.conda 2f7e9d06b513bcabce6d9ae195e45ccf94fd249edfefc591a5430a9f6f92a7fa
+          noarch/tzdata-2026c-he532380_0.conda 52adc4b0a9cce2ffb8ad319d54b7c940ae7961f7caf7ce6851eec4b3f542c368
+          win-64/ucrt-10.0.22621.0-haa95532_0.conda 9dfca4fb23f20e62a48b9c52e2fdf4d0d34bb31eb6a930c2195fcd10651b3cc3
+          win-64/vc-14.3-h2df5915_12.conda 81f68bd3f7e74032547fc3c2b1d7d914b2688cc11f2470625c5c65d49d1474bd
+          win-64/vc14_runtime-14.44.35208-h4927774_12.conda 492ba65a50d99120e047469057f5eaddd3043cf17a18761653d1b3ae5d9d6c84
+          win-64/vs2015_runtime-14.44.35208-ha6b5a95_12.conda 5b484a4b7df0133f60fd9e12dcf1926f868eaa34a2c3ddad8475169a1a99d9fa
+          win-64/xz-5.8.4-hb851c79_0.conda 786d5df4b6f0097eeef2c07c642119a80b8b97ed062fd956707d2810bd15428a
+          win-64/zlib-1.3.2-h1c6eee0_0.conda 538f7c9b5ed6fa388c51bd499c736fd474826bcd7f2908456e9d2050b486e476
+          win-64/zstd-1.5.7-h56299aa_0.conda c822ed29c20166934ef9c9e29b863bc382b2c3c602ac1f3a62e9af2c0495a74c
+          EOF
+          cat > /c/sc-native/app/settings.mjs <<'EOF'
+          // The generation payload the engine's own app builds for a part at its defaults, with seed 1.
+          import fs from "fs";
+          import { pathToFileURL } from "url";
+          const [app, part] = process.argv.slice(2);
+          const S = await import(pathToFileURL(`${app}/src/data/generationSettings.js`));
+          const manifest = JSON.parse(fs.readFileSync(`${app}/engine/manifest.json`, "utf8"));
+          const generator = manifest.generators.find((g) => g.id === `autochart.fretformer.v3-${part}-onnx`);
+          const controls = { ...S.DEFAULT_GENERATION_CONTROLS, seedMode: "fixed", seed: "1" };
+          const generation = S.buildGenerationSettings({ generatorId: generator.id, controls, generator, part });
+          console.log(JSON.stringify({ generator, generation, engineVersion: manifest.engineVersion }));
+          EOF
+          cat > /c/sc-native/app/weights.py <<'EOF'
+          """The weights the three parts need, from the engine's own catalog, each checked by size and SHA-256."""
+          import hashlib, json, os, shutil, subprocess, sys
+          root = sys.argv[1]
+          cat = json.load(open(f"{root}/engine/engine/catalog.json", encoding="utf-8"))
+          want = ("melsplit-1", "mel-80-1", "md-beat-1", "f3-guitar-1", "f3-drums-1", "f3-bass-1")
+          total = bad = 0
+          for c in (c for c in cat["components"] if c["id"] in want):
+              repo = cat["repos"][c["repo"]]
+              for f in c["files"]:
+                  dst = f"{root}/models/{f['path']}"
+                  os.makedirs(os.path.dirname(dst), exist_ok=True)
+                  if f["source"] == "bundled-license":
+                      shutil.copyfile(f"{root}/engine/engine/{f['path']}", dst)
+                  elif not os.path.exists(dst):
+                      url = f"https://huggingface.co/{repo['hub']}/resolve/{repo['revision']}/{f.get('remotePath', f['path'])}"
+                      subprocess.run(["curl.exe", "-fsSL", "--retry", "4", "-o", dst, url], check=True)
+                  with open(dst, "rb") as h:
+                      ok = hashlib.file_digest(h, "sha256").hexdigest() == f["sha256"] and os.path.getsize(dst) == f["size"]
+                  total += f["size"]; bad += not ok
+                  print("ok " if ok else "BAD", c["id"], f["path"], f["size"])
+          print(f"weights: {total / 1e6:.0f} MB, {bad} bad")
+          sys.exit(bool(bad))
+          EOF
+          cat > /c/sc-native/app/chart.py <<'EOF'
+          """chart.py ROOT CLIP WORK PART...: one engine process a part on the CPU, then one song folder, then scan-chart."""
+          import ctypes, hashlib, json, os, re, shutil, subprocess, sys, time, uuid
+          from ctypes import wintypes
+          import numpy as np, soundfile as sf
+
+          root, clip, work, *parts = sys.argv[1:]
+          node, ffmpeg = rf"{root}\node\node.exe", rf"{root}\py\Library\bin\ffmpeg.exe"
+
+          class Counters(ctypes.Structure):
+              _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD)] + [(n, ctypes.c_size_t) for n in (
+                  "peak_ws", "ws", "qpp", "qp", "qpnp", "qnp", "pagefile", "peak_pagefile")]
+
+          def peak(proc):
+              c = Counters(cb=ctypes.sizeof(Counters))
+              ok = ctypes.windll.kernel32.K32GetProcessMemoryInfo(wintypes.HANDLE(int(proc._handle)), ctypes.byref(c), c.cb)
+              return f"peak working set {c.peak_ws / 2**20:.0f} MB, peak committed {c.peak_pagefile / 2**20:.0f} MB" if ok else "peak memory unknown"
+
+          x, sr = sf.read(clip)
+          print(f"clip: {len(x) / sr:.1f} s, {sr} Hz, RMS {float(np.sqrt(np.mean(x ** 2))):.3f} (read with SoundFile {sf.__version__}, NumPy {np.__version__})")
+          digest = hashlib.sha256(open(clip, "rb").read()).hexdigest()
+          cache = rf"{work}\cache"
+          audio = rf"{cache}\audio\{digest[:2]}\{digest}\source.wav"
+          dw = rf"{cache}\features\fretformer_demucs_v1\{digest}\demucs_default"
+          tw = rf"{cache}\features\fretformer_timing_v1\{digest}"
+          for d in (os.path.dirname(audio), dw, tw): os.makedirs(d, exist_ok=True)
+          shutil.copyfile(clip, audio)
+          env = {**os.environ, "AUTOCHART_FFMPEG_PATH": ffmpeg}
+          sections = {}
+          for part in parts:
+              p = json.loads(subprocess.run([node, rf"{root}\app\settings.mjs", rf"{root}\engine", part], capture_output=True, encoding="utf-8", check=True).stdout)
+              jdir = rf"{work}\{part}"; odir = rf"{jdir}\output"; os.makedirs(odir)
+              job = {"schemaVersion": 1, "jobId": str(uuid.uuid4()), "generatorId": p["generator"]["id"], "generatorLabel": p["generator"]["label"],
+                     "generator": p["generator"], "engineVersion": p["engineVersion"], "audioPath": audio, "audioSha256": digest,
+                     "originalAudioSha256": digest, "audioIdentity": None,
+                     "sourceTransform": {"kind": "original", "leadInSilenceSeconds": 0, "leadInSilenceMs": 0, "key": "lead-in:0", "label": "No lead-in"},
+                     "outputDir": odir, "cacheDir": cache, "title": "clip", "metadata": {"title": "clip", "artist": ""}, "difficulty": "expert",
+                     "generation": p["generation"].get("generation", p["generation"]), "timingDevice": "cpu", "transcriberDevice": "cpu",
+                     "demucsDevice": "cpu", "hardwareMode": "cpu", "keepStems": False, "demucsWorkspace": dw, "timingWorkspace": tw,
+                     "engine": {"platform": "win32", "runtime": None, "modelsFolder": rf"{root}\models", "modelRoots": [rf"{root}\models"]},
+                     "createdAt": int(time.time() * 1000)}
+              json.dump(job, open(rf"{jdir}\job.json", "w", encoding="utf-8"))
+              t0 = time.time()
+              with open(rf"{jdir}\events.ndjson", "wb") as out, open(rf"{jdir}\stderr.log", "wb") as err:
+                  proc = subprocess.Popen([node, rf"{root}\engine\engine\bin\autochart-engine.cjs", "generate", "--job", rf"{jdir}\job.json"],
+                                          cwd=rf"{root}\engine\engine", env=env, stdout=out, stderr=err)
+                  proc.wait()
+              wall, began, stages = time.time() - t0, {}, []
+              for line in open(rf"{jdir}\events.ndjson", encoding="utf-8", errors="replace"):
+                  if '"type":"stage"' not in line: continue
+                  e = json.loads(line)
+                  if e["status"] == "running": began.setdefault(e["stage"], e["time"])
+                  elif e["status"] == "completed" and e["stage"] in began:
+                      stages.append(f"{e['stage']} {(e['time'] - began[e['stage']]) / 1000:.1f}" + (" (cached)" if e.get("cache") == "hit" else ""))
+              try: res = json.load(open(rf"{odir}\result.json", encoding="utf-8"))
+              except OSError: res = {}
+              print(f"{part}: exit {proc.returncode}, {res.get('status')}, {wall:.1f} s; {peak(proc)}; seconds a stage: {', '.join(stages)}", flush=True)
+              if proc.returncode or res.get("status") != "completed":
+                  print(res.get("error"), open(rf"{jdir}\stderr.log", encoding="utf-8", errors="replace").read()[-4000:],
+                        open(rf"{jdir}\events.ndjson", encoding="utf-8", errors="replace").read()[-4000:], sep="\n")
+                  sys.exit(1)
+              chart = open(res["chartPath"], encoding="utf-8").read()
+              for name, body in re.findall(r"^\[(\w+)\]\s*\{(.*?)^\}", chart, re.S | re.M):
+                  if sections.setdefault(name, body) != body and name == "SyncTrack": sys.exit(f"{part}: another tempo map")
+          song = rf"{work}\song"; os.makedirs(song)
+          with open(rf"{song}\notes.chart", "w", encoding="utf-8", newline="\r\n") as f:
+              f.writelines(f"[{name}]\n{{{body}}}\n" for name, body in sections.items())
+          with open(rf"{song}\song.ini", "w", encoding="utf-8") as f:
+              f.write(f"[song]\nname = Clip\nartist = Test\nalbum = Test\ngenre = Rock\nyear = 2026\ncharter = Test\nsong_length = {len(x) * 1000 // sr}\npro_drums = True\n")
+          t0 = time.time()
+          subprocess.run([ffmpeg, "-v", "error", "-i", clip, "-c:a", "libvorbis", "-q:a", "6", rf"{song}\song.ogg"], check=True)
+          print(f"song.ogg: {time.time() - t0:.1f} s"); t0 = time.time()
+          s = json.loads(subprocess.run([node, rf"{root}\scan-chart\scan.cjs", song, "--notes"], capture_output=True, encoding="utf-8", check=True).stdout)
+          print(f"scan-chart: {time.time() - t0:.1f} s; playable {s['playable']}; chart issues {s['chartIssues']}; folder issues {s['folderIssues']}; metadata issues {s['metadataIssues']}")
+          for t in s["tracks"]: print(f"  {t['instrument']} {t['difficulty']}: {len(t['notes'])} notes at {len({n['tick'] for n in t['notes']})} times")
+          if not s["playable"] or len([t for t in s["tracks"] if t["notes"]]) != len(parts): sys.exit("not a playable chart with every part")
+          EOF
+          cat > /c/sc-native/app/signatures.ps1 <<'EOF'
+          # Signatures of the files named in -List (one path a line): the unsigned ones, then a count for each signer.
+          param([string]$List, [switch]$ShowAll)
+          $rows = Get-Content $List -Encoding utf8 | Sort-Object -Unique | ForEach-Object {
+            $s = Get-AuthenticodeSignature -LiteralPath $_
+            $c = $s.SignerCertificate
+            $rootName = ''
+            if ($c) {
+              $chain = [Security.Cryptography.X509Certificates.X509Chain]::new(); $chain.ChainPolicy.RevocationMode = 'NoCheck'
+              [void]$chain.Build($c); $rootName = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate.GetNameInfo('SimpleName', $false)
+            }
+            [pscustomobject]@{ Path = $_; Status = "$($s.Status)"; Type = "$($s.SignatureType)"; Signer = $(if ($c) { $c.GetNameInfo('SimpleName', $false) } else { '-' }); Key = $(if ($c) { $c.PublicKey.Oid.FriendlyName } else { '-' }); Root = $rootName }
+          }
+          $bad = @($rows | Where-Object Status -ne 'Valid')
+          "$(@($rows).Count) files, $($bad.Count) with no valid signature:"
+          $bad | ForEach-Object { "  $($_.Status) | $($_.Signer) | $($_.Path)" }
+          'files | status | signature | signer | key | root'
+          $rows | Group-Object Status, Type, Signer, Key, Root | Sort-Object Count -Descending | ForEach-Object { "  $($_.Count) | " + ($_.Name -replace ', ', ' | ') }
+          if ($ShowAll) { 'each file outside Windows:'; $rows | Where-Object Path -notlike "$env:SystemRoot\*" | ForEach-Object { "  $($_.Status) | $($_.Signer) | $($_.Path)" } }
+          EOF
+
+      - name: Node, from nodejs.org
+        run: |
+          $zip = "$env:DL\node.zip"
+          curl.exe -fsSL --retry 4 -o $zip "https://nodejs.org/dist/v$env:NODE_VERSION/node-v$env:NODE_VERSION-win-x64.zip"
+          if ((Get-FileHash $zip).Hash -ne $env:NODE_SHA256) { throw 'Node: wrong SHA-256' }
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $env:DL
+          Move-Item "$env:DL\node-v$env:NODE_VERSION-win-x64" "$env:ROOT\node"
+          & "$env:ROOT\node\node.exe" --version
+
+      - name: Python, NumPy, SoundFile and ffmpeg, from Anaconda's main channel
+        run: |
+          # A package is a zip with a pkg-*.tar.zst inside: Windows' own tar unpacks both, so no installer runs. pip,
+          # setuptools and wheel are left out: their launcher stubs are the channel's unsigned files.
+          $tar = "$env:SystemRoot\System32\tar.exe"; $t = "$env:DL\conda"; New-Item -ItemType Directory $t | Out-Null
+          foreach ($line in Get-Content "$env:ROOT\app\packages.txt") {
+            $name, $sha = $line.Trim() -split ' '
+            $f = "$t\$(Split-Path $name -Leaf)"
+            curl.exe -fsSL --retry 4 -o $f "https://repo.anaconda.com/pkgs/main/$name"
+            if ((Get-FileHash $f).Hash -ne $sha) { throw "${name}: wrong SHA-256" }
+            $x = "$t\x"; New-Item -ItemType Directory $x | Out-Null
+            & $tar -xf $f -C $x; if ($LASTEXITCODE) { throw "${name}: not unpacked" }
+            & $tar -xf (Get-Item "$x\pkg-*.tar.zst").FullName -C "$env:ROOT\py"; if ($LASTEXITCODE) { throw "${name}: not unpacked" }
+            Remove-Item -Recurse $x
+          }
+          & "$env:ROOT\py\python.exe" --version
+
+      - name: The engine and scan-chart, with their own locks
+        run: |
+          Remove-Item -Recurse -Force autochart\.git
+          Move-Item autochart "$env:ROOT\engine"
+          Copy-Item -Recurse tools\scan-chart "$env:ROOT\scan-chart"
+          Copy-Item packaging\ci\make_clip.py "$env:ROOT\app\"
+          $env:PATH = "$env:ROOT\node;$env:SystemRoot\System32"
+          foreach ($d in 'engine', 'scan-chart') {
+            Set-Location "$env:ROOT\$d"
+            & "$env:ROOT\node\node.exe" "$env:ROOT\node\node_modules\npm\bin\npm-cli.js" ci --omit=dev --ignore-scripts --no-audit --no-fund --cache "$env:DL\npm"
+            if ($LASTEXITCODE) { throw "npm ci failed in $d" }
+          }
+          # onnxruntime.dll needs Microsoft's C++ runtime, which a clean Windows does not have. Its own folder is searched
+          # first, so Anaconda's copies of Microsoft's files go there.
+          $ort = "$env:ROOT\engine\node_modules\onnxruntime-node\bin\napi-v6\win32\x64"
+          foreach ($n in 'msvcp140', 'msvcp140_1', 'msvcp140_atomic_wait', 'vcruntime140', 'vcruntime140_1') { Copy-Item "$env:ROOT\py\$n.dll" $ort }
+          Get-ChildItem $ort | ForEach-Object { "$($_.Length) $($_.Name)" }
+
+      - id: weights
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\sc-native\models
+          key: win-native-weights-ced7d2a-1
+
+      - name: The weights, from the engine's catalog
+        run: |
+          $env:PATH = "$env:ROOT\py;$env:ROOT\py\Library\bin;$env:SystemRoot\System32"
+          & "$env:ROOT\py\python.exe" "$env:ROOT\app\weights.py" $env:ROOT
+          if ($LASTEXITCODE) { throw 'weights' }
+
+      - uses: actions/cache/save@v4
+        if: steps.weights.outputs.cache-hit != 'true'
+        with:
+          path: C:\sc-native\models
+          key: win-native-weights-ced7d2a-1
+
+      - name: Chart the clip, recording each file loaded
+        run: |
+          logman start sc-images -p Microsoft-Windows-Kernel-Process 0x50 5 -o "$env:DL\images.etl" -ets
+          $sampler = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', {
+            $seen = [Collections.Generic.HashSet[string]]::new()
+            while ($true) {
+              Get-Process node, python, ffmpeg -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:ROOT\*" } | ForEach-Object {
+                try { foreach ($m in $_.Modules) { if ($seen.Add($m.FileName)) { Add-Content "$env:DL\sampled.txt" $m.FileName -Encoding utf8 } } } catch { }
+              }
+              Start-Sleep -Milliseconds 200
+            }
+          }.ToString()
+          $path = $env:PATH; $env:PATH = "$env:ROOT\py;$env:ROOT\py\Library\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          & "$env:ROOT\py\python.exe" "$env:ROOT\app\make_clip.py" "$env:DL\clip.wav" 30
+          & "$env:ROOT\py\python.exe" "$env:ROOT\app\chart.py" $env:ROOT "$env:DL\clip.wav" "$env:ROOT\work" drums bass guitar
+          $code = $LASTEXITCODE; $env:PATH = $path
+          Stop-Process $sampler.Id
+          logman stop sc-images -ets
+          exit $code
+
+      - name: The files loaded, and their signatures
+        if: ${{ !cancelled() }}
+        run: |
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern uint QueryDosDevice(string n, System.Text.StringBuilder b, int c);'
+          $dev = @{}
+          foreach ($d in Get-PSDrive -PSProvider FileSystem) { $b = [Text.StringBuilder]::new(500); if ([W.K]::QueryDosDevice("$($d.Name):", $b, 500)) { $dev[$b.ToString()] = "$($d.Name):" } }
+          function Dos($p) { foreach ($k in $dev.Keys) { if ($p.StartsWith("$k\")) { return $dev[$k] + $p.Substring($k.Length) } }; $p }
+          $ours = @{}; $loads = [Collections.Generic.List[object]]::new(); $ix = $null
+          foreach ($e in Get-WinEvent -Path "$env:DL\images.etl" -Oldest) {
+            if ($e.Id -eq 1) {
+              $x = @{}; ([xml]$e.ToXml()).Event.EventData.Data | ForEach-Object { $x[$_.Name] = $_.'#text' }
+              $img = Dos $x.ImageName
+              if ($img -like "$env:ROOT\*" -or $ours.ContainsKey([uint32]$x.ParentProcessID)) { $ours[[uint32]$x.ProcessID] = $img }
+            } elseif ($e.Id -eq 5) {
+              if (-not $ix) { $n = @(([xml]$e.ToXml()).Event.EventData.Data.Name); $ix = $n.IndexOf('ProcessID'), $n.IndexOf('ImageName') }
+              $loads.Add(@([uint32]$e.Properties[$ix[0]].Value, $e.Properties[$ix[1]].Value))
+            }
+          }
+          'processes:'; $ours.Values | Group-Object | ForEach-Object { "  $($_.Count) $($_.Name)" }
+          $traced = @($loads | Where-Object { $ours.ContainsKey($_[0]) } | ForEach-Object { Dos $_[1] } | Sort-Object -Unique)
+          $sampled = @(Get-Content "$env:DL\sampled.txt" -Encoding utf8 | Sort-Object -Unique)
+          "traced $($traced.Count) files, sampled $($sampled.Count); sampled but not traced:"
+          $sampled | Where-Object { $_ -notin $traced } | ForEach-Object { "  $_" }
+          $traced + $sampled | Sort-Object -Unique | Set-Content "$env:DL\loaded.txt" -Encoding utf8
+          & "$env:ROOT\app\signatures.ps1" -List "$env:DL\loaded.txt" -ShowAll
+
+      - name: Every program file in the folder, loaded or not
+        if: ${{ !cancelled() }}
+        run: |
+          Get-ChildItem $env:ROOT -Recurse -File -Force | Where-Object Extension -in '.exe', '.dll', '.pyd', '.node' | ForEach-Object FullName | Set-Content "$env:DL\all.txt" -Encoding utf8
+          & "$env:ROOT\app\signatures.ps1" -List "$env:DL\all.txt"
+
+      - name: Sizes
+        if: ${{ !cancelled() }}
+        run: |
+          function MB($p) { '{0,7:N0} MB  {1}' -f ((Get-ChildItem $p -Recurse -File -Force | Measure-Object Length -Sum).Sum / 1e6), $p }
+          'downloaded (the weights are the same size as on disk):'; MB "$env:DL\node.zip"; MB "$env:DL\conda"; MB "$env:DL\npm"
+          'on disk:'; foreach ($d in 'node', 'py', 'engine', 'engine\node_modules', 'engine\node_modules\onnxruntime-node', 'engine\node_modules\onnxruntime-node\bin\napi-v6\win32\x64', 'scan-chart', 'models', 'work') { MB "$env:ROOT\$d" }
+          MB $env:ROOT
+
+      - name: The same folder under a path with a space and a non-ASCII letter
+        run: |
+          $new = 'C:\Test für Musik\sc native'
+          New-Item -ItemType Directory (Split-Path $new) | Out-Null
+          Move-Item $env:ROOT $new
+          Move-Item "$env:DL\clip.wav" 'C:\Test für Musik\clip é.wav'
+          $env:PATH = "$new\py;$new\py\Library\bin;$env:SystemRoot\System32;$env:SystemRoot"; $env:PYTHONIOENCODING = 'utf-8'
+          & "$new\py\python.exe" "$new\app\chart.py" $new 'C:\Test für Musik\clip é.wav' "$new\work 2" drums
+          exit $LASTEXITCODE
