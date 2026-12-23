@@ -361,6 +361,7 @@ function fillOptions(up, many) {
   soloNames();
   for (const key of Object.keys(PICTURES)) clearPicture(key);
   stemsSize([up]);
+  editedLine([up]);
   text($("options-error"), "").hidden = true;
 }
 
@@ -396,6 +397,15 @@ function fillMany(ups) {
   text($("song-name"), `${ups.length} songs, charted one after the other with these options:`);
   $("song-names").replaceChildren(...ups.map((u) => make("li", null, `${u.name} (${(u.bytes / 1e6).toFixed(1)} MB)`)));
   stemsSize(ups);
+  editedLine(ups);
+}
+
+// a song whose chart here was edited by hand since songcharter made it: charted again, that chart is kept
+function editedLine(ups) {
+  const n = ups.filter((u) => u.edited).length;
+  text($("edited-line"), ups.length > 1 ?
+    `You edited the chart of ${n} of these songs by hand. Charting them again makes new charts; what you edited is kept.` :
+    "You edited this song's chart by hand. Charting it again makes a new chart; the one you edited is kept.").hidden = !n;
 }
 
 function clearPicture(key) {
@@ -801,7 +811,7 @@ function finish(title, message, summary, how) {
 // the Done screen's own part: for the chart that just ended, and for a finished song's Look (M8-10)
 function showDone(title, message, summary, how) {
   $("results").hidden = true;
-  $("built-row").hidden = true;   // shown with the results, for a chart that has a folder
+  $("built-row").hidden = $("earlier-row").hidden = true;   // shown with the results, for a chart that has a folder
   text($("built-msg"), "").hidden = true;
   text($("done-title"), title);
   text($("done-text"), message);
@@ -1280,6 +1290,7 @@ async function loadResults(job) {
 function renderBuilt(res) {
   $("built-row").hidden = !res.folder;
   $("open-built").title = res.windows_path || "";
+  $("earlier-row").hidden = !res.earlier;   // the chart this one replaced (edited by hand, say)
 }
 
 // the album art beside the song's name, and a line when there is a background
@@ -1651,7 +1662,7 @@ async function exportZip() {
 // `job`: the chart's id (M8-13: a chart of Your charts); else the Done screen's own for "built"
 async function openFolder(what, where, job) {
   text(where, "").hidden = true;   // an earlier refusal goes once this one is asked
-  const id = what === "built" ? job || state.shown : null;
+  const id = what === "built" || what === "earlier" ? job || state.shown : null;
   try {
     const r = await api("POST", "/api/open", id ? { what, job: id } : { what });
     if (r.status === 200 && !r.data.opened) {
@@ -2121,6 +2132,7 @@ async function start() {
   for (const r of $("options").querySelectorAll("input[name=how]")) r.addEventListener("change", choose);
   $("options").elements.takes.addEventListener("input", typedTakes);
   $("open-built").addEventListener("click", () => openFolder("built", $("built-msg")));
+  $("open-earlier").addEventListener("click", () => openFolder("earlier", $("built-msg")));
   $("options").elements.solos.addEventListener("change", soloNames);
   $("other-song").addEventListener("click", again);
   $("cancel").addEventListener("click", cancel);

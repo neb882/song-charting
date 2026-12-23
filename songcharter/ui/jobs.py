@@ -23,6 +23,10 @@
     folder's 40 (cache.NAME_MAX, for autochart's deep cache paths). Installed, its deepest path on the Windows side
     is clonehero.py's copy, C:\\Users\\<profile>\\Documents\\Clone Hero\\Songs\\.<name>.songcharter-<8 hex>.tmp\\
     background.jpg: 178 characters with a 20-character profile, 187 with OneDrive's Documents, under Windows' 259.
+  * **The chart that was there** (`--keep-earlier=<home>/replaced`): a plain chart again goes into the first one's
+    folder, and the build moves an earlier chart whose notes differ (edited by hand, say), with every file in it, to
+    <home>/replaced/<stamp>/<its name> when the new one takes its place (assemble._swap), never before. A chart that
+    ends without a result after that (a cancel during the preview, a crash) puts it back (`_put_back`).
   * **Reading the child:** its stderr, with its stdout merged in (one ordered stream, and no pipe left unread), line
     by line (UTF-8, errors="replace"). Every line goes to <home>/logs/job-<yyyyMMdd-HHmmss>.log; each
     `@@songcharter <json>` line is an event, kept with "at" (the server's clock when it was read: the page's ticking
@@ -100,6 +104,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from .. import cache, device, proc
+from ..clonehero import REPLACED
 from ..errors import InputError
 from . import estimate as estimates
 from ..timed import DIFFICULTIES, INSTRUMENTS
@@ -493,6 +498,7 @@ class Jobs:
             out = output_folder(self.home, upload, opts)
             cmd = [str(c) for c in self.command(song, out, opts, threads_for(opts, auto_device))]
             fd = lyrics_file(opts.lyrics) if opts.lyrics is not None else None
+            cmd.append(f"--keep-earlier={self.home / REPLACED}")
             try:
                 if fd is not None:
                     cmd.append(f"--lyrics=/dev/fd/{fd}")
@@ -583,6 +589,7 @@ class Jobs:
             if job._has("result"):
                 job.state = "done"
             else:
+                self._put_back(job)
                 job.state = "failed"
                 if not job._closed():
                     if code < 0:
@@ -605,6 +612,31 @@ class Jobs:
         self.log(f"job {job.id}: {job.state} (exit {code})")
         self._ended(job)
 
+    def _put_back(self, job: Job) -> None:
+        """A chart that ended without a result after its build took the earlier chart's place (its `earlier` event):
+        the earlier one back where it was, and the unfinished one away. When a rename fails, both stay as they are."""
+        event = next((e for e in reversed(job.events) if e["event"] == "earlier"), None)
+        if event is None:
+            return
+        was, kept = Path(event["was"]), Path(event["folder"])
+        aside = was.with_name(f".{job.out.name}.{secrets.token_hex(4)}.partial")
+        try:
+            os.rename(was, aside)
+            try:
+                os.rename(kept, was)
+            except OSError:
+                os.rename(aside, was)
+                raise
+        except OSError as e:
+            self.log(f"job {job.id}: the earlier chart stays in {kept}: it could not be put back ({e})")
+            return
+        shutil.rmtree(aside, ignore_errors=True)
+        try:
+            kept.parent.rmdir()
+        except OSError:
+            pass
+        self.log(f"job {job.id}: the earlier chart is back in {was}")
+
     def cancel(self, job_id: str | None = None) -> Job:
         """Kill the running job's whole tree (only when it is `job_id`'s, when one is given: a Cancel the page sent
         for a song that has ended since must not reach the next, M8-10's review S-S1), mark it cancelled, delete assemble's staging beside its output. A job
@@ -626,6 +658,8 @@ class Jobs:
             self._unmark(job)
             with job.cond:
                 job.returncode = code
+                if not job._has("result"):
+                    self._put_back(job)
                 if job._has("result"):
                     job.state = "done"      # it finished before the kill reached it (or while it was exiting)
                 elif job._has("error"):
@@ -1168,6 +1202,13 @@ def chart_folders(home: Path) -> list[Path]:
         for v in versions:
             found += _charts_in(v)
     return found
+
+
+def edited_by_hand(home: Path, upload: str) -> bool:
+    """Whether somebody edited a chart of this song file that a plain chart again would replace (version 1's:
+    assemble.edited, by the notes.chart hash its report.json records)."""
+    from ..assemble import edited   # numpy loads with it
+    return any(edited(f) for f in _charts_in(home / LIBRARY / upload))
 
 
 def version_of(folder: Path) -> int:
