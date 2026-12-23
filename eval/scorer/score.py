@@ -17,7 +17,7 @@ What it does
      The chart's own delay is applied too: song.ini `delay` (ms, higher = later notes) if non-zero,
      otherwise the .chart [Song] Offset (s); this is how YARG / scan-chart read them.
         note time in input.wav timeline = scan-chart msTime + delay - lag
-  2. Both charts are parsed with scan_notes.cjs (scan-chart 8.0.1, the parser Chorus Encore uses, given the
+  2. Both charts are parsed with scan_notes.cjs (scan-chart 8.0.3, the parser Chorus Encore uses, given the
      song.ini chart modifiers as Clone Hero would).
   3. Metrics for every (instrument, difficulty) in guitar/bass/drums that has notes in both charts, restricted
      to the time span the reference chart covers (first ref note .. last ref note end, +-100 ms):

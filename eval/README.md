@@ -407,7 +407,7 @@ git clone <the repository> song-charting && cd song-charting
 (cd tools/scan-chart && npm ci)
 ```
 
-`tools/scan-chart` pins scan-chart 8.0.1 in its `package-lock.json`; `SONGCHARTER_SCAN_CHART` defaults to
+`tools/scan-chart` pins scan-chart 8.0.3 in its `package-lock.json`; `SONGCHARTER_SCAN_CHART` defaults to
 `tools/scan-chart/scan.cjs` when unset.
 
 ### 3. The Python environment (unconfirmed time, 6.1 GB in the container)

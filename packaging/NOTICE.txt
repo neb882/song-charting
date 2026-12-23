@@ -112,10 +112,9 @@ onnxruntime-node 1.27.0, and its CUDA provider
   How:      downloaded at install (npm); the provider on the GPU lanes only, by onnxruntime-node's own
             installer from NuGet, its two libraries checked by SHA-256.
 
-scan-chart 8.0.1
+scan-chart 8.0.3
   What:     reads the finished chart as Clone Hero would, for the checks and the preview.
-  Licence:  MIT. Its npm dependencies are MIT, ISC, BSD, Apache-2.0, WTFPL and MPL-2.0 (exifreader,
-            stream-audio-fingerprint).
+  Licence:  MIT. Its npm dependencies are MIT, ISC, BSD, Apache-2.0, WTFPL and MPL-2.0 (exifreader).
   How:      downloaded at install (npm) into <home>/runtime/scan-chart/.
 
 FFmpeg (through imageio-ffmpeg 0.8.1)

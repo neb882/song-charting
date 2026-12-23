@@ -442,6 +442,21 @@ def test_the_hubs_downloads_have_our_lines_and_no_bars_or_warnings(tmp_path, mon
         hub_logger.setLevel(original)
 
 
+def test_every_npm_package_comes_from_the_registry_with_its_checksum():
+    """scan-chart 8.0.1 took a package from a git repository; when that was deleted (November 2026), `npm ci`, and with it
+    every new install of v0.5.0, failed. npm's registry keeps a published version, a git host does not."""
+    root = Path(__file__).resolve().parents[1]
+    for folder in ("tools/scan-chart", "eval/tools/autochart"):
+        lock = json.loads((root / folder / "package-lock.json").read_text(encoding="utf-8"))
+        packages = {name: p for name, p in lock["packages"].items() if name}
+        assert packages
+        for name, p in packages.items():
+            assert p.get("resolved", "").startswith("https://registry.npmjs.org/"), (folder, name, p.get("resolved"))
+            assert p.get("integrity"), (folder, name)
+            for spec in {**p.get("dependencies", {}), **p.get("optionalDependencies", {})}.values():
+                assert "git" not in spec and "://" not in spec, (folder, name, spec)
+
+
 def test_npm_ci_runs_once_per_lock(tmp_path, app):
     runs = []
     s = setup_for(tmp_path, app, runs=runs)

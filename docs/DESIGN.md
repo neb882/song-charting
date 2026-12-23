@@ -58,7 +58,7 @@ before and after a change, every part's track hash compared.*
 
 ## 1. Bottom line
 
-songcharter is a free, local tool. A song file goes in (MP3 or anything ffmpeg reads). A Clone Hero song folder comes out (`notes.chart`, `song.ini`, `song.ogg`), checked by scan-chart 8.0.1. The folder has lead guitar, bass and pro drums, plus star power, drum activation lanes, sections and solos: on Expert alone by default, as the friend asked after v1 (he plays Guitar on Expert), and on all four difficulties when asked (`--levels all`). There are two goals:
+songcharter is a free, local tool. A song file goes in (MP3 or anything ffmpeg reads). A Clone Hero song folder comes out (`notes.chart`, `song.ini`, `song.ogg`), checked by scan-chart 8.0.3. The folder has lead guitar, bass and pro drums, plus star power, drum activation lanes, sections and solos: on Expert alone by default, as the friend asked after v1 (he plays Guitar on Expert), and on all four difficulties when asked (`--levels all`). There are two goals:
 
 | | Goal 1: the test song, for the friend, soon | Goal 2: the any-song tool |
 |---|---|---|
@@ -231,7 +231,7 @@ input file ──ffmpeg (bundled), gapless──► mix: 44.1 kHz stereo float32
 | `cache.py` | The per-user cache (§2, work folder; §9 Q30): `%LOCALAPPDATA%\songcharter` on Windows, `$XDG_CACHE_HOME/songcharter` or `~/.cache/songcharter` elsewhere (`user_cache`, shared with ADTOF's `models_dir()`, whose paths and `$SONGCHARTER_MODELS` are unchanged); `$SONGCHARTER_CACHE` moves the work folders only. A song's work folder is `<cache>/work/<name>-<key>`: the key is the first 16 hex characters of the song file's SHA-256, the name its stem made safe for Windows (ASCII-folded where it can be, no reserved characters or device names, no trailing dots or spaces, at most 40 UTF-16 units, cut at a word within 12 of them: §2.13, Names); with no folder of that name, the work folder whose marker holds the key is the song's (`by_key`, M5-12: a v0.1 folder of a long stem, a renamed copy). autochart's scratch folder is `<cache>/ac/<8 hex>`: the files its own layout leaves reach 188 characters below it on Windows, so inside the work folder its deepest file would be 319 characters with `C:\Users\<20 characters>\AppData\Local` and a 40-character name, and here it is 256 (the work folder's deepest, a take's report, 182); autochart's staging files beside them go past 259 on every profile (`DEEPEST["staging"]`: 309 with that profile), which only Node writes, and pruning deletes in Windows' `\\?\` form (`long_path`). After each run that finishes, the least recently used work folders (with our marker, `songcharter-work.json`, written when a run starts) go, with their scratch folders, until the rest fit 5 GB (`$SONGCHARTER_CACHE_GB`); never the run's own, one used in the last 24 hours or one a `--work` run used (pinned in its marker, which later default runs keep, with its scratch folder). Each goes whole into `<cache>/trash` in one rename, scratch folder first, its marker read again before and after the move (a run that marked it in between gets it back), and is deleted there; a folder that cannot be moved stays whole, and what cannot be deleted in the trash waits for the next prune, each with a warning; a `trash` folder without our `songcharter-trash.json` is left alone. |
 | `pipeline.py` | M3's pipeline (§1, `songcharter chart`): one decode, written as a float32 WAV into the work folder (the song's folder in the per-user cache, pruned after each run, §2; or `--work`) (autochart's input and assemble's audio, rewritten only when the samples change); one seeded separation cached there; the drums, bass, sections and guitar engines, each in a folder of the work folder that is its cache; then an assemble config (`work/assemble.json`) and assemble's build and gate, writing Expert only unless `levels` asks for more (the friend's v1 feedback: only Expert is needed unless he asks), with solos by assemble's rule (`solos`: "labels" by default, every section named Solo, chosen on the solo evaluation of §2.10; "stems", "off" or a list of section names; only when the guitar is charted, and "stems" or names without the guitar are refused, as more than one take is). Guitar: autochart's default seed, and for `takes` N ≥ 3 seeds 101, 202, … spliced by takes.py (a take that repeats another's notes is left out); `takes` None (the default) is 1 on every device since 2026-11-09 (4 on CUDA before; `guitar_takes`, §2.7), and 4 for the page's "Best chart" (`--takes 4`); several takes on CUDA run the first take alone first so that a transcriber autochart moved off CUDA by itself leaves that take alone (warned); `pipeline.json`'s `takes` says how many, whether by default, and why. A part whose engine finds no note is left out (§2, absent parts). After assemble, the preview (`preview.py`) of the folder it wrote, the song folder or its `.failed`, goes into `work/preview/` (overview.png, page_NN.png), judged against the work folder's six stems, when matplotlib and librosa import; their absence or a preview that fails is one warning and never changes the exit code (`--no-preview` turns it off), and so is a Ctrl+C during the preview or the pruning after it (the build is in place by then); `pipeline.json`'s `preview` holds its flags, and the CLI summary prints the overview's path, the work folder's size and autochart's scratch folder when the run made one. Metadata: the file's tags (ffmpeg's ffmetadata output, the container's, then the first audio stream's), the caller's values on top, with no artist tag "Artist - Title" from the file's name, and placeholders: "<name> - (Single)" for the album, "Unknown" for the rest (scan-chart counts its own "Unknown Artist" defaults as missing; §2.13, Names). A song under 10 s or silent is refused after the decode (§2.13). A missing component (ffmpeg, torch and demucs, librosa for bass, librosa for sections, allin1 or not, since it is allin1's fallback, autochart's install, CUDA asked for but absent or running no kernel in songcharter's torch) is named with its fix before any audio work, and so is an output folder (or its `.failed`) holding foreign files. Device auto is CUDA only when a CUDA kernel runs (`separate.cuda_works`), else the CPU for every model, with a warning. The sections engine is asked for auto when CUDA is asked for: allin1 runs in a Python of its own whose CUDA nothing checks up front, so it takes CUDA when that Python has it and the CPU (warned) when not. `work/pipeline.json` records each stage's wall time, cache use, device, fallback and the process's own peak RSS (not its children's: a child's `ru_maxrss` starts from its parent's peak when it was spawned), allin1's runner's own peak, and for a run that raised, the error and its traceback. The heavy stages are the methods of `Engines`, so tests stand in for them. |
 | `takes.py` | `splice`: a part's Expert from several runs of its source, chosen per section by the takes' agreement (§2.7, Several takes); assemble's part key `takes`. |
-| `assemble.py` | One JSON config to a gated song folder: decode, stem-lag check, grid with a second stem (§2.3), parts imported, offset-corrected and quantized, edges trimmed (§2.8), every taken level clipped 1 ms inside song.ogg's end (`clip_to_audio`, §2.13), sections, phrases, reductions, ratings (§2.12), `build_song_folder` into a staging folder, then the gate with scan-chart 8.0.1 itself (§2.13) and `report.json`. A build the gate fails goes to `<output>.failed`. `check_output` (the output folder and its `.failed` hold only what a build writes) also runs in the pipeline before any audio work. |
+| `assemble.py` | One JSON config to a gated song folder: decode, stem-lag check, grid with a second stem (§2.3), parts imported, offset-corrected and quantized, edges trimmed (§2.8), every taken level clipped 1 ms inside song.ogg's end (`clip_to_audio`, §2.13), sections, phrases, reductions, ratings (§2.12), `build_song_folder` into a staging folder, then the gate with scan-chart 8.0.3 itself (§2.13) and `report.json`. A build the gate fails goes to `<output>.failed`. `check_output` (the output folder and its `.failed` hold only what a build writes) also runs in the pipeline before any audio work. |
 | `cli.py` | `songcharter chart <song file> --out DIR [--work DIR] [--instruments guitar,bass,drums] [--levels expert\|all\|LIST] [--solos labels\|stems\|off\|"NAME,NAME"] [--takes N] [--device auto\|cpu\|cuda] [--threads N] [--no-preview] [--lyrics FILE] [--album-art FILE] [--background FILE] [--title\|--artist\|--album\|--year\|--genre TEXT]` (pipeline.py; the work folder defaults to the song's folder in the per-user cache, `cache.py`, and `--work DIR` puts it anywhere, with autochart's scratch inside it as before) and `songcharter assemble <config.json> [--out DIR]`. Both: exit 0: the gate passed; 1: it failed (the build is in `<output>.failed`); 2: a bad config, input, option or tool (a missing component named with its fix), a failing component, or song.ogg out of sync (nothing written): an `errors.SongcharterError` or an `OSError`, one line; 3: any other exception, a bug (traceback printed, and kept in `pipeline.json` for `chart`); 130: interrupted before the build was in place (for `chart`, a Ctrl+C during the preview or the pruning after the build stops only that stage, with a warning, and the exit status is the gate's). `chart` prints a line on stderr when each stage starts and ends, with its wall time, and the build summary and stage times on stdout. |
 | `ui/` (`server.py`, `jobs.py`, `static/`) | `songcharter ui` (M4-04, §4.5): a standard-library server on 127.0.0.1 with its guards (the Hosts 127.0.0.1 and localhost, `X-Songcharter: 1` and a same-origin `Origin` on every POST, uploads by name, size and type), a vanilla-JS page, and one job at a time: `songcharter chart --events` in a process group of its own, its events replayed over SSE, cancel killing the group. Under WSL it checks the page from Windows (`curl.exe`) and falls back only to WSL's NAT address (the default route's source, inside 172.16.0.0/12, never under mirrored or other networking modes); else it stops with exit 2. Stopping the server (SIGTERM, SIGHUP, the window closing) kills a running job. After the build (M4-06) the results, the zip and the install take a job as soon as its `result` event is out, while its process is still exiting (the release gate: the page asks for them the moment it reads that event). The header shows doctor.json with its memory, free disk and `.wslconfig` measured again (`device.refresh`), since the install writes it before WSL restarts with the memory it set; the free disk is measured again on every status (`device.refresh_disk`), and doctor's problems are listed above Details (the advisor on the release candidate, finding 6). An upload that meets a full disk answers 507 with what to do. |
 | `proc.py` | `Tree`: a child in a session and process group of its own, killed whole (SIGTERM, then SIGKILL after 5 s, `KILL_TIMEOUT_S`, for any member left, waiting until the group is empty). |
@@ -2324,12 +2324,12 @@ later than Expert.
      the rule before M8-12. guitar.ogg, bass.ogg and drums.ogg are a build's own (replaced, not refused) only where
      its report.json's `audio_files` lists them, as a background is (M5-12): someone else's multitrack folder given
      as the output is refused.
-  2. scan-chart 8.0.1 (`node tools/scan-chart/scan.cjs <folder> --notes`): playable, and 0 chart issues except `noAlbumArt`.
+  2. scan-chart 8.0.3 (`node tools/scan-chart/scan.cjs <folder> --notes`): playable, and 0 chart issues except `noAlbumArt`.
   3. Self-check: scan-chart's parsed notes match what we wrote (count, ms ±1, HOPO/tap/cymbal flags).
   4. Encore rules: sustains ≥ 200 ms; sustain gaps ≥ 60 ms (target 85 ms); first note ≥ 2 s (`min_lead = 2.5 s` covers this and scan-chart's leading-silence check).
 - **Checked per track and difficulty:** `emptyStarPower`, `emptySoloSection`, and `noDrumActivationLanes` on every drum difficulty.
 - **As built** (`assemble.verify_folder`) [code]:
-  - scan-chart 8.0.1 runs whenever node and `tools/scan-chart`'s `node_modules` are found. Every chart issue it
+  - scan-chart 8.0.3 runs whenever node and `tools/scan-chart`'s `node_modules` are found. Every chart issue it
     reports is an error, `isDefaultBPM` included. Where it reports the same (track, kind) as our own checks, ours is
     dropped; our stricter Encore issues stay. The self-check runs on scan-chart's parse and on our read-back.
   - Without node or `node_modules`, the gate warns `scanChartNotRun` and the Python re-implementation of scan-chart's
@@ -2342,7 +2342,7 @@ later than Expert.
     `--out` that points at Clone Hero's Songs folder is safe. Dotfiles, `Thumbs.db` and `desktop.ini` are tolerated.
   - song.ini needs album, genre and year (charter defaults to "songcharter"); the config's numbers must be JSON
     numbers.
-  - **The end of the audio.** `noteAfterAudio` is our own rule, not scan-chart's. scan-chart 8.0.1 measures no audio:
+  - **The end of the audio.** `noteAfterAudio` is our own rule, not scan-chart's. scan-chart 8.0.3 measures no audio:
     its `scanAudio` (`node_modules/scan-chart/src/audio/audio-scanner.ts:8-29`) returns `audioLength: null` (lines
     14 and 28) with the fingerprint code commented out (17–26), and `noteAfterAudio` appears nowhere in its `src` or
     `dist` [code, read in `tools/scan-chart`]. The rule is `scan_rules`'s (`songcharter/assemble.py:736-739`): it fails
@@ -2450,7 +2450,7 @@ the aligner's cache count the words and never hold one, and a failure records it
 **What Clone Hero reads.** Global events in the .chart's [Events]: `phrase_start`, `lyric <syllable>`,
 `phrase_end`, with Rock Band's markup (a trailing `-` joins the next syllable, `=` joins it and shows a hyphen, `+ #
 ^ * % $ / § < >` are slides, talkies, range shifts, hidden syllables or rich text) (GuitarGame_ChartFormats, .chart
-"Lyrics"). scan-chart 8.0.1 parses no lyric event: it only reports `hasLyrics`, true when [Events] holds a `"lyric `
+"Lyrics"). scan-chart 8.0.3 parses no lyric event: it only reports `hasLyrics`, true when [Events] holds a `"lyric `
 event, which `tools/scan-chart/scan.cjs` now prints and the gate requires [code].
 
 **The aligner, chosen by measurement** [here, M4-10 Phase A]. The six references all have human-timed lyrics: 273,
@@ -2625,7 +2625,7 @@ cannot move (no file in `eval/golden.py`'s `ENGINE_FILES` changed).
 - **Album art, `album.jpg`:** the image the person gives (`--album-art FILE`, the page's "Album art" picker), else the
   song file's embedded cover picture (MP3's APIC, FLAC's PICTURE, M4A's covr: the attached picture ffmpeg lists, the
   one marked "Cover (front)" when there are several, copied out as stored), else none, as before. Centre-cropped to a
-  square and resized to 512x512 (Lanczos, up or down). scan-chart 8.0.1 takes `album.jpg`, `album.jpeg` or
+  square and resized to 512x512 (Lanczos, up or down). scan-chart 8.0.3 takes `album.jpg`, `album.jpeg` or
   `album.png` (`hasAlbumName`) and wants 500x500 or 512x512 (`albumArtSize` otherwise) [code, read in
   `tools/scan-chart`'s `dist/index.js`]; with the art in place it no longer reports `noAlbumArt` [here, CI's
   60-results].
@@ -3034,8 +3034,9 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
   the HF Hub" in an `X-HF-Warning` header, which huggingface_hub 2.4.0 logs at warning level
   (`utils/_http.py`): the hub's logger is at ERROR around the install's downloads, and the launcher's environment
   sets `HF_HUB_VERBOSITY=error` (and the bars off) where the person has not. npm runs with
-  `npm_config_loglevel=error`, `--no-audit` and `--no-fund`: no "npm warn deprecated", and no npm-packlist
-  "gitignore-fallback" line, which npm says for each git dependency it packs (scan-chart has two). Errors still show
+  `npm_config_loglevel=error`, `--no-audit` and `--no-fund`: no "npm warn deprecated". Both locks take every
+  package from npm's registry: scan-chart 8.0.1 took one from a git repository that was deleted in November 2026, and
+  every new install failed until 0.5.1 (.github/workflows/install-canary.yml watches for the next one). Errors still show
   and still fail the step; npm's debug log in its cache still has every line. CI's `30-install.sh` fails on an install
   log with "npm warn", "WARN", "Warning:", "unauthenticated", a carriage return or a bar character [CI].
 - **Not covered:** curl's meter for uv's tarball (step 6, `download`) and uv's own bars on a terminal (step 7).
@@ -4174,7 +4175,7 @@ measures (§2.10), the edge trimming (§2.8), and scan-chart in the gate with th
 **Format and validation**
 - Clone Hero wiki: https://wiki.clonehero.net/books/clone-hero-manual/page/adding-custom-songs, https://wiki.clonehero.net/books/guides-and-tutorials/page/songini-guide, https://wiki.clonehero.net/books/clone-hero-manual/page/chart-previews-via-the-command-line
 - GuitarGame_ChartFormats (.chart): https://github.com/TheNathannator/GuitarGame_ChartFormats
-- scan-chart: https://github.com/Geomitron/scan-chart (npm 8.0.1; vendored in `tools/scan-chart`)
+- scan-chart: https://github.com/Geomitron/scan-chart (npm 8.0.3; vendored in `tools/scan-chart`)
 - YARG.Core: https://github.com/YARC-Official/YARG.Core
 - Moonscraper: https://github.com/FireFox2000000/Moonscraper-Chart-Editor
 - SNG format: https://github.com/mdsitton/SngFileFormat
@@ -4292,7 +4293,7 @@ decides), and the p95-drift click test (critique G4).
   Easy at ≤ 120 BPM a hit of only hi-hat or ride may sit half a beat from another hand hit (§2.11).
 - **Fills:** one every 4 measures of drumming; a crash is a preference, with a `fillNoCrash` warning (§2.10).
 - **Sections:** merge, then split, per run of one label; 26 on the test song (§2.5).
-- **Assembly and gate:** onsets outside a stem's activity are trimmed (§2.8); real scan-chart 8.0.1 gates every build
+- **Assembly and gate:** onsets outside a stem's activity are trimmed (§2.8); real scan-chart 8.0.3 gates every build
   where node is present; a failed build goes to `<output>.failed`; an output folder with foreign files is refused;
   stricter config checks; CLI exit codes 0–3 (§2.0, §2.13).
 - **Guitar:** the v1 chart's guitar is spliced from four autochart takes by per-section agreement (§2.7).
@@ -4339,7 +4340,7 @@ decides), and the p95-drift click test (critique G4).
   the gate (§5, M3).
 
 **Changes for the pipeline's defaults** (branch `pipeline-defaults`, on `main` at 7172d80):
-- **The end of the audio:** `noteAfterAudio` is our own gate rule (scan-chart 8.0.1 measures no audio). assemble now
+- **The end of the audio:** `noteAfterAudio` is our own gate rule (scan-chart 8.0.3 measures no audio). assemble now
   clips every taken level 1 ms inside song.ogg's end (`clip_to_audio`), with the counts in report.json; the 35-s
   excerpt that failed it passes, and so does a new 35-s cut of Take Me Out inside a long guitar sustain (1 Expert
   sustain clipped, guitar ending 1.8 ms before song.ogg) [here] (§2.13).

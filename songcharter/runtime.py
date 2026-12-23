@@ -378,9 +378,9 @@ def _stamp(s: Setup, folder: Path) -> str:
 def _npm_ci(s: Setup, folder: Path, ready: Path, what: str) -> None:
     """`npm ci --omit=dev --ignore-scripts --no-audit --no-fund` with our Node's npm in `folder`, unless its stamp says
     it was done for this lock and `ready` (a file or folder npm ci makes) is there. npm_config_loglevel=error (M5-08):
-    npm's warnings are not shown (its "npm warn deprecated", and npm-packlist's "npm warn gitignore-fallback No
-    .npmignore file found", said for each git dependency npm packs: scan-chart's stream-audio-fingerprint and dsp.js),
-    its errors are, and its debug log in the cache still has every line."""
+    npm's warnings ("npm warn deprecated") are not shown, its errors are, and its debug log in the cache still has every
+    line. Both locks take every package from npm's registry (tests/test_runtime.py): a git dependency's repository can
+    be deleted, as scan-chart 8.0.1's was in November 2026, and then no new install works."""
     stamp = folder / STAMP
     if stamp.is_file() and stamp.read_text(encoding="utf-8") == _stamp(s, folder) and ready.exists():
         return

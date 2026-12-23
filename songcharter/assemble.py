@@ -169,12 +169,12 @@ SCAN_SUSTAIN_GAP_MS = 40.0
 SCAN_BROKEN_NOTE_MS = 15.0
 SELF_CHECK_S = 0.001       # read-back times must match ours this closely
 # a note ends this long before song.ogg does (clip_to_audio). The gate's noteAfterAudio (scan_rules; our rule, as
-# scan-chart 8.0.1 never measures the audio) fails a track whose last onset or sustain end, read back from
+# scan-chart 8.0.3 never measures the audio) fails a track whose last onset or sustain end, read back from
 # notes.chart, lies after song.ogg's length in samples (the decode plus the lead-in pad) over 44.1 kHz. The read-back
 # times may differ from ours by up to SELF_CHECK_S before the self-check fails the build anyway, so a note that ends
 # SELF_CHECK_S before that length by our tempo map cannot trip the rule
 CLIP_MARGIN_S = SELF_CHECK_S
-# scan-chart 8.0.1 as DESIGN.md 2.13 runs it; $SONGCHARTER_SCAN_CHART names another scan.cjs
+# scan-chart 8.0.3 as DESIGN.md 2.13 runs it; $SONGCHARTER_SCAN_CHART names another scan.cjs
 SCAN_CHART = Path(__file__).resolve().parent.parent / "tools" / "scan-chart" / "scan.cjs"
 SCAN_CHART_TIMEOUT_S = 600.0
 SCAN_ALLOWED = {"noAlbumArt"}  # the folder issue the gate accepts
@@ -961,7 +961,7 @@ def scan_rules(song: TimedSong, pad_seconds: float = 0.0, audio_end: float | Non
 
     song: the read-back chart, times on the chart's (padded) timeline; issue times are given in input seconds
     (minus pad_seconds). audio_end: song.ogg's length on that timeline; a track whose last onset or sustain end lies
-    after it is an error (noteAfterAudio: our own rule, as scan-chart 8.0.1 never measures the audio; assemble clips
+    after it is an error (noteAfterAudio: our own rule, as scan-chart 8.0.3 never measures the audio; assemble clips
     every track to stay CLIP_MARGIN_S inside it, clip_to_audio). tempo: our map,
     for isDefaultBPM. Not covered: misalignedTimeSignature (TempoMap cannot write one), badEndEvent (we write no end
     event) and the 6-fret and flex-lane rules (we write neither).

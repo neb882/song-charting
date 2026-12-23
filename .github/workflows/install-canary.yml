@@ -1,0 +1,55 @@
+# Installs the newest published release each week the way the friend does (docs/guide/windows-wsl.md, the install
+# command), in a clean Ubuntu as a plain user, runs doctor and charts the synthetic clip. A push's CI cannot see a
+# download that disappears between pushes: v0.5.0's install broke in November 2026 when one of scan-chart's git
+# dependencies was deleted, and nothing said so for weeks. A red run here means that nobody can install songcharter.
+name: install canary
+
+on:
+  schedule:
+    - cron: "17 10 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=1" --jq '.[0].tag_name')"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "no release tag: $tag"; exit 1; }
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "URL=https://github.com/$GITHUB_REPOSITORY/releases/download/$tag" >> "$GITHUB_ENV"
+
+      - name: Make the clip
+        run: |
+          python3 -m pip install --quiet --break-system-packages numpy soundfile
+          python3 packaging/ci/make_clip.py "$RUNNER_TEMP/clip.wav"
+
+      - name: Install it as the friend does
+        run: |
+          docker run -d --name pc -v "$RUNNER_TEMP/clip.wav:/clip.wav:ro" -v "$PWD/packaging/ci:/ci:ro" \
+            ubuntu:26.04 sleep infinity >/dev/null
+          docker exec -e DEBIAN_FRONTEND=noninteractive pc bash -euo pipefail -c \
+            'apt-get update -qq && apt-get install -y -qq curl ca-certificates git xz-utils >/dev/null && useradd -m friend'
+          docker exec -u friend -e HOME=/home/friend -e URL -w /home/friend pc bash -euo pipefail -c '
+            curl -fsSLO "$URL/install.sh"
+            curl -fsSL "$URL/SHA256SUMS" | grep " install.sh$" | sha256sum -c -
+            bash install.sh --yes'
+
+      - name: Doctor, then chart the clip
+        run: |
+          docker exec -u friend -e HOME=/home/friend -w /home/friend pc bash -euo pipefail -c '
+            ~/.local/bin/songcharter doctor
+            ~/.local/bin/songcharter chart /clip.wav --out ~/Songs/Clip --device cpu
+            ~/.local/share/songcharter/runtime/env/bin/python /ci/check_gate.py ~/Songs/Clip'
