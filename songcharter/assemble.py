@@ -83,6 +83,12 @@ The output folder is replaced only by a build that passes the gate. A build the 
 `<output>.failed` for inspection, and `<output>` keeps what it held; a build that raises (bad input, song.ogg out of
 sync) leaves both as they were.
 
+With `assemble(config, keep_earlier=<folder>)` (the page's charts: `songcharter chart --keep-earlier`) a build never
+destroys what it replaces: at the swap, an earlier folder whose notes.chart differs from the new one, or that holds
+files of the person's own, moves whole to `<folder>/<yyyyMMdd-HHmmss>/<its name>` (`_swap`), so `check_output` has
+nothing to refuse there. A failed build edited by hand is left where it is by the next good one. report.json's
+`notes_sha256` is the notes.chart as built, by which `edited` tells a chart edited since.
+
 The config (JSON; relative paths are relative to the config file, keys starting with "_" are ignored):
 
     {"audio": "input.wav",
@@ -113,6 +119,8 @@ The config (JSON; relative paths are relative to the config file, keys starting 
 from __future__ import annotations
 
 import bisect
+import errno
+import hashlib
 import json
 import math
 import os
@@ -120,6 +128,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
@@ -540,10 +549,10 @@ def _foreign(folder: Path) -> list[str]:
                   if not (p.is_file() and (p.name.lower() in ours or p.name.startswith("."))))
 
 
-def check_inputs(cfg: AssembleConfig) -> None:
+def check_inputs(cfg: AssembleConfig, keep_earlier: Path | None = None) -> None:
     """Raise before any work is done when a file the config names is missing, the sections file is not an allin1
     result, or the output folder (or <output>.failed) holds anything a build does not write: a build replaces what
-    is there, and the folder given might be Clone Hero's Songs folder."""
+    is there, and the folder given might be Clone Hero's Songs folder (with `keep_earlier` it is moved, not lost)."""
     named = [("audio", cfg.audio)] + [(f"stem {k}", p) for k, p in sorted(cfg.stems.items())]
     named += [(f"part {p.key}'s source", p.source) for p in cfg.parts]
     named += [(f"part {p.key}'s take", t) for p in cfg.parts for t in p.takes]
@@ -561,15 +570,16 @@ def check_inputs(cfg: AssembleConfig) -> None:
         _read_allin1_beats(cfg)
         _read_allin1_beats(cfg, downbeats=True)
     for folder in (cfg.output, failed_folder(cfg.output)):
-        check_output(folder)
+        check_output(folder, keep_earlier)
 
 
-def check_output(folder: Path) -> None:
-    """Raise when `folder` (an output, or its .failed) is a file or holds anything a build does not write."""
+def check_output(folder: Path, keep_earlier: Path | None = None) -> None:
+    """Raise when `folder` (an output, or its .failed) is a file or, without `keep_earlier` (which keeps such a folder
+    whole), holds anything a build does not write."""
     folder = Path(folder)
     if folder.exists() and not folder.is_dir():
         raise InputError(f"the output {folder} is a file, not a folder")
-    other = _foreign(folder)
+    other = _foreign(folder) if keep_earlier is None else []
     if other:
         raise InputError(f"{folder} holds what a build does not write ({', '.join(other[:5])}"
                          f"{', ...' if len(other) > 5 else ''}): give a new or empty folder as the output")
@@ -597,6 +607,7 @@ class AssembleResult:
     lead: LeadIn
     package: PackageResult
     issues: list[GateIssue]
+    earlier: Path | None = None   # where the folder this build replaced was kept (`keep_earlier`), None when none was
 
     @property
     def ok(self) -> bool:
@@ -1551,9 +1562,81 @@ def _ladder(expert: Track, own: dict[str, Track], tempo: TempoMap, sections: lis
     return out
 
 
-def _install(staging: Path, target: Path) -> Path:
+def _notes_sha(folder: Path) -> str:
+    return hashlib.sha256((folder / "notes.chart").read_bytes()).hexdigest()
+
+
+def edited(folder: Path) -> bool | None:
+    """Whether the notes.chart in a built song folder is no longer the one the build wrote (its report.json's
+    `notes_sha256`): somebody edited it. None when that cannot be told (a chart from before it was recorded)."""
+    try:
+        built = json.loads((folder / "report.json").read_text(encoding="utf-8"))["notes_sha256"]
+        return _notes_sha(folder) != built
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _keep_folder(keep: Path, name: str) -> Path:
+    """<keep>/<yyyyMMdd-HHmmss>/<name>, its parent made, and never one that was there (-2, -3, ... after the time)."""
+    keep.mkdir(parents=True, exist_ok=True)
+    stamp, n = time.strftime("%Y%m%d-%H%M%S"), 1
+    while True:
+        folder = keep / (stamp if n == 1 else f"{stamp}-{n}")
+        try:
+            folder.mkdir()
+            return folder / name
+        except FileExistsError:
+            n += 1
+
+
+def _swap(staging: Path, target: Path, keep: Path) -> Path:
+    """Put a finished build in `target`'s place and move the folder that was there, whole, to `_keep_folder(keep)`:
+    where it went. Two renames, so no folder is half made at any moment; when `keep` is on another file system, the
+    old folder is copied there first and deleted last. When it fails, `target` is as it was, and a ToolError says so."""
+    dest = None
+    try:
+        dest = _keep_folder(keep, target.name)
+        shutil.copymode(target, staging)   # mkdtemp's folder is its owner's alone
+        try:
+            os.rename(target, dest)
+            aside = dest
+        except OSError as e:
+            if e.errno != errno.EXDEV:
+                raise
+            aside = staging.with_suffix(".old.partial")   # a name jobs.partial_folders clears after a cancel
+            try:
+                shutil.copytree(target, dest, symlinks=True)
+            except BaseException:   # a full disk: half a copy, and `target` untouched
+                shutil.rmtree(dest, ignore_errors=True)
+                raise
+            os.rename(target, aside)
+        try:
+            os.rename(staging, target)
+        except BaseException:
+            os.rename(aside, target)
+            raise
+    except OSError as e:
+        if dest is not None:
+            try:
+                dest.parent.rmdir()   # only when empty: nothing kept is ever deleted here
+            except OSError:
+                pass
+        raise ToolError(f"the chart you had could not be moved aside ({e.strerror or 'copying it failed'}), so it stays "
+                        "where it was, and the new one was not put in its place") from e
+    if aside != dest:
+        shutil.rmtree(aside, ignore_errors=True)
+    return dest
+
+
+def _install(staging: Path, target: Path, keep: Path | None = None) -> Path | None:
     """Move a finished build from its staging folder into `target`, replacing what an earlier build left there
-    (check_inputs made sure it holds nothing else to lose; a background no earlier build wrote stays: `_ours`)."""
+    (check_inputs made sure it holds nothing else to lose; a background no earlier build wrote stays: `_ours`). With
+    `keep`, an earlier folder with another notes.chart or any file of the person's goes there first (`_swap`): where
+    it went, else None."""
+    if keep is not None and target.is_dir() and any(target.iterdir()):
+        notes = target / "notes.chart"
+        if _foreign(target) or not notes.is_file() or _notes_sha(target) != _notes_sha(staging):
+            return _swap(staging, target, keep)
     target.mkdir(parents=True, exist_ok=True)
     new = {p.name for p in staging.iterdir()}
     ours = _ours(target)   # by the earlier build's report.json, before the new one replaces it
@@ -1563,7 +1646,7 @@ def _install(staging: Path, target: Path) -> Path:
     for p in staging.iterdir():
         os.replace(p, target / p.name)
     staging.rmdir()
-    return target
+    return None
 
 
 def _remove_build(folder: Path) -> None:
@@ -1772,20 +1855,23 @@ def _octave_pass(cfg: AssembleConfig, first: BeatGrid, onsets: dict[str, list[fl
 
 
 def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | None = None,
-             art: dict | None = None, pipeline: dict | None = None) -> AssembleResult:
+             art: dict | None = None, pipeline: dict | None = None,
+             keep_earlier: Path | None = None) -> AssembleResult:
     """Build the song folder a config describes (the module docstring), write report.json into it and return the
     chart, the report and every issue. Errors in the checks or the gate do not raise: the build goes to
     <output>.failed for inspection (`AssembleResult.folder`), <output> keeps what it held, and `AssembleResult.ok`
     is False. Bad inputs and a song.ogg out of sync raise, and leave both folders as they were. `lyrics`: the text
     and its syllables' starts in seconds of the decode, written as [Events] lyrics. `art`: where the album art and
     the background came from (art.Pictures.record), for report.json's `art`. `pipeline`: the chart's device, takes
-    and fallbacks (pipeline.folder_record), written as report.json's `pipeline` (None from a bare assemble)."""
+    and fallbacks (pipeline.folder_record), written as report.json's `pipeline` (None from a bare assemble).
+    `keep_earlier`: the folder an earlier chart the build replaces moves to (the module docstring;
+    `AssembleResult.earlier`)."""
     if isinstance(config, (str, Path)):
         config = load_config(config)
     elif isinstance(config, dict):
         config = parse_config(config)
     cfg = config
-    check_inputs(cfg)
+    check_inputs(cfg, keep_earlier)
     songs = {p.key: _import(p) for p in cfg.parts}  # a bad source fails here, before any audio work
     takes = {p.key: _import_takes(p, songs[p.key]) for p in cfg.parts}
     sr = SAMPLE_RATE
@@ -2025,6 +2111,7 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
                           "length_difference": pkg.sync.length_difference,
                           "of": "the files summed" if len(pkg.files) > 1 else "song.ogg", "files": pkg.tracks}
         report["audio_files"] = list(pkg.files)
+        report["notes_sha256"] = _notes_sha(staging)
         report["ratings"] = {PART_INSTRUMENT[k]: v for k, v in ratings.items()}
         report["rating_features"] = features
         report["preview_start_ms"] = info.preview_start_ms
@@ -2070,13 +2157,14 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
         report["warnings"] = warnings
         (staging / "report.json").write_text(json.dumps(_jsonable(report), indent=1, ensure_ascii=False) + "\n",
                                              encoding="utf-8")
-        folder = _install(staging, target)
+        earlier = _install(staging, target, keep_earlier)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    if not errors:
-        _remove_build(failed_folder(cfg.output))  # an earlier failed build is stale now
-    return AssembleResult(folder, chart, report, grid, lead, replace(pkg, folder=folder), issues)
+    failed = failed_folder(cfg.output)
+    if not errors and (keep_earlier is None or edited(failed) is False):
+        _remove_build(failed)  # an earlier failed build is stale now
+    return AssembleResult(target, chart, report, grid, lead, replace(pkg, folder=target), issues, earlier)
 
 
 def art_record(cfg: AssembleConfig, art: dict | None) -> dict:

@@ -3,7 +3,7 @@
     songcharter chart <song file> --out DIR [--work DIR] [--instruments guitar,bass,drums]
                       [--levels expert|all|expert,hard,...] [--solos labels|stems|off|"NAME,NAME"] [--takes N]
                       [--seed N] [--device auto|cpu|cuda] [--no-cpu-retry] [--threads N] [--no-preview] [--lyrics FILE]
-                      [--stems] [--one-audio]
+                      [--stems] [--one-audio] [--keep-earlier DIR]
                       [--album-art FILE] [--background FILE] [--title ...] [--artist ...] [--album ...] [--year ...]
                       [--genre ...] [--events]
     songcharter assemble <config.json> [--out DIR]
@@ -29,7 +29,8 @@ sound over the song (or alone), so a wrong, late or missing note can be heard: a
 `chart --events` also writes the run's events (pipeline.py's module docstring) to stderr, each as one line
 `@@songcharter <json>` (ASCII), for the UI's job (ui/jobs.py); then, after the summary, `result` {"ok", "exit",
 "folder", "work", "preview" (the work folder's preview/, or null when no preview ran), "stems" (the stems folder,
-or null without --stems), "summary" (stdout's text)},
+or null without --stems), "earlier" (where --keep-earlier kept the folder that was there, or null), "summary"
+(stdout's text)},
 or, before exit 2, 3 or 130, `error` {"kind", "message"}: kind "input" for an errors.InputError or an OSError,
 "tool" for an errors.ToolError (or another errors.SongcharterError), "bug" (exit 3), "interrupted" (130). Without
 --events nothing of this is written.
@@ -353,6 +354,10 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--one-audio", action="store_true",
                    help="one song.ogg instead of a file per part charted (guitar.ogg, bass.ogg, drums.ogg, and "
                         "song.ogg the rest): the music does not drop out on a missed note")
+    c.add_argument("--keep-earlier", type=Path, metavar="DIR",
+                   help="move what is in the output folder to DIR/<date and time>/<its name> when the new chart takes "
+                        "its place, unless its notes are the same, instead of replacing it (the page does this; "
+                        "without it, an output folder with files of your own is refused)")
     for flag, key in (("--title", "name"), ("--artist", "artist"), ("--album", "album"), ("--year", "year"),
                       ("--genre", "genre")):
         c.add_argument(flag, dest=f"meta_{key}", metavar="TEXT",
@@ -435,7 +440,7 @@ def main(argv: list[str] | None = None) -> int:
                                        solos=args.solos, preview=not args.no_preview, lyrics=lyrics,
                                        album_art=args.album_art, background=args.background,
                                        cpu_retry=not args.no_cpu_retry, stems=args.stems, one_audio=args.one_audio,
-                                       seed=args.seed)
+                                       seed=args.seed, keep_earlier=args.keep_earlier)
             done = pipeline.chart(args.song, args.out, options, events=_event if events else None)
             result, extra = done.assembled, pipeline.summary(done)
         else:
@@ -462,6 +467,7 @@ def main(argv: list[str] | None = None) -> int:
         _event({"event": "result", "ok": result.ok, "exit": code, "folder": str(result.folder), "work": str(done.work),
                 "preview": str(done.work / "preview") if done.preview else None,
                 "stems": str(done.stems) if done.stems is not None else None,
+                "earlier": str(result.earlier) if result.earlier is not None else None,
                 "summary": text + (f"\n{extra}" if extra else "")})
     return code
 
