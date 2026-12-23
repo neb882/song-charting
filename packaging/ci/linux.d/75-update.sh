@@ -7,7 +7,8 @@
 #      their release paths (/neb882/song-charting/releases/download/v<version>/), each line exactly as its GUIDE.md
 #      has it but for https://github.com/ becoming the server, and $SONGCHARTER_RELEASE_URL naming it for the tarball;
 #      the notice's line for the new version (updates.install_line) is GUIDE.md's own;
-#   2. 0.1.0 installed with its line (Enter at the licence prompt), and CI's clip charted with `songcharter chart`
+#   2. 0.1.0 installed with its line (Enter at the licence prompt; its scan-chart packages are put there first, as its
+#      npm ci can no longer run), and CI's clip charted with `songcharter chart`
 #      (its work folder noted), under a made-up long name that v0.1.0 cuts inside a word and M5-06's safe_name at a
 #      space, so the two versions name its work folder differently (M5-12);
 #   3. the new line pasted while 0.1.0's page (`songcharter`) still runs: exit 2, its last line "songcharter: songcharter
@@ -151,6 +152,18 @@ echo "75-update: the notice for v9.9.9 should be $expect_999"
 docker run -d --init --name "$name" --network host -v "$PWD/packaging/ci:/ci:ro" ubuntu:26.04 sleep infinity >/dev/null
 docker exec -e DEBIAN_FRONTEND=noninteractive "$name" bash -euo pipefail -c \
   'apt-get update -qq && apt-get install -y -qq curl ca-certificates git xz-utils >/dev/null && useradd -m friend'
+# v0.1.0 to v0.5.0 pin scan-chart 8.0.1, one of whose packages came from a git repository deleted in November 2026: their
+# `npm ci` can never run again. So 0.1.0 finds its scan-chart folder filled, as on a PC that installed it before then:
+# the packages with v0.1.0's stamp (its lock's SHA-256 and Node's version), here those of tools/scan-chart (scan-chart
+# 8.0.3, whose code is 8.0.1's byte for byte). The update must then fetch the new lock's packages itself.
+[ -f tools/scan-chart/node_modules/scan-chart/package.json ] || fail "tools/scan-chart/node_modules is missing (npm ci)"
+old_node=$(sed -n 's/^NODE_VERSION = "\([^"]*\)".*/\1/p' "$old_tree/songcharter/runtime.py")
+[ -n "$old_node" ] || fail "no NODE_VERSION in v$old's runtime.py"
+scan=/home/friend/.local/share/songcharter/runtime/scan-chart
+docker exec -u friend "$name" mkdir -p "$scan"
+docker cp tools/scan-chart/node_modules "$name:$scan/" >/dev/null
+printf '%s node-v%s\n' "$(sha256sum "$old_tree/tools/scan-chart/package-lock.json" | cut -d' ' -f1)" "$old_node" |
+  docker exec -i "$name" sh -c "cat >$scan/.songcharter-npm && chown -R friend:friend $scan"
 clip_stem="Imaginary Band Name - A Made Up Song Title (Live)"   # made up; v0.1.0 cuts it at "Tit", M5-06 at "Song"
 docker exec -i -u friend -e HOME=/home/friend -e STEM="$clip_stem" "$name" sh -c 'mkdir -p ~/clips && cat >~/clips/"$STEM.wav"' \
   <"$CI_CLIP"
@@ -330,6 +343,10 @@ line /tmp/update.log "$NEW_URL" "$NEW_LINE"
 installed_new /tmp/update.log
 grep -qx "uv 0.13.5: already here" /tmp/update.log || die "uv was not kept"
 [ ! -e "$home/app/$OLD" ] || die "app/$OLD is still there"
+cmp -s "$home/runtime/scan-chart/package-lock.json" "$home/app/$NEW/tools/scan-chart/package-lock.json" ||
+  die "the scan-chart folder has not the new lock"
+grep -q "^$(sha256sum "$home/runtime/scan-chart/package-lock.json" | cut -d" " -f1) " "$home/runtime/scan-chart/.songcharter-npm" ||
+  die "the scan-chart packages are not the new lock'"'"'s"
 no_download /tmp/update.log'
 keep /tmp/update.log
 only "$before" "$base/v$new/install.sh" "$base/v$new/songcharter-$new.tar.gz" "$base/v$new/SHA256SUMS"
