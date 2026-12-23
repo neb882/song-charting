@@ -44,6 +44,27 @@ jobs:
           & "$env:SystemRoot\System32\tar.exe" --version
           New-Item -ItemType Directory $env:ROOT, $env:DL, "$env:ROOT\app", "$env:ROOT\py" | Out-Null
 
+      - name: Windows' own Smart App Control rules, in audit mode, by signature alone
+        continue-on-error: true
+        shell: powershell
+        run: |
+          # The example policy that comes with Windows, without the cloud's reputation and only logging: from here on the
+          # kernel logs an event 3076 for each file these rules would block.
+          $src = "$env:SystemRoot\schemas\CodeIntegrity\ExamplePolicies\SmartAppControl.xml"; $xml = "$env:DL\sac.xml"
+          Get-ChildItem (Split-Path $src) | ForEach-Object Name
+          [xml]$p = Get-Content $src -Raw
+          'its options:'; $p.SiPolicy.Rules.Rule | ForEach-Object { "  $($_.Option)" }
+          foreach ($o in @($p.SiPolicy.Rules.Rule)) { if ($o.Option -in 'Enabled:Intelligent Security Graph Authorization', 'Enabled:Conditional Windows Lockdown Policy') { [void]$p.SiPolicy.Rules.RemoveChild($o) } }
+          $p.Save($xml)
+          Set-RuleOption -FilePath $xml -Option 3
+          Set-CIPolicyIdInfo -FilePath $xml -PolicyName 'SAC by signature, audit' -ResetPolicyID
+          [xml]$p = Get-Content $xml -Raw
+          'the options used:'; $p.SiPolicy.Rules.Rule | ForEach-Object { "  $($_.Option)" }
+          $cip = "$env:DL\$($p.SiPolicy.PolicyID).cip"
+          ConvertFrom-CIPolicy -XmlFilePath $xml -BinaryFilePath $cip
+          CiTool.exe --update-policy $cip -json
+          (CiTool.exe --list-policies -json | ConvertFrom-Json).Policies | Where-Object IsEnforced | ForEach-Object { "  $($_.FriendlyName) $($_.PolicyID)" }
+
       - name: Write the scripts
         shell: bash
         run: |
@@ -155,12 +176,14 @@ jobs:
           sys.exit(bool(bad))
           EOF
           cat > /c/sc-native/app/chart.py <<'EOF'
-          """chart.py ROOT CLIP WORK PART...: one engine process a part on the CPU, then one song folder, then scan-chart."""
+          """chart.py ROOT CLIP WORK PART...: one engine process a part (on the CPU, or on DEVICE=webgpu), then one song folder,
+          then scan-chart."""
           import ctypes, hashlib, json, os, re, shutil, subprocess, sys, time, uuid
           from ctypes import wintypes
           import numpy as np, soundfile as sf
 
           root, clip, work, *parts = sys.argv[1:]
+          device = os.environ.get("DEVICE", "cpu")
           node, ffmpeg = rf"{root}\node\node.exe", rf"{root}\py\Library\bin\ffmpeg.exe"
 
           class Counters(ctypes.Structure):
@@ -191,8 +214,8 @@ jobs:
                      "originalAudioSha256": digest, "audioIdentity": None,
                      "sourceTransform": {"kind": "original", "leadInSilenceSeconds": 0, "leadInSilenceMs": 0, "key": "lead-in:0", "label": "No lead-in"},
                      "outputDir": odir, "cacheDir": cache, "title": "clip", "metadata": {"title": "clip", "artist": ""}, "difficulty": "expert",
-                     "generation": p["generation"].get("generation", p["generation"]), "timingDevice": "cpu", "transcriberDevice": "cpu",
-                     "demucsDevice": "cpu", "hardwareMode": "cpu", "keepStems": False, "demucsWorkspace": dw, "timingWorkspace": tw,
+                     "generation": p["generation"].get("generation", p["generation"]), "timingDevice": device, "transcriberDevice": device,
+                     "demucsDevice": device, "hardwareMode": device, "keepStems": False, "demucsWorkspace": dw, "timingWorkspace": tw,
                      "engine": {"platform": "win32", "runtime": None, "modelsFolder": rf"{root}\models", "modelRoots": [rf"{root}\models"]},
                      "createdAt": int(time.time() * 1000)}
               json.dump(job, open(rf"{jdir}\job.json", "w", encoding="utf-8"))
@@ -207,7 +230,7 @@ jobs:
                   e = json.loads(line)
                   if e["status"] == "running": began.setdefault(e["stage"], e["time"])
                   elif e["status"] == "completed" and e["stage"] in began:
-                      stages.append(f"{e['stage']} {(e['time'] - began[e['stage']]) / 1000:.1f}" + (" (cached)" if e.get("cache") == "hit" else ""))
+                      stages.append(f"{e['stage']} {(e['time'] - began[e['stage']]) / 1000:.1f} {e.get('device') or ''}".rstrip() + (" (cached)" if e.get("cache") == "hit" else ""))
               try: res = json.load(open(rf"{odir}\result.json", encoding="utf-8"))
               except OSError: res = {}
               print(f"{part}: exit {proc.returncode}, {res.get('status')}, {wall:.1f} s; {peak(proc)}; seconds a stage: {', '.join(stages)}", flush=True)
@@ -377,28 +400,6 @@ jobs:
           'on disk:'; foreach ($d in 'node', 'py', 'engine', 'engine\node_modules', 'engine\node_modules\onnxruntime-node', 'engine\node_modules\onnxruntime-node\bin\napi-v6\win32\x64', 'scan-chart', 'models', 'work') { MB "$env:ROOT\$d" }
           MB $env:ROOT
 
-      - name: Windows' own Smart App Control rules, in audit mode, by signature alone
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        shell: powershell
-        run: |
-          # The example policy that comes with Windows, without the cloud's reputation and only logging: from here on the
-          # kernel logs an event 3076 for each file these rules would block.
-          $src = "$env:SystemRoot\schemas\CodeIntegrity\ExamplePolicies\SmartAppControl.xml"; $xml = "$env:DL\sac.xml"
-          Get-ChildItem (Split-Path $src) | ForEach-Object Name
-          [xml]$p = Get-Content $src -Raw
-          'its options:'; $p.SiPolicy.Rules.Rule | ForEach-Object { "  $($_.Option)" }
-          foreach ($o in @($p.SiPolicy.Rules.Rule)) { if ($o.Option -in 'Enabled:Intelligent Security Graph Authorization', 'Enabled:Conditional Windows Lockdown Policy') { [void]$p.SiPolicy.Rules.RemoveChild($o) } }
-          $p.Save($xml)
-          Set-RuleOption -FilePath $xml -Option 3
-          Set-CIPolicyIdInfo -FilePath $xml -PolicyName 'SAC by signature, audit' -ResetPolicyID
-          [xml]$p = Get-Content $xml -Raw
-          'the options used:'; $p.SiPolicy.Rules.Rule | ForEach-Object { "  $($_.Option)" }
-          $cip = "$env:DL\$($p.SiPolicy.PolicyID).cip"
-          ConvertFrom-CIPolicy -XmlFilePath $xml -BinaryFilePath $cip
-          CiTool.exe --update-policy $cip -json
-          (CiTool.exe --list-policies -json | ConvertFrom-Json).Policies | Where-Object IsEnforced | ForEach-Object { "  $($_.FriendlyName) $($_.PolicyID)" }
-
       - name: The same folder under a path with a space and a non-ASCII letter
         if: ${{ !cancelled() }}
         run: |
@@ -417,9 +418,64 @@ jobs:
           $new = 'C:\Test für Musik\sc native'
           Start-Process "$new\py\Library\lib\nmake\x86_64-w64-mingw32-nmakehlp.exe" -Wait -WindowStyle Hidden
           & "$new\py\python.exe" -c "import ctypes, sys; b = bytearray(open(sys.argv[1], 'rb').read()); b[0x50] ^= 1; open(sys.argv[2], 'wb').write(b); ctypes.WinDLL(sys.argv[2])" "$new\py\DLLs\_queue.pyd" "$env:DL\control.dll"
+          # What a chart on the GPU would load too: WebGPU's shader compiler, and DirectML.
+          foreach ($f in 'dxcompiler.dll', 'dxil.dll', 'DirectML.dll') { & "$new\py\python.exe" -c "import ctypes, sys; ctypes.WinDLL(sys.argv[1]); print('loaded', sys.argv[1][-14:])" "$new\engine\node_modules\onnxruntime-node\bin\napi-v6\win32\x64\$f" }
           Start-Sleep 3
           $n = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = 3076, 3077 } -ErrorAction SilentlyContinue | ForEach-Object {
             $x = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $x[$_.Name] = $_.'#text' }
             [pscustomobject]@{ Id = $_.Id; File = $x['File Name']; By = $x['Process Name'] }
           }
-          "$(@($n).Count) events:"; $n | Group-Object Id, File, By | ForEach-Object { "  $($_.Count) | $($_.Name)" }
+          $all = @($n); $n = @($all | Where-Object { "$($_.File) $($_.By)" -match 'sc-native|sc native|sc-dl' })
+          "$($all.Count) events since the rules came on, before the install; $($n.Count) of them ours:"; $n | Group-Object Id, File, By | ForEach-Object { "  $($_.Count) | $($_.Name)" }
+
+  # The check for a Windows PC with Smart App Control on, as its steps would be pasted into Windows PowerShell.
+  owner-check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: The steps for a PC
+        shell: powershell
+        env:
+          REF: ${{ github.sha }}
+        run: |
+          $ref = $env:REF
+          $ProgressPreference = 'SilentlyContinue'
+          $R = $env:ROOT = 'C:\sc-native'; $D = $env:DL = 'C:\sc-dl'; $t0 = Get-Date
+          $raw = "https://raw.githubusercontent.com/neb882/song-charting/$ref"; $tar = "$env:SystemRoot\System32\tar.exe"
+          "Smart App Control: $((Get-MpComputerStatus).SmartAppControlState)"
+          mkdir $R, $D, "$R\app", "$R\py", "$R\scan-chart" | Out-Null
+
+          # 1. the scripts, out of the workflow file
+          curl.exe -fsSL -o "$D\w.yml" "$raw/.github/workflows/win-native.yml"
+          foreach ($m in [regex]::Matches([IO.File]::ReadAllText("$D\w.yml"), "(?ms)^ {10}cat > /c/sc-native/app/(\S+) <<'EOF'\r?\n(.*?)^ {10}EOF")) { [IO.File]::WriteAllText("$R\app\$($m.Groups[1].Value)", ($m.Groups[2].Value -replace '(?m)^ {10}', '')) }
+
+          # 2. Node, then Python and ffmpeg: each file against its SHA-256
+          curl.exe -fsSL -o "$D\node.zip" https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip
+          if ((Get-FileHash "$D\node.zip").Hash -ne '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc') { throw 'Node: wrong SHA-256' }
+          & $tar -xf "$D\node.zip" -C $D; Move-Item "$D\node-v24.24.0-win-x64" "$R\node"
+          foreach ($line in Get-Content "$R\app\packages.txt") {
+            $name, $sha = $line.Trim() -split ' '; $f = "$D\$(Split-Path $name -Leaf)"; $x = "$D\x"
+            curl.exe -fsSL -o $f "https://repo.anaconda.com/pkgs/main/$name"
+            if ((Get-FileHash $f).Hash -ne $sha) { throw "${name}: wrong SHA-256" }
+            mkdir $x | Out-Null; & $tar -xf $f -C $x; & $tar -xf (Get-Item "$x\pkg-*.tar.zst").FullName -C "$R\py"; Remove-Item -Recurse $x
+          }
+
+          # 3. the engine and scan-chart, with their own locks
+          $sha = 'ced7d2aa2e259afe7066792d9693fb4859a5e28e'
+          curl.exe -fsSL -o "$D\engine.zip" "https://github.com/dvar0/autochart/archive/$sha.zip"
+          & $tar -xf "$D\engine.zip" -C $D; Move-Item "$D\autochart-$sha" "$R\engine"
+          foreach ($f in 'package.json', 'package-lock.json', 'scan.cjs') { curl.exe -fsSL -o "$R\scan-chart\$f" "$raw/tools/scan-chart/$f" }
+          curl.exe -fsSL -o "$R\app\make_clip.py" "$raw/packaging/ci/make_clip.py"
+          $env:PATH = "$R\node;$R\py;$R\py\Library\bin;$env:SystemRoot\System32;$env:SystemRoot"
+          foreach ($d2 in 'engine', 'scan-chart') { cd "$R\$d2"; & "$R\node\node.exe" "$R\node\node_modules\npm\bin\npm-cli.js" ci --omit=dev --ignore-scripts --no-audit --no-fund }
+          foreach ($n in 'msvcp140', 'msvcp140_1', 'msvcp140_atomic_wait', 'vcruntime140', 'vcruntime140_1') { Copy-Item "$R\py\$n.dll" "$R\engine\node_modules\onnxruntime-node\bin\napi-v6\win32\x64" }
+          cd $R; & "$R\py\python.exe" "$R\app\weights.py" $R
+
+          # 4. the clip: on the CPU, then on the graphics card
+          & "$R\py\python.exe" "$R\app\make_clip.py" "$D\clip.wav" 30
+          & "$R\py\python.exe" "$R\app\chart.py" $R "$D\clip.wav" "$R\work-cpu" drums bass guitar
+          $env:DEVICE = 'webgpu'; & "$R\py\python.exe" "$R\app\chart.py" $R "$D\clip.wav" "$R\work-gpu" drums bass guitar
+
+          # 5. what Smart App Control blocked since the start: nothing is the pass
+          $n = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = 3077; StartTime = $t0 } -ErrorAction SilentlyContinue)
+          "$($n.Count) blocked files; $([int]((Get-Date) - $t0).TotalMinutes) minutes"; $n | ForEach-Object Message | Sort-Object -Unique
