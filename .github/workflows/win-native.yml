@@ -491,6 +491,8 @@ jobs:
           catch { if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { $ev = @() } else { $ev = @(); $done = $false; "the log cannot be read: $_" } }
           $names = @($ev | ForEach-Object { $x = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $x[$_.Name] = $_.'#text' }; $x['File Name'] } | Where-Object { $_ -like '*\sc-test\*' } | Sort-Object -Unique)
           $control = @($names -like '*\sc-test\dl\control.dll').Count; $ours = @($names -notlike '*\sc-test\dl\control.dll')
+          # Windows keeps a copy of each certificate list it fetched for these downloads: those go too.
+          Get-ChildItem "$env:USERPROFILE\AppData\LocalLow\Microsoft\CryptnetUrlCache" -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object CreationTime -ge (Get-Item $R).CreationTime | Remove-Item -Force -ErrorAction SilentlyContinue
           '----- copy from here -----'
           "Smart App Control: $sac; charted: $done; the spoilt file refused: $($control -eq 1); other files refused: $($ours.Count); $([int]((Get-Date) - $t0).TotalMinutes) minutes"
           $ours | ForEach-Object { "  refused: $_" }
@@ -528,9 +530,16 @@ jobs:
           function Snapshot { $h = @{}; Get-ChildItem C:\ -Force | ForEach-Object { $h[$_.FullName] = 0 }; Get-ChildItem C:\Users\player, C:\Users\Public, C:\ProgramData, C:\Windows\Temp -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $h[$_.FullName] = "$($_.LastWriteTimeUtc.Ticks) $($_.Length)" }; $h }
           AsPlayer 'whoami /groups | findstr /i "S-1-5-32 S-1-16" & powershell -NoProfile -Command "(Get-MpComputerStatus).SmartAppControlState"'
           $before = Snapshot
-          AsPlayer ('mkdir C:\sc-test & curl.exe -fsSL -o C:\sc-test\w.yml https://raw.githubusercontent.com/neb882/song-charting/' + $env:REF + '/.github/workflows/win-native.yml & powershell -NoProfile -Command "iex ((gc -Raw C:\sc-test\w.yml) -split ''#####check'')[1]"')
+          $get = 'mkdir C:\sc-test & curl.exe -fsSL -o C:\sc-test\w.yml https://raw.githubusercontent.com/neb882/song-charting/' + $env:REF + '/.github/workflows/win-native.yml & '
+          $check = 'powershell -NoProfile -Command "iex ((gc -Raw C:\sc-test\w.yml) -split ''#####check'')[1]"'
+          AsPlayer ($get + $check)
           "the folder: $([int]((Get-ChildItem C:\sc-test -Recurse -File -Force | Measure-Object Length -Sum).Sum / 1e6)) MB; its longest path: $((Get-ChildItem C:\sc-test -Recurse -Force | ForEach-Object { $_.FullName.Length } | Measure-Object -Maximum).Maximum) characters"
           AsPlayer 'rd /s /q C:\sc-test'
           "after rd, the folder is there: $(Test-Path C:\sc-test)"
           $after = Snapshot; 'files new or changed outside the folder:'
-          $after.Keys | Where-Object { $before[$_] -ne $after[$_] } | Sort-Object | ForEach-Object { "  $_ | $((Get-Acl -LiteralPath $_ -ErrorAction SilentlyContinue).Owner)" }
+          $after.Keys | Where-Object { $before[$_] -ne $after[$_] } | Sort-Object | ForEach-Object { "  $_" }
+
+          '=== the same line, with one of our own files spoilt on the way: it must say FAIL and name sndfile.dll ==='
+          $spoil = '$w = "C:\sc-test\w.yml"; $t = [IO.File]::ReadAllText($w); $q = [string][char]39; $a = $q + "2 of 5: the engine and scan-chart" + $q; [IO.File]::WriteAllText($w, $t.Replace($a, "`$s = `"`$R\py\Library\bin\sndfile.dll`"; `$b = [IO.File]::ReadAllBytes(`$s); `$b[80] = `$b[80] -bxor 1; [IO.File]::WriteAllBytes(`$s, `$b); " + $a))'
+          AsPlayer ($get + 'powershell -NoProfile -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($spoil)) + ' & ' + $check)
+          AsPlayer 'rd /s /q C:\sc-test'
