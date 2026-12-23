@@ -425,8 +425,7 @@ jobs:
             $x = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $x[$_.Name] = $_.'#text' }
             [pscustomobject]@{ Id = $_.Id; File = $x['File Name']; By = $x['Process Name'] }
           }
-          $all = @($n); $n = @($all | Where-Object { "$($_.File) $($_.By)" -match 'sc-native|sc native|sc-dl' })
-          "$($all.Count) events since the rules came on, before the install; $($n.Count) of them ours:"; $n | Group-Object Id, File, By | ForEach-Object { "  $($_.Count) | $($_.Name)" }
+          "$(@($n).Count) events since the rules came on, before the install:"; $n | Group-Object Id, File, By | ForEach-Object { "  $($_.Count) | $($_.Name)" }
 
   # The check for a Windows PC with Smart App Control on, as its steps would be pasted into Windows PowerShell.
   owner-check:
