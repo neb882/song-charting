@@ -378,6 +378,7 @@ jobs:
               $loads.Add(@([uint32]$e.Properties[$ix[0]].Value, $e.Properties[$ix[1]].Value))
             }
           }
+          tracerpt.exe "$env:DL\images.etl" -summary "$env:DL\summary.txt" -y | Out-Null; Get-Content "$env:DL\summary.txt" | Where-Object { $_ -match 'Lost' }
           'processes:'; $ours.Values | Group-Object | ForEach-Object { "  $($_.Count) $($_.Name)" }
           $traced = @($loads | Where-Object { $ours.ContainsKey($_[0]) } | ForEach-Object { Dos $_[1] } | Sort-Object -Unique)
           $sampled = @(Get-Content "$env:DL\sampled.txt" -Encoding utf8 | Sort-Object -Unique)
@@ -427,54 +428,109 @@ jobs:
           }
           "$(@($n).Count) events since the rules came on, before the install:"; $n | Group-Object Id, File, By | ForEach-Object { "  $($_.Count) | $($_.Name)" }
 
-  # The check for a Windows PC with Smart App Control on, as its steps would be pasted into Windows PowerShell.
+  # The check for a Windows PC with Smart App Control on: one line for the Command Prompt, which takes the text between
+  # the two marks out of this file and runs it. Here a user without administrator rights runs that same line, under
+  # Windows' Smart App Control rules enforced by signature alone: a file they refuse does not load.
   owner-check:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - name: The steps for a PC
+      - name: The check itself (only parsed here; the pasted line below runs it)
+        shell: powershell
+        run: |
+          exit
+          #####check
+          $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; $t0 = Get-Date
+          $R = 'C:\sc-test'; $D = "$R\dl"; $tar = "$env:SystemRoot\System32\tar.exe"; $done = $false
+          $raw = 'https://raw.githubusercontent.com/neb882/song-charting/aaa305348a4228485c0a97a577b21cd843b9ce91'
+          function Ok($what) { if ($LASTEXITCODE) { throw "$what failed ($LASTEXITCODE)" } }
+          $sac = (Get-MpComputerStatus).SmartAppControlState
+          $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          "Smart App Control: $sac; administrator: $admin; PowerShell $($PSVersionTable.PSVersion), $($ExecutionContext.SessionState.LanguageMode)"
+          try {
+            if ("$(& $tar --version)" -notmatch 'zstd') { throw 'this Windows is too old: its tar cannot read zstd' }
+            if (([IO.DriveInfo]'C').AvailableFreeSpace -lt 6GB) { throw 'less than 6 GB free on C:' }
+            foreach ($d2 in 'dl', 'tmp', 'app', 'py', 'scan-chart') { New-Item -ItemType Directory "$R\$d2" | Out-Null }
+            $env:TEMP = $env:TMP = "$R\tmp"; $env:npm_config_cache = "$D\npm"; $env:npm_config_update_notifier = 'false'
+            '1 of 5: Node, Python and ffmpeg'
+            foreach ($m in [regex]::Matches([IO.File]::ReadAllText("$R\w.yml"), "(?ms)^ {10}cat > /c/sc-native/app/(\S+) <<'EOF'\r?\n(.*?)^ {10}EOF")) { [IO.File]::WriteAllText("$R\app\$($m.Groups[1].Value)", ($m.Groups[2].Value -replace '(?m)^ {10}', '')) }
+            curl.exe -fsSL --retry 4 -o "$D\node.zip" https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip; Ok 'the download of Node'
+            if ((Get-FileHash "$D\node.zip").Hash -ne '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc') { throw 'Node: wrong SHA-256' }
+            & $tar -xf "$D\node.zip" -C $D; Ok 'unpacking Node'; Move-Item "$D\node-v24.24.0-win-x64" "$R\node"
+            foreach ($line in Get-Content "$R\app\packages.txt") {
+              $name, $sha = $line.Trim() -split ' '; $f = "$D\$(Split-Path $name -Leaf)"; $x = "$D\x"
+              curl.exe -fsSL --retry 4 -o $f "https://repo.anaconda.com/pkgs/main/$name"; Ok $name
+              if ((Get-FileHash $f).Hash -ne $sha) { throw "${name}: wrong SHA-256" }
+              New-Item -ItemType Directory $x | Out-Null
+              & $tar -xf $f -C $x; Ok $name; & $tar -xf (Get-Item "$x\pkg-*.tar.zst").FullName -C "$R\py"; Ok $name
+              Remove-Item -Recurse -Force $x
+            }
+            '2 of 5: the engine and scan-chart'
+            $sha = 'ced7d2aa2e259afe7066792d9693fb4859a5e28e'
+            curl.exe -fsSL --retry 4 -o "$D\engine.zip" "https://github.com/dvar0/autochart/archive/$sha.zip"; Ok 'the download of the engine'
+            & $tar -xf "$D\engine.zip" -C $D; Ok 'unpacking the engine'; Move-Item "$D\autochart-$sha" "$R\engine"
+            foreach ($f in 'package.json', 'package-lock.json', 'scan.cjs') { curl.exe -fsSL --retry 4 -o "$R\scan-chart\$f" "$raw/tools/scan-chart/$f"; Ok $f }
+            curl.exe -fsSL --retry 4 -o "$R\app\make_clip.py" "$raw/packaging/ci/make_clip.py"; Ok 'make_clip.py'
+            $env:PATH = "$R\node;$R\py;$R\py\Library\bin;$env:SystemRoot\System32;$env:SystemRoot"
+            foreach ($d2 in 'engine', 'scan-chart') { Set-Location "$R\$d2"; & "$R\node\node.exe" "$R\node\node_modules\npm\bin\npm-cli.js" ci --omit=dev --ignore-scripts --no-audit --no-fund; Ok "npm ci in $d2" }
+            Set-Location $R; $ort = "$R\engine\node_modules\onnxruntime-node\bin\napi-v6\win32\x64"
+            foreach ($n in 'msvcp140', 'msvcp140_1', 'msvcp140_atomic_wait', 'vcruntime140', 'vcruntime140_1') { Copy-Item "$R\py\$n.dll" $ort }
+            '3 of 5: the weights (1.4 GB)'
+            & "$R\py\python.exe" "$R\app\weights.py" $R | Select-Object -Last 1; Ok 'the weights'
+            '4 of 5: a chart of a made clip, on the processor'
+            & "$R\py\python.exe" "$R\app\make_clip.py" "$D\clip.wav" 30; Ok 'the clip'
+            & "$R\py\python.exe" "$R\app\chart.py" $R "$D\clip.wav" "$R\work" drums bass guitar; Ok 'the chart'
+            '5 of 5: the files a graphics card would need, then one spoilt file, which must be refused'
+            foreach ($f in 'dxcompiler.dll', 'dxil.dll', 'DirectML.dll') { & "$R\py\python.exe" -c "import ctypes, sys; ctypes.WinDLL(sys.argv[1])" "$ort\$f"; Ok $f; "  $f loads" }
+            $done = $true
+            & "$R\py\python.exe" -c "import sys; b = bytearray(open(sys.argv[1], 'rb').read()); b[0x50] ^= 1; open(sys.argv[2], 'wb').write(b)" "$R\py\DLLs\_queue.pyd" "$D\control.dll"
+            & "$R\py\python.exe" -c "import ctypes, sys; k = ctypes.WinDLL('kernel32', use_last_error=True); k.SetErrorMode(0x8003); print('  control.dll', 'LOADED' if k.LoadLibraryW(sys.argv[1]) else 'refused, Windows error %d' % ctypes.get_last_error())" "$D\control.dll"
+          } catch { "STOPPED: $_" }
+          Start-Sleep 3
+          try { $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = 3077; StartTime = $t0 }) }
+          catch { if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { $ev = @() } else { $ev = @(); $done = $false; "the log cannot be read: $_" } }
+          $names = @($ev | ForEach-Object { $x = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $x[$_.Name] = $_.'#text' }; $x['File Name'] } | Where-Object { $_ -like '*\sc-test\*' } | Sort-Object -Unique)
+          $control = @($names -like '*\sc-test\dl\control.dll').Count; $ours = @($names -notlike '*\sc-test\dl\control.dll')
+          '----- copy from here -----'
+          "Smart App Control: $sac; charted: $done; the spoilt file refused: $($control -eq 1); other files refused: $($ours.Count); $([int]((Get-Date) - $t0).TotalMinutes) minutes"
+          $ours | ForEach-Object { "  refused: $_" }
+          if ($ours.Count -or -not $done) { 'VERDICT: FAIL' } elseif ($control -and $sac -eq 'On') { 'VERDICT: PASS' } else { 'VERDICT: NOT SHOWN (Smart App Control is not on, or it did not refuse the spoilt file)' }
+          #####check
+
+      - name: Smart App Control's rules, enforced, by signature alone
+        shell: powershell
+        run: |
+          mkdir C:\sc-rules | Out-Null; $xml = 'C:\sc-rules\sac.xml'
+          [xml]$p = Get-Content "$env:SystemRoot\schemas\CodeIntegrity\ExamplePolicies\SmartAppControl.xml" -Raw
+          foreach ($o in @($p.SiPolicy.Rules.Rule)) { if ($o.Option -in 'Enabled:Intelligent Security Graph Authorization', 'Enabled:Conditional Windows Lockdown Policy') { [void]$p.SiPolicy.Rules.RemoveChild($o) } }
+          $p.Save($xml)
+          Set-CIPolicyIdInfo -FilePath $xml -PolicyName 'SAC by signature, enforced' -ResetPolicyID
+          [xml]$p = Get-Content $xml -Raw; $p.SiPolicy.Rules.Rule | ForEach-Object { "  $($_.Option)" }
+          $cip = "C:\sc-rules\$($p.SiPolicy.PolicyID).cip"; ConvertFrom-CIPolicy -XmlFilePath $xml -BinaryFilePath $cip
+          CiTool.exe --update-policy $cip -json
+          (CiTool.exe --list-policies -json | ConvertFrom-Json).Policies | Where-Object IsEnforced | ForEach-Object { "  $($_.FriendlyName)" }
+          'an unsigned program of this machine, which must be refused:'
+          try { & 'C:\Program Files\Git\usr\bin\cat.exe' --version; '  it RAN' } catch { "  $_" }
+
+      - name: The pasted lines, by a user without administrator rights
         shell: powershell
         env:
           REF: ${{ github.sha }}
         run: |
-          $ref = $env:REF
-          $ProgressPreference = 'SilentlyContinue'
-          $R = $env:ROOT = 'C:\sc-native'; $D = $env:DL = 'C:\sc-dl'; $t0 = Get-Date
-          $raw = "https://raw.githubusercontent.com/neb882/song-charting/$ref"; $tar = "$env:SystemRoot\System32\tar.exe"
-          "Smart App Control: $((Get-MpComputerStatus).SmartAppControlState)"
-          mkdir $R, $D, "$R\app", "$R\py", "$R\scan-chart" | Out-Null
-
-          # 1. the scripts, out of the workflow file
-          curl.exe -fsSL -o "$D\w.yml" "$raw/.github/workflows/win-native.yml"
-          foreach ($m in [regex]::Matches([IO.File]::ReadAllText("$D\w.yml"), "(?ms)^ {10}cat > /c/sc-native/app/(\S+) <<'EOF'\r?\n(.*?)^ {10}EOF")) { [IO.File]::WriteAllText("$R\app\$($m.Groups[1].Value)", ($m.Groups[2].Value -replace '(?m)^ {10}', '')) }
-
-          # 2. Node, then Python and ffmpeg: each file against its SHA-256
-          curl.exe -fsSL -o "$D\node.zip" https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip
-          if ((Get-FileHash "$D\node.zip").Hash -ne '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc') { throw 'Node: wrong SHA-256' }
-          & $tar -xf "$D\node.zip" -C $D; Move-Item "$D\node-v24.24.0-win-x64" "$R\node"
-          foreach ($line in Get-Content "$R\app\packages.txt") {
-            $name, $sha = $line.Trim() -split ' '; $f = "$D\$(Split-Path $name -Leaf)"; $x = "$D\x"
-            curl.exe -fsSL -o $f "https://repo.anaconda.com/pkgs/main/$name"
-            if ((Get-FileHash $f).Hash -ne $sha) { throw "${name}: wrong SHA-256" }
-            mkdir $x | Out-Null; & $tar -xf $f -C $x; & $tar -xf (Get-Item "$x\pkg-*.tar.zst").FullName -C "$R\py"; Remove-Item -Recurse $x
+          $pw = 'Aa1!' + [guid]::NewGuid(); "::add-mask::$pw"; $spw = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser player -Password $spw | Out-Null; Add-LocalGroupMember -SID S-1-5-32-545 -Member player -ErrorAction SilentlyContinue
+          $cred = New-Object PSCredential player, $spw; mkdir C:\sc-lines | Out-Null
+          function AsPlayer($line) {
+            Set-Content C:\sc-lines\line.cmd "@echo off`r`ncd /d %USERPROFILE%`r`n$line" -Encoding ascii
+            $q = Start-Process cmd.exe '/d /c C:\sc-lines\line.cmd' -Credential $cred -LoadUserProfile -WorkingDirectory C:\ -Wait -PassThru -RedirectStandardOutput C:\sc-lines\out.txt -RedirectStandardError C:\sc-lines\err.txt
+            Get-Content C:\sc-lines\out.txt, C:\sc-lines\err.txt
           }
-
-          # 3. the engine and scan-chart, with their own locks
-          $sha = 'ced7d2aa2e259afe7066792d9693fb4859a5e28e'
-          curl.exe -fsSL -o "$D\engine.zip" "https://github.com/dvar0/autochart/archive/$sha.zip"
-          & $tar -xf "$D\engine.zip" -C $D; Move-Item "$D\autochart-$sha" "$R\engine"
-          foreach ($f in 'package.json', 'package-lock.json', 'scan.cjs') { curl.exe -fsSL -o "$R\scan-chart\$f" "$raw/tools/scan-chart/$f" }
-          curl.exe -fsSL -o "$R\app\make_clip.py" "$raw/packaging/ci/make_clip.py"
-          $env:PATH = "$R\node;$R\py;$R\py\Library\bin;$env:SystemRoot\System32;$env:SystemRoot"
-          foreach ($d2 in 'engine', 'scan-chart') { cd "$R\$d2"; & "$R\node\node.exe" "$R\node\node_modules\npm\bin\npm-cli.js" ci --omit=dev --ignore-scripts --no-audit --no-fund }
-          foreach ($n in 'msvcp140', 'msvcp140_1', 'msvcp140_atomic_wait', 'vcruntime140', 'vcruntime140_1') { Copy-Item "$R\py\$n.dll" "$R\engine\node_modules\onnxruntime-node\bin\napi-v6\win32\x64" }
-          cd $R; & "$R\py\python.exe" "$R\app\weights.py" $R
-
-          # 4. the clip: on the CPU, then on the graphics card
-          & "$R\py\python.exe" "$R\app\make_clip.py" "$D\clip.wav" 30
-          & "$R\py\python.exe" "$R\app\chart.py" $R "$D\clip.wav" "$R\work-cpu" drums bass guitar
-          $env:DEVICE = 'webgpu'; & "$R\py\python.exe" "$R\app\chart.py" $R "$D\clip.wav" "$R\work-gpu" drums bass guitar
-
-          # 5. what Smart App Control blocked since the start: nothing is the pass
-          $n = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = 3077; StartTime = $t0 } -ErrorAction SilentlyContinue)
-          "$($n.Count) blocked files; $([int]((Get-Date) - $t0).TotalMinutes) minutes"; $n | ForEach-Object Message | Sort-Object -Unique
+          function Snapshot { $h = @{}; Get-ChildItem C:\ -Force | ForEach-Object { $h[$_.FullName] = 0 }; Get-ChildItem C:\Users\player, C:\Users\Public, C:\ProgramData, C:\Windows\Temp -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $h[$_.FullName] = "$($_.LastWriteTimeUtc.Ticks) $($_.Length)" }; $h }
+          AsPlayer 'whoami /groups | findstr /i "S-1-5-32 S-1-16" & powershell -NoProfile -Command "(Get-MpComputerStatus).SmartAppControlState"'
+          $before = Snapshot
+          AsPlayer ('mkdir C:\sc-test & curl.exe -fsSL -o C:\sc-test\w.yml https://raw.githubusercontent.com/neb882/song-charting/' + $env:REF + '/.github/workflows/win-native.yml & powershell -NoProfile -Command "iex ((gc -Raw C:\sc-test\w.yml) -split ''#####check'')[1]"')
+          "the folder: $([int]((Get-ChildItem C:\sc-test -Recurse -File -Force | Measure-Object Length -Sum).Sum / 1e6)) MB; its longest path: $((Get-ChildItem C:\sc-test -Recurse -Force | ForEach-Object { $_.FullName.Length } | Measure-Object -Maximum).Maximum) characters"
+          AsPlayer 'rd /s /q C:\sc-test'
+          "after rd, the folder is there: $(Test-Path C:\sc-test)"
+          $after = Snapshot; 'files new or changed outside the folder:'
+          $after.Keys | Where-Object { $before[$_] -ne $after[$_] } | Sort-Object | ForEach-Object { "  $_ | $((Get-Acl -LiteralPath $_ -ErrorAction SilentlyContinue).Owner)" }
