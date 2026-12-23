@@ -2830,11 +2830,12 @@ v1's absolute targets, kept as information only:
 ### 3.4 Harness
 - **Exists** [code]:
   - `eval/scorer/score.py` (scan-chart parse through `eval/scorer/scan_notes.cjs`; onset P/R/F1 at ±50 and ±100 ms, density, chord/HOPO/tap/sustain shares, lane direction, exact lane agreement, drum per-pad F1, beat F1, scan-chart issues);
+  - `eval/scorer/feel.py`: hand and pad agreement, cymbals kept, repeats and raw lag, and the verdict between two engines (`eval/README.md`);
   - `eval/scorecard.py`; `eval/drive.sh`; `eval/gpu.sh` (check, start, status, results); `eval/build_refs.sh`; per-tool `setup.sh` and `run.sh` under `eval/tools/`;
   - `eval/golden.py`, the golden charts: songcharter's own charts of the reference set before and after a change (§3.6);
   - `eval/refs/` (`build_ref.py`, `offset_check.py`, `sng_unpack.py`, `strip_lyrics.py`).
 - **Fixes the harness still needs** (found with data in v1 or in this review; none is in the files yet [code]):
-  - un-flip Harmonix disco sections in both charts (19 % of Take Me Out's drums are disco-flagged; without the fix a correct chart scores class F 0.604);
+  - un-flip Harmonix disco sections in both charts (19 % of Take Me Out's drums are disco-flagged; without the fix a correct chart scores class F 0.604): `feel.py` does, `score.py`'s lane figures still do not;
   - drift-aware alignment (offset plus clock ratio), with weak alignments marked invalid;
   - F@25, global offset and grid phase;
   - scan-chart issues split into gate, note-level and feature gaps;

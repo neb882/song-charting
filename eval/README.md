@@ -33,6 +33,20 @@ scan-chart, the parser Chorus Encore uses. Per instrument and difficulty, the sc
 
 `scorecard.py` summarizes everything as markdown.
 
+## Two engines compared (`scorer/feel.py`)
+
+Onset F1 is 1.000 for a human chart whose frets are shuffled, so it cannot choose between two engines. `feel.py`
+measures what it misses, on Expert: hand agreement beside its floor (guitar, bass), pad agreement with the disco flips
+resolved and the cymbals kept (drums), repeated measures, and the raw lag. Its docstring defines each one.
+
+```sh
+python eval/scorer/feel.py --ref REFS/<song>/ref --cand CHART_FOLDER --part guitar --json OUT.json
+python eval/scorer/feel.py compare --sc SC/*.json --f3 F3/*.json   # the tables, and a verdict part by part
+```
+
+`compare` averages an arm's files of the same song and part (its seeds). A part the chart lacks scores 0, with a
+warning, so give `--part` for a folder that holds one part.
+
 ## Golden charts (`golden.py`)
 
 songcharter's own charts of the reference set, built before and after a change, so that a change which moves a chart
