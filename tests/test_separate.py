@@ -36,6 +36,26 @@ def test_stems_line_up_with_the_mix(tiny):
     assert info.device == "cpu" and info.fallback is None and not info.cached and info.revision is None
 
 
+def test_the_stems_are_scaled_back_in_place_and_not_copied(tiny, monkeypatch):
+    """The network's output is scaled back (times the mix's deviation, plus its mean) in the memory it came in, with
+    the same samples as `out * std + mean`, and each stem is its part of that memory: a second and a third copy of
+    six stems were 1.1 GB for a 3-minute song's 0.36 GB."""
+    import demucs.apply
+    m, real, raw = mix(), demucs.apply.apply_model, []
+
+    def tap(*args, **kwargs):
+        out = real(*args, **kwargs)
+        raw.append((out, out.clone()))
+        return out
+    monkeypatch.setattr(demucs.apply, "apply_model", tap)
+    stems, _ = separate(m, model=tiny, device="cpu")
+    out, before = raw[-1]
+    ref = torch.from_numpy(m).mean(0)
+    want = (before[0] * (ref.std() + 1e-8) + ref.mean()).numpy()
+    for i, s in enumerate(tiny.sources):
+        assert np.array_equal(stems[s], want[i]) and np.shares_memory(stems[s], out.numpy())
+
+
 def test_the_same_seed_gives_the_same_stems(tiny):
     m = mix()
     a, _ = separate(m, model=tiny, device="cpu", seed=3)

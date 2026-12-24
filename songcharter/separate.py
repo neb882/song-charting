@@ -184,8 +184,9 @@ def _run(model, mix: np.ndarray, device: str, seed: int, shifts: int, overlap: f
     with torch.no_grad():
         out = apply_model(model, ((wav - mean) / std)[None], shifts=shifts, split=True, overlap=overlap,
                           device=device, progress=progress)[0]
-    out = out * std + mean
-    return {name: out[i].cpu().numpy().astype(np.float32) for i, name in enumerate(model.sources)}
+        out.mul_(std).add_(mean)               # in place: a second copy of six stems is 0.7 GB for six minutes
+    # each stem a view of its own part of `out` (float32, as Demucs makes it): no copy, so one kept keeps them all
+    return {name: out[i].cpu().numpy().astype(np.float32, copy=False) for i, name in enumerate(model.sources)}
 
 
 def separate(mix: np.ndarray, sample_rate: int = SAMPLE_RATE, *, model: Any = DEFAULT_MODEL, device: str = "auto",
