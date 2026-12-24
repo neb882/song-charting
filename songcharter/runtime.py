@@ -12,15 +12,19 @@ pipeline's models, then runtime.json and doctor.json.
     pipeline looks for them.
   * **Rerunnable.** Each step first checks its result (a version, a stamp, every file's size and SHA-256) and is done
     at once when it is there. Otherwise it makes it again through a `.part` file or folder renamed into place last, so
-    a run cut off anywhere leaves nothing half made that counts as made; `fetch` resumes a download.
+    a run cut off anywhere leaves nothing half made that counts as made; `fetch` resumes a download. npm's packages
+    are made in a folder beside the one in use and swapped in whole (`_npm_ci`), so a failed update leaves the older
+    ones working; a hub model or ADTOF's weights that are not as their hash says are deleted and downloaded again.
+    uv has no such care: `packages ENVIRONMENT` prints what of it is not whole (`damaged_packages`) for install.sh.
   * **A lost line and a lost host** (order 9). Each file of songcharter's own has a list of addresses (the _URLS below),
     one size and one hash for all of them: `fetch` goes on to the next when one is gone, broken or wrong, and gives up
     on a dropping line only after ATTEMPTS tries in a row that bring nothing new. When every address says the file is
     gone, or gives another file twice, no rerun can help, so the last line says to look for a newer version (Gone)
     instead of "Run the same command again".
   * **runtime.json** is written last, atomically, once every step has its result: the launcher (launch.py) reads it,
-    so an install that has not finished is never taken for one that has. doctor.json follows, with the launcher's
-    environment.
+    so a first install that has not finished is never taken for one that has. An update leaves the older one's until
+    then: the launcher still starts songcharter, and the page and doctor say that the update did not finish
+    (its "songcharter" is not the code's version). doctor.json follows, with the launcher's environment.
   * **autochart's archive** is GitHub's zip of the pinned commit. Its bytes are not promised stable, so the zip is not
     hashed: every file in it is checked against the app's packaging/autochart/engine-files.sha256 (path, size and
     SHA-256; none missing, none extra). $SONGCHARTER_AUTOCHART_URL names a mirror of the same archive (a machine that

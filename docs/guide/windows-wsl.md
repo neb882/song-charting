@@ -163,6 +163,12 @@ page.
 - **Turn off any VPN while installing:** it can block or slow the downloads.
 - **If downloads keep failing with certificate errors**, usually after the PC slept and WSL's clock went wrong: in
   Terminal (right-click Start), type `wsl --shutdown`, then open Ubuntu and paste the install line again.
+- **If the install stops with an error,** or the window was closed while it ran, paste the install line again: it goes
+  on where it stopped and puts right what was left half done. If the same error comes back, send the file it names in
+  its last line: paste that address, without the file's name at its end, into File Explorer's address bar, and the
+  folder it is in opens.
+- **If songcharter's page says that the last update did not finish,** close the songcharter window and paste the
+  install line again. Your charts are kept.
 - The "Diagnostics" link at the bottom of songcharter's page saves a zip to your Downloads folder (logs and settings,
   your ratings and marked spots with your notes as you wrote them, and the chart's guitar notes around each spot, as
   numbers; no audio and no lyrics; your user name is taken out of the folder paths, which read `~` and

@@ -3135,6 +3135,29 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
   included: then no restart follows, and the problem is the next step. [The advisor's finding 7 on the release
   candidate and its skeptic: `docs/reports/rc-advisor.md`.] doctor lists torchaudio among the components.
 
+**An install that repairs itself** (order 9, part B; install.sh, `songcharter/runtime.py`, `launch.py`) [code]:
+- **uv's half-linked packages.** uv takes a package for installed once its dist-info folder is there, and links the
+  files in any order, so a window closed in that second (or WSL stopped) left an environment that no later `uv sync`
+  mended. After each sync `runtime.damaged_packages` holds every package's RECORD (paths and sizes; not hashes: 26,000
+  files in about a second) against the disk; what is not whole is installed again by name, `--offline` first, since uv's
+  cache has it, then with the cache's copy dropped and everything again. It uses the standard library alone, run from
+  the app's folder, because the damaged package may be any.
+- **uv's cache** (`runtime/uv-cache`) is emptied once when the lane or the locks' packages change, before the sync:
+  the packages in use are hard links and stay, the older version's would stay on C: for good. `runtime/uv-cache.key`
+  has the lane and a SHA-256 of both locks without songcharter's own version, which each release changes; it is
+  written right after the emptying, so an update stopped later goes on with what it has. The disk check credits the
+  environments and the cache only while they are for this lane and these packages, and never the songs' work folders.
+- **npm** works in a folder beside the one in use; the finished node_modules is swapped in.
+- **An update that did not finish** leaves runtime.json with the older version: songcharter still starts, the hub stays
+  online (the older version's models may not be all), and the page and doctor say to paste the install line again.
+- **The log.** On a terminal the install runs inside `script` (bsdutils; a pipe to tee would take uv's bars away),
+  into `logs/install-<time>.log`, the newest five kept. A failure names the file to send. The diagnostics zip has it as
+  the terminal showed it at the end (`diagnostics.screen`), scrubbed as every file.
+- **Uninstall** asks the page's ports first and changes nothing under a running songcharter; its own command goes last.
+- **Checked** by tests/test_install_repair.py (the real uv, small made-up packages, offline), tests/test_install.py (an
+  update killed at each step, with stand-ins) and `packaging/ci/linux.d/30-install.sh` (a real install killed while uv
+  links, then pasted again, then again over the healthy one).
+
 If native:
 - **Shape:** one per-user Inno Setup `setup.exe` (no admin rights) wrapping a uv bootstrap, also shipped as a portable zip.
   - Contents: app source, a pinned `uv.exe`, `bootstrap.ps1` (PowerShell 5.1, ASCII only), `songcharter.cmd`, and `tools/scan-chart` with its `node_modules`.
