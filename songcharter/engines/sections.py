@@ -25,8 +25,11 @@ after the music. songcharter.sections snaps them to measures, merges, splits and
     CPU), so the CPU run's memory check applies (Memory): any failure, a kill included, when the device was
     "auto"; only CUDA running out of memory when it was "cuda", where any other failure raises. engine.json
     records the fallback ("CUDA ran out of memory (...); analysed on the CPU", "the CUDA run failed (...); ...").
-  * **Memory** (M8-05, DESIGN.md 2.5). allin1's own peak on the CPU grows by about 1 GiB a minute of audio, and the
-    process tree with it (M8-03 part A's lines, CHILD_MIB and PARENT_MIB). Given a SongArrays with a loader (the
+  * **Memory** (M8-05, DESIGN.md 2.5). allin1's own peak on the CPU grows by about 0.4 GiB a minute of audio with the
+    runner's own beat decoder (LIGHT_CHILD_MIB), by about 1 GiB with its library's (CHILD_MIB, M8-03 part A), and the
+    process tree with it (PARENT_MIB). The runner's own gives the same beats to the last bit and stands in for
+    madmom-infer 0.2.0's only (allin1_runner.viterbi); the probe's `decoder` says which one a run will use, so which
+    line holds, and engine.json's which one ran. Given a SongArrays with a loader (the
     pipeline's), the mix and stems are let go while the runner runs, once its input bytes and the key are made, and
     read again only when they are needed (the librosa fallback, or the caller after). Before a run on the CPU the
     predicted tree, with MARGIN_MIB, is compared with this machine's MemTotal (fixed per PC, never MemAvailable;
@@ -121,11 +124,14 @@ AUTO_MODEL = "harmonix-fold0"
 ALLIN1_STEMS = ("bass", "drums", "other", "vocals")   # allin1's four; every other stem folds into "other"
 PROBE_TIMEOUT_S = 300
 
-# memory (M8-03 part A, 24 kept songs on the CPU; MiB, d the song's seconds): allin1's own peak (A-a, residuals -233
-# / +202), the pipeline's process while it runs (A-b), and what the parent lets go when its arrays are released (the
-# mix and six stems, 142 MiB a minute, and the int16 payload, 20: A-b); the tree is the sum, 853.5 + 20.4 d, or
-# 853.5 + 17.7 d with the arrays let go. The margin is the child line's largest residual and a reserve of 1 GiB (A-d)
+# memory (M8-03 part A, 24 kept songs on the CPU; MiB, d the song's seconds): allin1's own peak (A-a,
+# residuals -233 / +202), the pipeline's process while it runs (A-b), and what the parent lets go when its arrays are
+# released (the mix and six stems, 142 MiB a minute, and the int16 payload, 20: A-b); the tree is the sum, 853.5 +
+# 20.4 d, or 853.5 + 17.7 d with the arrays let go. The margin is the child line's largest residual and a reserve of
+# 1 GiB (A-d). LIGHT_CHILD_MIB is allin1's own peak with the runner's beat decoder: a tree of 854.8 + 9.8 d, or + 7.1 d
 CHILD_MIB = (354.5, 17.443)
+LIGHT_DECODER = "songcharter"   # allin1_runner.DECODER: the probe's `decoder` when the runner's own decoder runs
+LIGHT_CHILD_MIB = (355.8, 6.861)   # six runs of 2:55 to 22:00 on the CPU, 3 threads (residuals -18 / +20)
 PARENT_MIB = (499.0, 2.96)
 FREED_MIB_PER_S = 162 / 60
 MARGIN_MIB = 202 + 1024
@@ -247,14 +253,16 @@ def _mmss(seconds: float) -> str:
     return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
 
 
-def child_mib(seconds: float) -> float:
-    """allin1's own peak on the CPU for a song of `seconds` (M8-03 A-a's line)."""
-    return CHILD_MIB[0] + CHILD_MIB[1] * seconds
+def child_mib(seconds: float, decoder: str | None) -> float:
+    """allin1's own peak on the CPU for a song of `seconds`, by the beat decoder its probe names: LIGHT_CHILD_MIB for
+    the runner's own, else (another, or an older probe that names none) the library's, CHILD_MIB."""
+    base, per_s = LIGHT_CHILD_MIB if decoder == LIGHT_DECODER else CHILD_MIB
+    return base + per_s * seconds
 
 
-def tree_mib(seconds: float, freed: bool) -> float:
+def tree_mib(seconds: float, freed: bool, decoder: str | None) -> float:
     """The process tree's peak while allin1 runs on the CPU (child and parent), `freed`: with the arrays let go."""
-    return child_mib(seconds) + PARENT_MIB[0] + (PARENT_MIB[1] - FREED_MIB_PER_S * freed) * seconds
+    return child_mib(seconds, decoder) + PARENT_MIB[0] + (PARENT_MIB[1] - FREED_MIB_PER_S * freed) * seconds
 
 
 def capacity_mib(path: Path | None = None) -> float | None:
@@ -272,19 +280,21 @@ def capacity_mib(path: Path | None = None) -> float | None:
     return kb["MemTotal"] / 1024 if "MemTotal" in kb else None
 
 
-def longest_s(capacity: float, freed: bool = True) -> float:
+def longest_s(capacity: float, decoder: str | None, freed: bool = True) -> float:
     """The longest song whose tree, with MARGIN_MIB, fits `capacity` MiB (memory_skip's limit)."""
-    base, per_s = tree_mib(0.0, freed), tree_mib(1.0, freed) - tree_mib(0.0, freed)
+    base = tree_mib(0.0, freed, decoder)
+    per_s = tree_mib(1.0, freed, decoder) - base
     return max(0.0, (capacity - MARGIN_MIB - base) / per_s)
 
 
-def memory_skip(seconds: float, freed: bool, capacity: float | None) -> str | None:
+def memory_skip(seconds: float, freed: bool, capacity: float | None, decoder: str | None) -> str | None:
     """Why allin1 is left out on the CPU for a song of `seconds` on a machine of `capacity` MiB, else None."""
-    if capacity is None or tree_mib(seconds, freed) + MARGIN_MIB <= capacity:
+    need = tree_mib(seconds, freed, decoder) + MARGIN_MIB
+    if capacity is None or need <= capacity:
         return None
-    return (f"allin1 was left out for memory (a song of {_mmss(seconds)} needs about {child_mib(seconds) / 1024:.1f} "
-            f"GiB for it on the CPU, {(tree_mib(seconds, freed) + MARGIN_MIB) / 1024:.1f} GiB with the rest of the "
-            f"chart and a margin; this PC has {capacity / 1024:.1f} GiB of memory)")
+    return (f"allin1 was left out for memory (a song of {_mmss(seconds)} needs about "
+            f"{child_mib(seconds, decoder) / 1024:.1f} GiB for it on the CPU, {need / 1024:.1f} GiB with the rest of "
+            f"the chart and a margin; this PC has {capacity / 1024:.1f} GiB of memory)")
 
 
 def no_python_plain() -> str:
@@ -297,10 +307,10 @@ def no_python_plain() -> str:
     return NOT_INSTALLED_PLAIN
 
 
-def stopped_line(seconds: float) -> str:
+def stopped_line(seconds: float, decoder: str | None) -> str:
     """What a runner ended by SIGKILL is reported as."""
     return (f"allin1 was stopped, most likely for memory (a song of {_mmss(seconds)} needs about "
-            f"{child_mib(seconds) / 1024:.1f} GiB for it on the CPU)")
+            f"{child_mib(seconds, decoder) / 1024:.1f} GiB for it on the CPU)")
 
 
 def _sha256(path: Path) -> str:
@@ -431,7 +441,7 @@ def allin1_python(settings: Settings) -> str | None:
 
 
 def probe(python: str, run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> dict:
-    """What the allin1 Python has: package, version, torch, cuda (a kernel ran), cuda_error, attention.
+    """What the allin1 Python has: package, version, torch, cuda (a kernel ran), cuda_error, attention, decoder.
     Allin1Error when it cannot run it."""
     with tempfile.TemporaryDirectory(prefix="allin1-probe-") as tmp:
         out = Path(tmp) / "probe.json"
@@ -562,12 +572,14 @@ def _allin1_job(song: SongArrays, payload: np.ndarray, data: bytes, out: Path, s
                            "version": found.get("version"), "model": model, "weights": weights, "device": device,
                            "rate": SAMPLE_RATE})
     live = {"why": why, "settings": {**asdict(s), "python": python}}
-    hit = _cached(out, key, live, {**found, "fallback": fallback})
+    probed = {k: v for k, v in found.items() if k != "decoder"}   # a hit keeps the decoder of the run that made it
+    hit = _cached(out, key, live, {**probed, "fallback": fallback})
     if hit is not None:
         return hit
     seconds = song.samples / SAMPLE_RATE
     # on CUDA nothing is checked (module docstring, Memory): a CUDA run that fails comes back here on the CPU
-    skip = memory_skip(seconds, song.can_release, capacity_mib()) if device == "cpu" else None
+    decoder = found.get("decoder")   # the run's: the runner decides it the same way for the probe and for a run
+    skip = memory_skip(seconds, song.can_release, capacity_mib(), decoder) if device == "cpu" else None
     if skip:
         raise Allin1Error(skip, skip)
     try:
@@ -589,7 +601,8 @@ def _allin1_job(song: SongArrays, payload: np.ndarray, data: bytes, out: Path, s
             raise Allin1Error(f"allin1 did not finish ({type(e).__name__}: {e})",
                               TIMEOUT_PLAIN if isinstance(e, subprocess.TimeoutExpired) else None) from e
         if proc.returncode == KILLED:
-            raise _RunFailed(stopped_line(seconds), stopped_line(seconds), stopped_line(seconds))
+            line = stopped_line(seconds, decoder)
+            raise _RunFailed(line, line, line)
         if proc.returncode != 0 or not (work / "result.json").is_file():
             raise _RunFailed(f"allin1 failed (exit {proc.returncode}):\n{_tail(proc)}", _error_line(proc))
         res = json.loads((work / "result.json").read_text(encoding="utf-8"))
@@ -604,6 +617,7 @@ def _allin1_job(song: SongArrays, payload: np.ndarray, data: bytes, out: Path, s
                        "fallback": fallback, "threads": res.get("threads"),
                        "repo": ALLIN1_REPO, "revision": ALLIN1_REVISION, "weights": weights,
                        "attention": res.get("attention", found.get("attention")),
+                       "decoder": res.get("decoder", found.get("decoder")),   # whose beat decoder ran
                        "peak_rss_mb": res.get("peak_rss_mb")},   # the runner's own peak (allin1_runner.peak_rss_mb)
             "seconds": {"total": seconds,  # the runner's own total as "runner"
                         **{("runner" if k == "total" else k): v for k, v in (res.get("seconds") or {}).items()}},

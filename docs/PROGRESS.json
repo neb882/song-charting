@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-23",
+  "updated": "2026-12-24",
   "about": "The short state of the project. Read it first; DESIGN.md has the detail and the evidence. Update it when a milestone, a decision or a dead end lands.",
   "people": {
     "owner": "builds this; an RTX 5070 under WSL2 (eval/gpu.sh)",
@@ -119,6 +119,17 @@
       "id": "v0.5.1",
       "status": "published 2026-12-24 01:16 UTC (pre-release, tag at 0e88225)",
       "done": "One fix: scan-chart 8.0.3, since a git dependency of 8.0.1 was deleted by its owner and every new install of v0.1.0 to v0.5.0 stopped at the checker's step. The three assets are byte-identical to the build tested before the release. A weekly install canary (.github/workflows/install-canary.yml) installs the newest release as the friend does and charts a clip. Its first run on v0.5.1 passed 2026-12-23 (run 51481035438: clean Ubuntu 26.04, plain user, doctor OK, the clip charted on the CPU, gate OK). Not covered: an install under WSL2 on a PC with an NVIDIA card."
+    },
+    {
+      "id": "after v0.5.1 (an audit of v0.5.0 by nine lenses, a skeptic for each)",
+      "status": "in progress, on main as internal candidates; no release planned before the engine decision",
+      "merged": [
+        "gate-broken-only (729beaf): the final check refuses only a broken chart; docs/reports/gate-broken-only.md",
+        "keep-earlier (212103b): charting a song again never destroys the chart that was there; docs/reports/keep-earlier.md",
+        "shuffle-swing: a shuffle keeps its swing; docs/reports/shuffle-swing.md",
+        "allin1-memory: the runner's own beat decoder; docs/reports/allin1-memory.md"
+      ],
+      "golden": "v0.5.1 against 729beaf, and against shuffle-swing with allin1-memory (sections rerun on both sides): the six references' notes.chart byte-identical"
     }
   ],
   "golden": {
@@ -137,19 +148,19 @@
       "then": "the director reads the friend's diagnostics zip and notes, writes part B's results, and decides M4 done or the fix orders"
     },
     {
-      "order": "the final check stops rejecting good charts (branch gate-broken-only)",
-      "stage": "built at fadf81f, in review",
-      "then": "a golden baseline made with this code, a golden diff against v0.5.1, merge"
-    },
-    {
-      "order": "hand edits kept when a song is charted again (branch keep-earlier)",
-      "stage": "built at 66a0c90, CI green, in review",
-      "then": "keep edits made only in song.ini or the pictures too, merge after gate-broken-only"
-    },
-    {
       "order": "the fair test: autochart's third engine against v0.5.0 on songs charted after its release",
-      "stage": "24 songs fixed, the rules written before any of them was charted; the runner is being finished",
+      "stage": "running since 2026-12-23: 24 songs, both engines, the rules and the scripts' hashes fixed before the first chart",
       "then": "the verdict, read once when both have charted all 24, goes to the owner: which parts come from the new engine"
+    },
+    {
+      "order": "an install that survives lost lines and lost files, and repairs itself (branches install-downloads, then install-repair)",
+      "stage": "building",
+      "then": "review, CI, merge A then B"
+    },
+    {
+      "order": "the page keeps what is open, takes any drop and shows the right screen (branch page-keeps)",
+      "stage": "building",
+      "then": "two reviews in a real browser, the orchestrator's look at the screens, CI, merge"
     }
   ],
   "next": [
@@ -285,7 +296,11 @@
     "[M9 first, 2026-11-10] The guitar take on CUDA is not repeatable, and the cause is found (an experiment on the owner's card, 2026-11-10): the engine re-separates the song with its own htdemucs_6s on CUDA, and those stems' mel tables differ in every cell run to run (up to 1.5 dB); the transcriber's CUDA decode is byte-identical given identical mel tables, and the decoded tokens agree until about 44 % into the song. The fix measured: the engine's Demucs and beat timing on the CPU (the driver's job `hardwareMode` from an environment variable, the transcriber kept on CUDA): two fresh runs of sooth gave byte-identical charts, for about 105 s more a take on a 9-minute song (Demucs 135 s against 40, timing 12 against 2; the decode unchanged; +17 %). onnxruntime-node 1.27 cannot ask CUDA for deterministic work (only deviceId reaches the provider; session.use_deterministic_compute is accepted and ignored). Also found: the WAV songcharter hands the engine differs run to run only in libsndfile's PEAK chunk timestamp, and the engine keys its cache on the file's SHA-256, so it re-separates every time: keyed on the samples (or no PEAK chunk), a re-chart would skip the engine's Demucs. Before building: the CPU Demucs's memory on a 16 GB PC beside allin1, and the take cache's key (a CUDA take's key changes). Until then a seed on CUDA is a repeat, not a setting",
     "[M9, 2026-11-10] Drum regularity reopened on a player's word (goal1's feedback): M8's measurement found our charts repeat a measure half as often as the humans' (0.100 against 0.197) and dropped the rule R(x) because F1@50 did not rise; the drummer names that inconsistency as what spoils play. Two variants of his own chart (one-off repairs; a groove a section and one time-keeping cymbal lane a section) go to him to play against the original: his verdict decides the rule and its strength. With it: the ride and crash lanes (the engine hears one cymbal class)",
     "[small, 2026-11-10] The preview's part name runs into the bottom lane's label in every block; `songcharter` launcher: a SIGTERM to it alone leaves the server running",
-    "[M9, 2026-11-10] From M8-11's measurement: (a) the pipeline caps a fast run's 1-s peak at 11 notes on sooth (the human's 17, the raw takes' 14-22) while costing only 0.02 of fast recall (0.723 raw, 0.700 piped): the slots rule is a question of feel, so its first test is a slots-rule chart of that song played by the owner against today's; (b) the raw takes sit a near-constant 55-60 ms from the human chart and the piped charts' best shift varies from -15 to -70 ms within one arm: check on a second song whether our charts are late or the charter's sync differs, before any F1@50 gate is trusted on it; (c) the engine's raw notes agree with the human's on 72 % in fast windows: the larger gap is the engine's, and no setting moves it"
+    "[M9, 2026-11-10] From M8-11's measurement: (a) the pipeline caps a fast run's 1-s peak at 11 notes on sooth (the human's 17, the raw takes' 14-22) while costing only 0.02 of fast recall (0.723 raw, 0.700 piped): the slots rule is a question of feel, so its first test is a slots-rule chart of that song played by the owner against today's; (b) the raw takes sit a near-constant 55-60 ms from the human chart and the piped charts' best shift varies from -15 to -70 ms within one arm: check on a second song whether our charts are late or the charter's sync differs, before any F1@50 gate is trusted on it; (c) the engine's raw notes agree with the human's on 72 % in fast windows: the larger gap is the engine's, and no setting moves it",
+    "keep-earlier: replaced/ is never pruned (a GPU chart differs every time, so each re-chart leaves about 20 MB there); an edited file in '<name> (stems)' is still overwritten; a cancelled 'Chart it differently' can leave its pictures under the first chart's Look; Look and Listen stay away after a put-back until the song is charted again.",
+    "shuffle-swing: no real shuffle has been charted and listened to (the owner's song, before a release); assemble._offset passes no rules, so the doubled-grid bass is measured with the default triplet slots (about neutral on made-up parts); a pure shuffle 50 ms or more late at 167 BPM or faster can keep the wrong sign; light swing and swung 16ths have no slot.",
+    "allin1-memory: the install still leaves allin1 out under 11 GB of WSL memory, though by the new line 8 GiB fits about 14 minutes; the parent's memory line is fitted to 9:43 only; allin1's memory on CUDA not measured again.",
+    "Separation: at 3 threads one song's stems no longer matched those cached under the same key before the dev machine restarted; the thread count and the processor are not in the cache key."
   ],
   "open_questions": "DESIGN 9. Answered: Q1 (Guitar, Expert), Q18 and Q19 (applied), Q30 (the work folder goes to the per-user cache). Check the others' status there before relying on them.",
   "how_work_is_run": "docs/PIPELINE.md. Sources: anthropic.com/engineering/multi-agent-research-system, /building-effective-agents, /effective-context-engineering-for-ai-agents, /effective-harnesses-for-long-running-agents, /harness-design-long-running-apps, /demystifying-evals-for-ai-agents; claude.com/blog/multi-agent-coordination-patterns; code.claude.com/docs/en/best-practices, /prompt-caching, /sub-agents, /settings",

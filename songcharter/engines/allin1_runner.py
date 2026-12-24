@@ -20,7 +20,11 @@ extra, so install torchaudio with it) first, then the original allin1 (`allin1` 
     caller has checked them against their pinned SHA-256; they are pickles, and that check is what makes loading
     them safe;
   * `postprocessing`: allin1's own decoding of the network's output into segments, beats and downbeats (what its
-    `helpers.run_inference` does after the forward pass).
+    `helpers.run_inference` does after the forward pass). Its beat decoder is madmom's Viterbi over 11,157 and
+    14,876 states a frame; madmom-infer 0.2.0's keeps two frames x states tables, 17 MiB a second of audio. With
+    exactly that version `viterbi` below runs in its place: the same path and log probability from far less memory
+    and time. Any other version, and the original allin1's madmom, keep their own. The probe and the result say
+    which decoder it is (`decoder`: "songcharter", or the library's name and version).
 
 The stems come on stdin, not as files: bass, drums, other and vocals, each the mono int16 array madmom reads from
 a stem WAV that Demucs wrote for allin1 (the caller makes them), little-endian, one after the other. Nothing is
@@ -46,6 +50,7 @@ from pathlib import Path
 PACKAGES = (("allin1_infer", "all-in-one-infer"), ("allin1", "allin1"))  # (module, distribution), in order
 PARTS = ("spectrogram", "postprocessing", "models.allinone", "models.ensemble")
 STEMS = ("bass", "drums", "other", "vocals")   # the order on stdin, and the order allin1 stacks them
+DECODER, DECODER_FOR = "songcharter", "0.2.0"  # this file's viterbi, and the one madmom-infer it stands in for
 
 
 def load_package() -> tuple[str, str]:
@@ -77,6 +82,83 @@ def attention(module: str) -> str:
             return "torch"
     natten = sys.modules.get("natten")
     return f"natten {getattr(natten, '__version__', '?')}"
+
+
+def viterbi(hmm, observations):
+    """madmom-infer 0.2.0's HiddenMarkovModel.viterbi, exactly: (path, log probability), and its two guards.
+
+    Its tables of every state's density and back pointer at every frame are not kept. The densities are looked up a
+    frame at a time, and a back pointer is kept only for the states with several predecessors (240 of 14,876: the
+    first of each beat): for the others it is always the same state. The scores are the library's own sums in its
+    order, so they are equal to the last bit; on a tie the first predecessor wins, as there.
+
+    The guards: a score that comes out NaN counts as -inf at every frame, so a NaN never wins; and when no path is
+    possible the path is empty, with a RuntimeWarning. What the back pointers of unreachable states say can differ
+    from the library's, but no path that is returned goes through one: a path through an infinite score ends in one,
+    and an infinite last score returns the empty path. (Not kept: a transition of probability 0 out of a
+    state whose score is +inf. The DBN has no such transition, nor activations of infinity.)"""
+    import warnings
+    import numpy as np
+    tm, om = hmm.transition_model, hmm.observation_model
+    n, frames = tm.num_states, len(observations)
+    states, pointers = np.asarray(tm.states, dtype=np.int64), np.asarray(tm.pointers, dtype=np.int64)
+    logp = np.asarray(tm.log_probabilities, dtype=float)
+    densities = np.asarray(om.log_densities(observations), dtype=float)   # frames x 3 columns, not x states
+    column = np.asarray(om.pointers, dtype=np.int64)
+    count = np.diff(pointers)
+    # every state's first predecessor (none: -inf from state 0), and the states with several as rows of a rectangle,
+    # padded with -inf after their last one
+    some, many = np.flatnonzero(count), np.flatnonzero(count > 1)
+    first, first_logp = np.zeros(n, np.int64), np.full(n, -np.inf)
+    first[some], first_logp[some] = states[pointers[some]], logp[pointers[some]]
+    width = int(count[many].max()) if many.size else 1
+    preds, preds_logp = np.zeros((many.size, width), np.int64), np.full((many.size, width), -np.inf)
+    for row, state in enumerate(many):
+        a, b = pointers[state], pointers[state + 1]
+        preds[row, :b - a], preds_logp[row, :b - a] = states[a:b], logp[a:b]
+    rows = np.arange(many.size)
+    back = np.zeros((frames, many.size), np.min_scalar_type(width - 1))   # which predecessor, by its place in the row
+
+    score = np.log(hmm.initial_distribution).astype(float)
+    new, density = np.empty(n), np.empty(n)
+    for t in range(frames):
+        np.take(score, first, out=new, mode="clip")   # "clip" only spares numpy a buffer: every index is valid
+        new += first_logp
+        candidates = score[preds]
+        candidates += preds_logp
+        best = candidates.argmax(axis=1)   # the first of equal ones
+        back[t] = best
+        new[many] = candidates[rows, best]
+        np.take(densities[t], column, out=density, mode="clip")
+        new += density
+        new[np.isnan(new)] = -np.inf
+        score, new = new, score
+
+    state = int(np.argmax(score))
+    log_probability = float(score[state])
+    if np.isinf(log_probability):
+        warnings.warn("-inf log probability during Viterbi decoding cannot find a valid path", RuntimeWarning)
+        return np.empty(0, dtype=np.uint32), log_probability
+    row_of = np.full(n, -1, np.int64)
+    row_of[many] = rows
+    path = np.empty(frames, dtype=np.uint32)
+    for t in range(frames - 1, -1, -1):
+        path[t] = state
+        row = row_of[state]
+        state = int(first[state] if row < 0 else preds[row, back[t, row]])
+    return path, log_probability
+
+
+def use_decoder(module: str) -> str:
+    """Put `viterbi` in the place of the decoder it was written against, and say which decoder the package has now:
+    DECODER, or its library's own by name and version."""
+    if module != "allin1_infer":
+        return f"madmom {_version('madmom') or '?'}"
+    version = getattr(sys.modules.get("madmom_infer"), "__version__", None)
+    if version != DECODER_FOR:
+        return f"madmom-infer {version or '?'}"
+    importlib.import_module("madmom_infer.ml.hmm").HiddenMarkovModel.viterbi = viterbi
+    return DECODER
 
 
 def _write(path: Path, data: dict) -> None:
@@ -134,9 +216,10 @@ def cuda_check() -> tuple[bool, str | None]:
 def probe(out: Path) -> None:
     import torch
     module, dist = load_package()
+    decoder = use_decoder(module)   # what a run will decode with: the caller's memory check depends on it
     cuda, cuda_error = cuda_check()
     _write(out, {"package": dist, "module": module, "version": _version(dist), "torch": torch.__version__,
-                 "cuda": cuda, "cuda_error": cuda_error, "attention": attention(module),
+                 "cuda": cuda, "cuda_error": cuda_error, "attention": attention(module), "decoder": decoder,
                  "python": sys.version.split()[0], "platform": sys.platform})
 
 
@@ -204,6 +287,7 @@ def run(job_path: Path, stream=None) -> None:
     if job.get("stems", list(STEMS)) != list(STEMS):  # the caller's order on stdin must be this one
         raise ValueError(f"the job's stems come as {job['stems']}, but this runner reads {list(STEMS)}")
     module, dist = load_package()
+    decoder = use_decoder(module)
     if job.get("threads"):
         torch.set_num_threads(int(job["threads"]))
     torch.manual_seed(int(job.get("seed", 0)))
@@ -214,7 +298,7 @@ def run(job_path: Path, stream=None) -> None:
     result, t_load, t_infer = _infer(module, job["checkpoints"], spec, device)
     _write(Path(job["out"]), {
         **result, "package": dist, "version": _version(dist), "torch": torch.__version__,
-        "attention": attention(module), "device": device, "threads": torch.get_num_threads(),
+        "attention": attention(module), "decoder": decoder, "device": device, "threads": torch.get_num_threads(),
         "frames": int(spec.shape[1]), "peak_rss_mb": peak_rss_mb(),
         "seconds": {"spectrogram": t_spec, "load": t_load, "inference": t_infer,
                     "total": round(time.perf_counter() - t0, 2)}})

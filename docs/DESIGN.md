@@ -1013,13 +1013,26 @@ start has been tried, the bar phase failed on 2 of 4 references, and Lucretia ha
       v0.5.0's gate review the runner redid an out-of-memory on the CPU in its own process, which nothing checked
       against MemTotal and which kept the CUDA run's host memory. The pipeline asks for auto also when the user asks
       for CUDA, since allin1's own Python may have none, and warns when allin1 then ran on the CPU [code].
-    - **Memory** (M8-05, from M8-03 part A's numbers [here, 24 kept songs on the CPU]). allin1's own peak is
-      354 MiB + 17.4 MiB a second of audio (about 1 GiB a minute; residuals −233 / +202 MiB), and the process tree
-      while it runs was 853 + 20.4 MiB a second, as the pipeline held the mix and six stems. Since M8-05 the pipeline
+    - **The beat decoder** (after v0.5.1). allin1 decodes its beats with madmom's Viterbi, over two models of 11,157
+      and 14,876 states. madmom-infer 0.2.0's keeps the density and the back pointer of every state at every frame:
+      12 bytes each, 17 MiB a second of audio. The runner puts its own in its place (`allin1_runner.viterbi`), which
+      looks the densities up a frame at a time and keeps a back pointer only for the states with several predecessors
+      (180 and 240). It gives the same path and the same log probability to the last bit [here, both models on the
+      activations of four reference songs and of a joined 9:15 one, the voice silent, and on ties, NaN and impossible
+      inputs], and the same segments, beats and downbeats. It replaces exactly madmom-infer 0.2.0's, the version
+      packaging/allin1/uv.lock pins; any other version, and the original allin1's madmom, decode with their own. The
+      probe and engine.json name it (`allin1.decoder`). At 9:15, 3 threads: the runner's peak 10,336 -> 4,184 MiB, its
+      time 170 -> 60 s [here].
+    - **Memory** (M8-05, from M8-03 part A's numbers [here, 24 kept songs on the CPU], and the runner's own decoder
+      above). allin1's own peak is 356 MiB + 6.9 MiB a second of audio (about 0.4 GiB a minute; residuals −18 / +20
+      MiB) [here, six runs of 2:55 to 22:00, the longer ones joined songs]. With its library's decoder it is 354 +
+      17.4 MiB a second (about 1 GiB a minute; residuals −233 / +202 MiB), and the process tree while it ran was
+      853 + 20.4 MiB a second, as the pipeline held the mix and six stems. Since M8-05 the pipeline
       hands them to the engine alone (`SongArrays`), which lets them and the int16 payload go once the runner's input
       bytes and the key are made, and reads them again from decode.wav and the stem WAVs after (the separation cache's
       own read: the same float32 samples; 1.1–1.3 s with a warm page cache, only after a run that was not cached): 0.16
-      GiB a minute less, a tree of 853 + 17.7 MiB a second [code; M8-03 A-b]. Before a run on the CPU that tree plus
+      GiB a minute less, a tree of 853 + 17.7 MiB a second [code; M8-03 A-b], or 855 + 7.1 with the runner's own
+      decoder. The skip takes the line of the decoder the probe names. Before a run on the CPU that tree plus
       a margin (the child line's largest residual and 1 GiB) is compared with MemTotal (fixed per PC; never
       MemAvailable, which changes from run to run). Swap is not counted: allin1 deep in swap was never measured and could run for hours, worse than the librosa fallback. When it does not fit, allin1 is left out at once, instead
       of being killed minutes later. A runner ended by SIGKILL is reported as stopped, most likely for memory, with
@@ -1036,14 +1049,16 @@ start has been tried, the bar phase failed on 2 of 4 references, and Lucretia ha
       checked like any other: a song past the line then charts with the librosa sections and the memory sentence on
       the page, at once [code; the real runner on a stand-in package whose model runs out of CUDA memory (v0.5.0's
       gate review); untested on a GPU].
-      - The longest song that fits, with the arrays let go and the margin, by MemTotal: 7:52 for 10.2 GiB (WSL's
-        11 GB); about 9 minutes for a 16 GB PC's WSL 12 GB (8:50 for 11.2 GiB, 9:19 for the 11.7 GiB such a WSL
-        reports). doctor names its PC's own figure, on the CPU lane only: on CUDA the figure bounds only the CPU run
-        after a failed CUDA run, and a longer song still gets allin1 when the CUDA run succeeds, so there it would
-        read as a limit the PC does not have.
+      - The longest song that fits, with the arrays let go and the margin, by MemTotal: 19:34 for 10.2 GiB (WSL's
+        11 GB); about 22 minutes for a 16 GB PC's WSL 12 GB (21:58 for 11.2 GiB, 23:10 for the 11.7 GiB such a WSL
+        reports). With the library's decoder: 7:52, 8:50 and 9:19. No run was longer than 22:00. doctor names its
+        PC's own figure, on the CPU lane only: on CUDA the figure bounds only the CPU run after a failed CUDA run,
+        and a longer song still gets allin1 when the CUDA run succeeds, so there it would read as a limit the PC does
+        not have. A quick report (no probe) names none either, since the figure depends on the decoder.
       - Chunking the network (windows of 120, 180 or 240 s, 30 s overlap, a linear crossfade of the frame logits)
-        was measured and not built: no window met the chunk bar, and the child's peak does not fall, since madmom's
-        DBN beat decoder still runs on the whole song (M8-03 A-c). Decoding the DBN in windows is an untried lead.
+        was measured and not built: no window met the chunk bar, and the child's peak did not fall, since madmom's
+        DBN beat decoder still ran on the whole song (M8-03 A-c), before the runner had its own. What is left of the
+        peak now is the network's.
   - It is fed our cached stems, folded from 6s, as the int16 arrays allin1 reads from Demucs-written WAVs.
     `allin1.analyze()` is not called, so `keep_byproducts` no longer matters.
   - all-in-one-infer 3.1.0 and allin1 1.1.0 (with v1's pure-PyTorch NATTEN shim) gave byte-identical fold-0
@@ -1134,6 +1149,38 @@ The quantizer is the only place where seconds become ticks (Resolution 192). It 
      | autochart guitar | +0.8 ms | −9.2 ms |
 
    - The audits' +33.9 ms (drums) and +22.6 ms (bass) against their proxies are diagnostics only; the applied value is the quantizer's estimate against our own grid.
+   - **A shuffle's offset is read at the 1/12-note level** [here, the shuffle-swing order: made-up parts and rendered
+     audio; no real shuffle charted yet]. Swung 8ths sit at 2/3 of the beat, which the 16th-note phases read as a part
+     18 to 29 ms early (92 to 128 BPM, no real lag); moved by that, they left their triplet slots for the 3/4. Within
+     a 1/12 (a third of a beat) 0, 1/3 and 2/3 agree, so that level gives the offset when it passes two tests:
+     - Its concentration c12 is more than 0.05 (`QuantizeRules.offset_triplet_margin`) above c16^(9/16), c16 the 16th
+       level's. The power is what notes on beat lines alone show: jitter lowers a level's concentration by
+       exp(-k²·const), k lines a beat, so against c16 itself plain quarters at 200 BPM with 10 to 15 ms of jitter passed
+       the margin (c12 up to 0.19 above), and a lag past half a 1/12 (50 ms there) then came out with the wrong sign.
+     - Moved by it, the part snaps with at most 3/4 (`offset_triplet_fit`) of the mean squared error it has under the
+       16th level's offset, or with no larger one that is within 20 ms RMS (`sigma_s`). Without this test a **light
+       swing** (upbeats at about 0.585 to 0.61 of the beat, which have no slot) went from the 1/2s it had to a mix of
+       1/2 and 3/4: at 80 BPM and 0.59, 97 ms from where they were played against 68.
+     - A lag past half a 1/12 can still come out on the wrong side of zero. The offset a 1/12 across zero is taken when
+       it puts more than 1.5 times as many onsets on beat lines (`offset_beat_ratio`) and is itself within
+       `max_offset_s`, possible above 167 BPM only. That settles quarters with triplet or swung beats, not a pure
+       shuffle or 12/8, which look the same either way (wrong from about 50 ms late or early at 200 BPM); a shuffle with
+       half its downbeats left out can be moved wrongly from 45 ms.
+     - The part's own rules do not reach a chart here: `assemble._offset` measures with the default rules, so the
+       bass on a doubled grid, which has no triplet slots (below), can have its offset read at the 1/12 level too. On
+       made-up parts that changed a shuffle's offset only (nearer the true one; half its notes are off either way). Where
+       the part's own rules are passed (`quantize_part` and `quantize_song` measuring for themselves), a part with no
+       triplet slots stays at the 16th level.
+     - Pure shuffles, 90 to 140 BPM, −5 to +20 ms of lag, 5 ms of jitter, 360 runs: notes more than 20 ms off 28.7 %
+       before, none after; at 10 ms of jitter 28.2 % and 1.7 % (worst run 3.3 %; on other seeds up to 5.2 %). The bass
+       engine on two rendered shuffles: 0 of 218 swung notes on the 2/3 before, all after.
+     - Swings of 0.55 to 0.62 at 70 to 140 BPM: the upbeats end no further from where they were played than at the 16th
+       level (at most 0.2 ms in any cell of tempo, swing and jitter), and nearer from about 0.615 at 70 BPM, 0.61 at
+       80 and 0.60 at 100 and up. They still have no slot of their own, and nor do swung 16ths: at 0.60 to 0.62 under
+       100 BPM they are a mix of slots before and after.
+     - Straight 8ths, 16ths, gallops, 3-3-2, dotted and 8ths with triplet beats keep the same offset to the bit. On the
+       six references' guitar and drum stem onsets, engine onsets (bass and drums, five songs) and human Expert charts,
+       every offset is unchanged and the nearest lies 0.36 under c16^(9/16), so 0.41 from flipping.
    - Hits then snap to the beat slot they belong to, and the final timing follows our grid's convention.
 2. **Grid per beat** (the code's):
    - every beat is straight (1/16 slots) or triplet (1/12 slots: 8th-note triplets); a beat goes triplet only inside a run of notes that fits triplets clearly better;
@@ -3693,9 +3740,9 @@ is the plan for the native route, kept for M4-99.
 - v0.1's install sets WSL's memory in `%UserProfile%\.wslconfig` (`wslsetup`, M4-03): Windows' RAM rounded up to a whole GB, less 4, with swap=8GB, so memory=12GB on a 16 GB PC, one that reports 15.4 GiB included (rounded up, not to the nearest: the owner, 2026-11-04, as reported RAM is always a little under what is installed). Under 11 GB of WSL memory (a PC of 14 GiB or less) allin1 is left out; 11 GiB of RAM or less is refused.
 - Give WSL enough memory in `%UserProfile%\.wslconfig`. WSL defaults to half of Windows' RAM. Two STRUM runs died in a VM reported at about 15.5 GB, and one finished at a reported 24 GB [reported in the practicality brief; not logged]. STRUM's peak RSS is unmeasured.
 - A long song on a 16 GB PC (M8-05, 2.5's Memory). On the CPU lane the install's memory=12GB leaves allin1 room for
-  songs up to about 9 minutes by the skip's rule (8:50–9:19 by its MemTotal, doctor names its own; its swap=8GB is
-  not counted); a longer song charts with the librosa sections (the bar lines and the tempo's halving test from a
-  simpler analysis), and the page says so. On the CUDA lane, the friend's, nothing is checked before allin1's run,
+  songs up to about 22 minutes by the skip's rule (21:58–23:10 by its MemTotal, doctor names its own; about 9 until
+  the runner had its own beat decoder, 2.5; its swap=8GB is not counted); a longer song charts with the librosa
+  sections (the bar lines and the tempo's halving test from a simpler analysis), and the page says so. On the CUDA lane, the friend's, nothing is checked before allin1's run,
   whatever the length, and doctor names no figure: allin1's host memory on CUDA was measured once, not as a line
   (2.5), so a long song's CUDA run may swap or be killed. A CUDA run that runs out of memory, fails or is killed is
   run again on the CPU, and that run is checked: past the line, the librosa sections and the page's words [code;

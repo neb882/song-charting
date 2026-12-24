@@ -83,6 +83,10 @@ ones then, but the CI runs they link still name the old ones.
 | `v050-review-fixes.md` | v0.5.0's review fixes: the full review's 15 minors, the owner's 1-take default (Best chart an option), report.json's record of takes and fallbacks, the advisors' fixes |
 | `v050-gate-fixes.md` | v0.5.0's gate: an earlier chart's Look shows none of a later chart's record; the advisor's five fixes (a rating stays with its chart, one "Chart it differently" at a time, the notes around a marked spot in the zip, the record's threads and stages, a rating not saved said plainly) and their review's two |
 | `v0.5.0-gate.md` | v0.5.0's release gate: the golden, stress and 20-song compares, the full review and its fixes, the screens, the advisor's report and what was done, the checks on the owner's PC |
+| `gate-broken-only.md` | After v0.5.1: the final check refuses only a chart that is broken (six kinds of style note warn), an empty level or part is left out and said; the review's four minors |
+| `keep-earlier.md` | After v0.5.1: charting a song again never destroys the chart that was there (report.json's `files`, replaced/, the put-back after a cancel, a crash or a killed songcharter); two reviews and their fixes |
+| `shuffle-swing.md` | After v0.5.1: a shuffle's offset is read at the 1/12-note level, so its swung 8ths keep their triplet slots; a light swing and straight parts left as they were; the review's fixes |
+| `allin1-memory.md` | After v0.5.1: the allin1 runner's own beat decoder (the library's result to the last bit, 40 to 46 % of the memory), the stems scaled in place; the review's fixes |
 | `M8-video-review2.md` | The owner's second video review (pm2's v0.4.0 GPU chart): its claims checked; solos' remainder, HOPO chords and the GPU intro's taps measured |
 | `M8-video-review3.md` | The owner's third video review (his full v0.4.0 GPU chart of sooth): solos merged, the tail's tempo and the outro trim measured (none clears) |
 | `M8-compare-autochart-eu.md` | AutoChart.eu against songcharter on take_me_out (the owner's MP3), and a half-beat grid slip on that master |
