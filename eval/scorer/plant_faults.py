@@ -26,6 +26,9 @@ SCAN = "eval/scorer/scan_notes.cjs"
 SCORER_TESTS = ("tests/test_scorer.py",)
 GOLDEN = "eval/golden.py"
 GOLDEN_TESTS = ("tests/test_golden.py",)
+CLIP = "packaging/ci/check_gate.py"
+CLIP_TESTS = tuple(f"packaging/ci/test_ci.py::test_{t}" for t in (
+    "a_chart_of_the_clip_passes_against_its_answer", "a_chart_that_is_not_the_clip_fails_though_its_gate_passed"))
 
 
 class Fault(NamedTuple):
@@ -100,6 +103,16 @@ FAULTS = [
           "if most is not None:", GOLDEN_TESTS),
     Fault("a moved F1 on the same notes is not noted", GOLDEN, "if not changed and fa and fb and fa[\"f1\"] != fb[\"f1\"]",
           "if False", GOLDEN_TESTS),
+    # CI's clip against its own answer
+    Fault("the clip's lead-in left on", CLIP, "sorted({t - pad for t, n", "sorted({t for t, n", CLIP_TESTS),
+    Fault("the clip's F1 has no bar", CLIP, "if f1 < MIN_F1:", "if f1 < 0:", CLIP_TESTS),
+    Fault("the clip's kick may be any drum", CLIP, '"kick": ("ExpertDrums", {0})', '"kick": ("ExpertDrums", {0, 1, 2})',
+          CLIP_TESTS),
+    Fault("a chart early as a whole passes", CLIP, "if abs(late) >= MAX_OFF_MS:", "if late >= MAX_OFF_MS:", CLIP_TESTS),
+    Fault("the clip's tempo is not checked", CLIP, "for bpm in tempos) > MAX_OFF_BPM:", "for bpm in tempos) > 1000:",
+          CLIP_TESTS),
+    Fault("the clip's guitar count is not checked", CLIP, 'onsets["guitar"] != guitar:', 'onsets["guitar"] < 1:',
+          CLIP_TESTS),
 ]
 
 
