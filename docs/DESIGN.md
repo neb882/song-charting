@@ -1134,6 +1134,21 @@ The quantizer is the only place where seconds become ticks (Resolution 192). It 
      | autochart guitar | +0.8 ms | −9.2 ms |
 
    - The audits' +33.9 ms (drums) and +22.6 ms (bass) against their proxies are diagnostics only; the applied value is the quantizer's estimate against our own grid.
+   - **A shuffle's offset is read at the 1/12-note level** [here, the shuffle-swing order: made-up parts and rendered
+     audio; no real shuffle charted yet]. Swung 8ths sit at 2/3 of the beat, which the 16th-note phases read as a part
+     18 to 29 ms early (92 to 128 BPM, no real lag); moved by that, they left their triplet slots for the 3/4. Within
+     a 1/12 (a third of a beat) 0, 1/3 and 2/3 agree, so that level gives the offset when its concentration c12 is
+     more than 0.05 (`QuantizeRules.offset_triplet_margin`) above c16^(9/16), c16 the 16th level's. The power is what notes on beat
+     lines alone show: jitter lowers a level's concentration by exp(-k²·const), k lines a beat, so against c16 itself
+     plain quarters at 200 BPM with 10 to 15 ms of jitter passed the margin (c12 up to 0.19 above), and a lag past
+     half a 1/12 (50 ms there) then came out with the wrong sign. A part with no triplet slots stays at the 16th level.
+     - Pure shuffles, 90 to 140 BPM, −5 to +20 ms of lag, 5 ms of jitter, 360 runs: notes more than 20 ms off 28.7 %
+       before, none after; at 10 ms of jitter 28.2 % and 1.7 % (worst run 3.3 %). The bass engine on two rendered
+       shuffles: 0 of 218 swung notes on the 2/3 before, all after.
+     - Straight 8ths, 16ths, gallops, 3-3-2, dotted and 8ths with triplet beats keep the same offset to the bit. On the
+       six references' guitar and drum stem onsets, engine onsets (bass and drums, five songs) and human Expert charts,
+       every offset is unchanged and the nearest lies 0.36 under c16^(9/16), so 0.41 from flipping.
+     - Light swing (under about 0.6 of the beat) and swung 16ths have no slot and are not covered.
    - Hits then snap to the beat slot they belong to, and the final timing follows our grid's convention.
 2. **Grid per beat** (the code's):
    - every beat is straight (1/16 slots) or triplet (1/12 slots: 8th-note triplets); a beat goes triplet only inside a run of notes that fits triplets clearly better;
