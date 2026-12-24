@@ -197,8 +197,7 @@ key reads only the `engine` folder). The test now adds a file to each of the fou
 - Check 3a was not run again: the job, the settings and the command are unchanged.
 
 **Checks:** `python -m pytest tests/test_fretformer3.py` with the real program there: 82 passed in 14.63s. `scan_added.py` before each push:
-0 found (it first found three made-up home paths in the new tests; they were replaced before anything was pushed). GitHub: run 51637450766 on
-2fe0fbc was still going when this was copied in; the four orders together: `f3-seam.md`, "At the landing".
+0 found (it first found three made-up home paths in the new tests; they were replaced before anything was pushed). GitHub: run 51637450766 on 2fe0fbc is green (Linux suite 2079 passed, 7 skipped; Linux hooks; Windows). One of the skipped is this order's: the test that needs the real program. The run on 8052ab3 was cancelled by the next push.
 
 ## For the next orders
 
