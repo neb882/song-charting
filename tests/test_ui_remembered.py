@@ -6,7 +6,9 @@ import dataclasses
 import errno
 import json
 import os
+import re
 import sys
+import types
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -307,7 +309,23 @@ def test_the_engines_have_one_set_of_names():
     from songcharter.engines import fretformer3
     assert set(R.ENGINES) == set(pipeline.ENGINES) and R.FIRST_ENGINE in R.ENGINES
     assert fretformer3.OLD_ENGINE == f'"{R.NAMES[R.OLD]}"'
-    assert Path(R.__file__).read_text(encoding="utf-8").count("\nFIRST_ENGINE = ") == 1
+
+
+@pytest.mark.parametrize("first", ["OLD", "NEW"])
+def test_one_line_says_which_engine_comes_first(tmp_path, first):
+    """The module with that one line written either way: the form starts so, and nothing else needs to change (break:
+    the form's default written beside it)."""
+    source = Path(R.__file__).read_text(encoding="utf-8")
+    line = re.compile(r"^FIRST_ENGINE = \w+", re.M)
+    assert len(line.findall(source)) == 1
+    module = types.ModuleType("songcharter.ui.remembered_either")
+    module.__package__ = "songcharter.ui"
+    sys.modules[module.__name__] = module   # where dataclass looks for it
+    try:
+        exec(compile(line.sub(f"FIRST_ENGINE = {first}", source), R.__file__, "exec"), module.__dict__)
+        assert module.form(tmp_path)["values"]["engine"] == module.form(tmp_path)["defaults"]["engine"] == getattr(R, first)
+    finally:
+        del sys.modules[module.__name__]
 
 
 @pytest.mark.parametrize("first, other, words", [
@@ -352,6 +370,8 @@ def test_quick_and_best_go_with_the_old_engine(tmp_path, monkeypatch):
     R.keep(tmp_path, {"engine": R.NEW})
     form = R.form(tmp_path)
     assert (form["values"]["how"], form["words"]) == ("quick", "The new one for guitar and bass")
+    gone = R.form(tmp_path, {"engine": (R.OLD,)})   # its files gone: the old one, and Best as it was left
+    assert (gone["values"]["how"], gone["words"]) == ("best", "Best chart")
     R.keep(tmp_path, {"engine": R.OLD, "takes": 4})
     assert R.form(tmp_path)["words"] == "Best chart"
     monkeypatch.setattr(R, "TAKES_ENGINES", R.ENGINES)

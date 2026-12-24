@@ -434,6 +434,7 @@ def test_the_form_offers_both_engines(web, monkeypatch, first):
     b.click('#choice input[value="best"]')
     tick(b, "engine", NEW)
     assert with_takes() == takes[NEW]
+    assert b.js("[readOptions().engine, readOptions().takes || null]") == [NEW, None]   # Best was ticked just now
     assert re.fullmatch(r'"New" works on the CPU, not on the GPU: about \d+ to \d+ minutes for this song\. That is a first '
                         r"estimate, corrected while the song charts\.", b.text("#choice-cpu"))
     tick(b, "engine", other)
