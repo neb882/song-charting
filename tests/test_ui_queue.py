@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from songcharter import audio as A
+from songcharter import audio as A, proc
 from songcharter.ui import jobs as J
 from songcharter.ui import server as S
 from test_ui_server import DOCTOR, call, guarded, song, upload
@@ -31,8 +31,13 @@ path = os.path.join(control, title)
 how = (open(path).read().split() if os.path.exists(path) else []) or ["ok"]
 with open(path, "w") as f:
     f.write(" ".join(how[1:]))
+engines = os.path.join(control, "engines")   # the pids an earlier song's chart started and left
+left = [p for p in (open(engines).read().split() if os.path.exists(engines) else [])
+        if os.path.exists(f"/proc/{p}") and open(f"/proc/{p}/stat").read().rpartition(")")[2].split()[0] != "Z"]
 with open(os.path.join(control, "runs.jsonl"), "a") as f:
     f.write(json.dumps([title, sys.argv[3:]]) + "\n")
+with open(os.path.join(control, "left"), "a") as f:
+    f.write(f"{title}: {left}\n")
 how = how[0]
 
 def ev(**e):
@@ -44,11 +49,19 @@ if how == "hang":
     time.sleep(60)
 if how == "killed":
     os.kill(os.getpid(), 9)
+if how in ("orphans", "holds"):   # an engine that outlives its chart, with pipes of its own or with the chart's
+    p = subprocess.Popen(["sleep", "60"], **({} if how == "holds" else dict(stdout=subprocess.PIPE,
+                                                                           stderr=subprocess.PIPE)))
+    with open(engines, "a") as f:
+        f.write(f"{p.pid} ")
+    os.kill(os.getpid(), 9)
 if how in ("song", "tool", "gpu", "input"):
     ev(event="error", kind=how, message=f"It failed: {how}\n\nthe engine's own lines")
     sys.exit(2)
 ev(event="result", ok=True, exit=0, folder=out, title=title, artist="The Placeholders", work="/w", preview=None,
    summary="gate: OK")
+if how == "lingers":
+    time.sleep(60)
 '''
 
 
@@ -357,3 +370,56 @@ def test_try_again_on_a_full_disk_says_so_until_there_is_room(night, monkeypatch
     monkeypatch.setattr(night.app.queue, "disk_low", lambda: None)
     assert night.retry(one.entry)[0] == 202
     assert states(night.settled()) == ["ready", "cancelled", "ready"]
+
+
+# ------------------------------------------------------------------------------------------------ nothing left behind
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="needs /proc (Linux)")
+def test_a_chart_killed_under_its_engine_leaves_nothing_when_the_next_song_starts(night):
+    """A chart that the system kills leaves its engine running, with pipes of its own (the next song started beside it)
+    or with the chart's (the list waited for as long as the engine ran): it is stopped before the next one starts."""
+    for title, how in (("Hold", "hang"), ("One", "orphans"), ("Two", "ok"), ("Three", "holds"), ("Four", "ok")):
+        night.add(title, how)
+    night.app.jobs.cancel()
+    t0 = time.monotonic()
+    q = night.settled()
+    assert states(q) == ["cancelled", "not_finished", "ready", "not_finished", "ready"]
+    assert (night.control / "left").read_text() == "Hold: []\nOne: []\nTwo: []\nThree: []\nFour: []\n"
+    assert len((night.control / "engines").read_text().split()) == 2 and time.monotonic() - t0 < 20
+    assert sum("with a program of its own still running: stopped" in line for line in night.lines) == 2
+
+
+def test_a_chart_that_never_exits_after_its_result_is_stopped_and_stays_ready(night):
+    """Its result is out and its files are in place, but its process hangs: it gets its time, then the next starts."""
+    night.app.jobs.exit_timeout = 1.0
+    night.add("Hold", "hang")
+    night.add("One", "lingers")
+    night.add("Two")
+    night.app.jobs.cancel()
+    q = night.settled()
+    assert states(q) == ["cancelled", "ready", "ready"] and night.ran() == ["Hold", "One", "Two"]
+    assert any("its result is out, but it did not exit in 1 s: stopped" in line for line in night.lines)
+    assert J.EXIT_S == 30
+
+
+@pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="needs /proc (Linux)")
+def test_an_orphan_without_its_leader_is_stopped_only_when_it_is_proven_ours(tmp_path):
+    """After a songcharter killed outright: a group whose leader has died too is stopped when a member carries the
+    chart's job id; one with another's (its number given out again) is not touched."""
+    path, job = J.pid_path(tmp_path), "20000101-000000"
+    path.parent.mkdir(parents=True)
+    for mark, stopped in ((job, True), ("20000101-000001", False), (None, False)):
+        env = {**os.environ, **({J.JOB_ENV: mark} if mark else {})}
+        leader = subprocess.Popen(["sh", "-c", "sleep 60 & echo $!"], start_new_session=True, env=env,
+                                  stdout=subprocess.PIPE, text=True)
+        member = int(leader.stdout.readline())
+        leader.wait(10)
+        try:
+            path.write_text(json.dumps({"pid": leader.pid, "start": "1", "job": job}), encoding="utf-8")
+            assert J.proc_start(leader.pid) is None and proc.group_alive(leader.pid)
+            assert J.stop_orphan(tmp_path, timeout=2) == (leader.pid if stopped else None), mark
+            assert proc.group_alive(leader.pid) is not stopped and not path.exists()
+        finally:
+            if proc.alive(member):
+                os.kill(member, 9)
+            leader.stdout.close()

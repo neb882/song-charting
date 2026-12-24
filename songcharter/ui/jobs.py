@@ -40,13 +40,19 @@
   * **Cancel:** proc.Tree.kill() (SIGTERM to the group, SIGKILL after 5 s), then the state `cancelled`, then the
     `.<name>.*.partial` folders beside the output (assemble's staging) are deleted. The work folder's caches stay, so
     the same song charts faster next time.
+  * **Nothing left behind:** when a chart exits, whatever its group still runs is stopped before the job's end state
+    is set, so before the next song starts (proc.Tree.end, on a thread of its own: an engine that outlives its chart
+    may hold the pipe open, and the reader would wait for that). A chart whose closing event is out has `EXIT_S` to
+    exit; then its tree is killed too, and its outcome stays what the event says.
   * **An orphan** (a second advisor's finding 7): the chart runs in a session of its own, so a server killed outright
     (SIGKILL, a crash: no SIGTERM, SIGHUP or Ctrl+C to clean up) leaves it running under init, and Carry on after the
     restart would start a second chart on the same work folder. <home>/state/chart.pid names the running chart (its
     pid, which is its process group's, and its start time from /proc), its server (pid and start time) and where the
     chart it replaced went, once it has, written when it starts and removed when it ends; `stop_orphan`, at the
-    server's start once its port is bound, kills that group while its leader is still the process it names (a pid used again since is never touched) and its server
-    is gone (one this start did not find keeps its chart: the v0.5.0 re-review's R1). Chosen over a parent-death signal (prctl PR_SET_PDEATHSIG): that signal
+    server's start once its port is bound, kills that group while its leader is still the process it names (a pid used
+    again since is never touched) and its server is gone (one this start did not find keeps its chart: the v0.5.0
+    re-review's R1). A leader that died before its engine leaves a group with no leader: that one is killed only when
+    a member carries this chart's job id in the environment it was started with (`JOB_ENV`). Chosen over a parent-death signal (prctl PR_SET_PDEATHSIG): that signal
     follows the thread that started the child, and the server starts charts from request and queue threads that end
     at once, so it would kill every chart within moments.
   * **Lyrics** (M4-06, from M4-10): the page's pasted text (`lyrics`, None when the box is empty or blank) goes only
@@ -118,6 +124,8 @@ LIBRARY_NAME_MAX = 80   # the library folder's name: at most this many UTF-16 co
 OPTION_KEYS = (*META_FLAGS, "instruments", "levels", "solos", "takes", "device", "threads", "preview", "lyrics",
                *IMAGE_FLAGS, "stems", "one_audio", "seed", "name")
 TAIL_LINES = 8                     # the log's last lines in an error the job writes itself
+EXIT_S = 30.0                      # and then this long before it is killed: a hang at exit holds the whole list
+JOB_ENV = "SONGCHARTER_JOB"        # the job's id, in the environment of its chart and of all that chart starts
 END_WAIT_S = 10.0                  # how long a new job waits for one whose closing event is out to exit
 # an error the job writes itself (the child sent none) in plain words, for the queue's list (M8-10's review, P-F4;
 # the Done screen keeps the whole message, with the log's last lines)
@@ -344,6 +352,27 @@ def proc_start(pid: int) -> str | None:
     return fields[19] if len(fields) > 19 else None
 
 
+def job_members(pgid: int, job: str) -> bool:
+    """Whether the process group `pgid` has a running member that job `job`'s chart started: in the session that chart
+    led (its number the group's own) and with the job's id in its environment (`JOB_ENV`). A group whose number was
+    given out again has none."""
+    mark = f"{JOB_ENV}={job}".encode()
+    try:
+        names = [n for n in os.listdir("/proc") if n.isdigit()]
+    except OSError:
+        return False
+    for name in names:
+        try:
+            stat = Path(f"/proc/{name}/stat").read_text(encoding="ascii", errors="replace")
+            state, _, group, session = stat.rpartition(")")[2].split()[:4]
+            if state != "Z" and group == session == str(pgid) and \
+                    mark in Path(f"/proc/{name}/environ").read_bytes().split(b"\0"):
+                return True
+        except (OSError, ValueError):   # gone meanwhile, or another user's
+            continue
+    return False
+
+
 def put_back(home: Path, event: Mapping[str, str], log: Callable[[str], None], finished: bool = False) -> Path | None:
     """A chart that ended without a result after its build took the earlier chart's place (its `earlier` event,
     `event`): the earlier one back where it was, and the new one away: into replaced/ (returned) when somebody has
@@ -403,7 +432,8 @@ def stop_orphan(home: Path, log: Callable[[str], None] | None = None,
     """At the server's start (server._main, once its port is bound): a chart that chart.pid names and that still
     runs, its leader the very process that was started (its start time the same), whose server (chart.pid's
     `server`, with its start time) is gone, was left by a server killed outright; its whole process group gets
-    SIGTERM, then SIGKILL after `timeout` s (the module docstring: an orphan). A server still running (one this start
+    SIGTERM, then SIGKILL after `timeout` s (the module docstring: an orphan). So does what is left of the group when
+    its leader has gone, once a member proves to be that chart's (`job_members`). A server still running (one this start
     did not find: slow to answer, or on another --port) keeps its chart and chart.pid (the v0.5.0 re-review's R1).
     Otherwise the chart it was replacing goes back (chart.pid's `earlier`: `put_back`), and chart.pid goes. Returns the
     pid stopped, else None."""
@@ -421,8 +451,9 @@ def stop_orphan(home: Path, log: Callable[[str], None] | None = None,
             and proc_start(server) is not None and proc_start(server) == record.get("server_start")):
         return None   # its server is alive: not an orphan
     stopped, runs = None, False
-    if (isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 and isinstance(record.get("start"), str)
-            and proc.alive(pid) and proc_start(pid) == record["start"]):
+    named = isinstance(pid, int) and not isinstance(pid, bool) and pid > 1
+    if named and (isinstance(record.get("start"), str) and proc.alive(pid) and proc_start(pid) == record["start"]
+                  or isinstance(record.get("job"), str) and job_members(pid, record["job"])):
         try:
             os.killpg(pid, signal.SIGTERM)   # its pid is its group's: a session of its own (proc.start)
             deadline = time.monotonic() + timeout
@@ -526,16 +557,18 @@ class Job:
 
 class Jobs:
     """The server's one job at a time. `command` builds the child's command line (chart_command; tests stand in a
-    program of their own), `env` is its environment (default: the server's, with PYTHONUTF8=1)."""
+    program of their own), `env` is its environment (default: the server's; PYTHONUTF8=1 and
+    JOB_ENV are added)."""
 
     def __init__(self, home: Path, command: Callable[[Path, Path, ChartOptions, int | None], Sequence[str]] =
                  chart_command, env: Mapping[str, str] | None = None, log: Callable[[str], None] | None = None,
-                 kill_timeout: float = proc.KILL_TIMEOUT_S):
+                 kill_timeout: float = proc.KILL_TIMEOUT_S, exit_timeout: float = EXIT_S):
         self.home = Path(home)
         self.command = command
         self.env = env
         self.log = log or (lambda text: None)
         self.kill_timeout = kill_timeout
+        self.exit_timeout = exit_timeout
         self.current: Job | None = None
         self.on_end: Callable[[Job], None] | None = None   # the queue's (M8-10): called on a thread of its own
         self._lock = threading.Lock()
@@ -582,7 +615,7 @@ class Jobs:
                     cmd.append(f"--lyrics=/dev/fd/{fd}")
                 job_id, log = self._log_path()
                 job = Job(job_id, dict(upload), opts, cmd, out, log, estimate=dict(estimate) if estimate else None)
-                env = {**(os.environ if self.env is None else self.env), "PYTHONUTF8": "1"}
+                env = {**(os.environ if self.env is None else self.env), "PYTHONUTF8": "1", JOB_ENV: job_id}
                 out.parent.mkdir(parents=True, exist_ok=True)
                 with open(log, "w", encoding="utf-8") as f:
                     f.write(f"songcharter ui job {job_id}: {' '.join(cmd)}\n")
@@ -600,6 +633,8 @@ class Jobs:
                                           daemon=True)
             self.current = job
             job.reader.start()
+            threading.Thread(target=job.tree.end, args=(self.kill_timeout,), name=f"songcharter-end-{job_id}",
+                             daemon=True).start()
             self.log(f"job {job_id}: started on {upload.get('name') or song.name} (pid {job.tree.pid}), into {out}; "
                      f"log {log}")
             return job
@@ -608,6 +643,7 @@ class Jobs:
         """The child's lines into the log and the events, to its end; the end state always follows, even when the
         log cannot be written (a full disk: the lines are read on, so the child never blocks on a full pipe)."""
         assert job.tree is not None and job.tree.stdout is not None
+        hung: threading.Timer | None = None
         try:
             log = open(job.log, "a", encoding="utf-8", errors="replace")
         except OSError:
@@ -626,6 +662,10 @@ class Jobs:
                     job.add(event)
                     if event["event"] in ("earlier", "result"):
                         self._mark(job)
+                    if event["event"] in CLOSING and hung is None:
+                        hung = threading.Timer(self.exit_timeout, self._hung, args=(job,))
+                        hung.daemon = True
+                        hung.start()
                 elif line.strip():
                     job.tail = (job.tail + [line])[-TAIL_LINES:]
         finally:
@@ -634,7 +674,20 @@ class Jobs:
                     log.close()
                 except OSError:
                     pass
-            self._finish(job, job.tree.wait())
+            code = job.tree.end(self.kill_timeout)
+            if hung is not None:
+                hung.cancel()
+            if job.tree.left:
+                self.log(f"job {job.id}: the chart had exited ({code}) with a program of its own still running: stopped")
+            self._finish(job, code)
+
+    def _hung(self, job: Job) -> None:
+        """A chart whose closing event is out and that has not exited in `exit_timeout` s: its tree goes, and _read
+        ends the job as the event says."""
+        if job.state == "running" and job.tree is not None:
+            self.log(f"job {job.id}: its {job.events[-1]['event']} is out, but it did not exit in "
+                     f"{self.exit_timeout:g} s: stopped")
+            job.tree.kill(self.kill_timeout)
 
     def _mark(self, job: Job) -> None:
         """<home>/state/chart.pid for the chart that has just started (the module docstring: an orphan), and again
