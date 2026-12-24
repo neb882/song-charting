@@ -30,12 +30,14 @@ from songcharter.ui import server as S
 DOCTOR = {"device": {"chosen": "cuda", "reason": None}, "gpu": {"name": "Made-Up GPU", "vram_mb": 12288},
           "guitar_device": "cuda", "guitar_reason": None, "notes": [], "ok": True,
           "cpu": {"logical": 4, "threads_default": 3}, "problems": [], "components": {}}
-# argv: the control folder, the song file, the chart's folder, the work folder. <control>/<title>.end holds how that
-# song ends ("ok", "fail", "stop", "gpu"): the chart waits for the file, but for "ok" when <control>/run is there
+# argv: the control folder, the song file, the chart's folder, the work folder, the engine. <control>/<title>.end holds
+# how that song ends ("ok", "fail", "stop", "gpu", or an error's own words): the chart waits for the file, but for "ok"
+# when <control>/run is there; <control>/<title>.share what the new engine says of its work, "<share> <doing>"
 CHART = r'''
 import json, shutil, sys, time
 from pathlib import Path
 control, song, out, work = map(Path, sys.argv[1:5])
+new, said = sys.argv[5] == "fretformer3", ""
 artist, _, title = out.name.partition(" - ")
 
 def ev(**e):
@@ -46,10 +48,16 @@ ev(event="plan", stages=["decode", "guitar", "assemble", "preview"])
 for k, stage in enumerate(("decode", "guitar"), 1):
     ev(event="stage_start", stage=stage, index=k, count=4, detail=song.name)
     if stage == "guitar":
-        ev(event="take", index=1, count=1, seed=1, pids=[])
-        end = control / (title + ".end")
+        if not new:
+            ev(event="take", index=1, count=1, seed=1, pids=[])
+        end, share = (control / (title + x) for x in (".end", ".share"))
         while not end.exists() and not (control / "run").exists():
             time.sleep(0.02)
+            now = share.read_text() if new and share.exists() else ""
+            if now != said:
+                said = now
+                ev(event="progress", stage=stage, part="guitar", index=1, count=2, doing=now.split(" ", 1)[1],
+                   share=float(now.split(" ", 1)[0]))
         how = end.read_text() if end.exists() else "ok"
     ev(event="stage_end", stage=stage, seconds=1.0, cached=False, detail="done")
 if how == "stop":
@@ -59,6 +67,9 @@ if how == "gpu":
     ev(event="error", kind="gpu", exit=2, message="The guitar's GPU run failed. Close programs that use the GPU and chart "
        "it again. If it fails again, set Device to CPU.\n\nautochart seed 1 failed (exit 1):\nengine line one")
     sys.exit(2)
+if how not in ("ok", "fail"):
+    ev(event="error", kind="input", exit=2, message=how)
+    sys.exit(2)
 ok = how == "ok"
 if not ok:
     out = out.with_name(out.name + ".failed")
@@ -66,7 +77,8 @@ shutil.copytree(control / "Song", out, dirs_exist_ok=True)
 (out / "song.ini").write_text(f"[song]\nname = {title}?\nartist = {artist}\ncharter = songcharter\n", encoding="utf-8")
 few = ["drums: no Medium level, none of the part's notes fit it", "drums: no Easy level, none of the part's notes fit it"]
 (out / "report.json").write_text(json.dumps({"gate": {"ok": ok}, "audio_files": ["song.ogg"], "warnings": few,
-    "tracks": {"guitar": {"expert": {"onsets": 40}}}, "config": {"parts": [{"instrument": "guitar"}]}}))
+    "tracks": {"guitar": {"expert": {"onsets": 40}}}, "config": {"parts": [{"instrument": p} for p in ("guitar", "bass")[:1 + new]]},
+    **({"pipeline": {"fretformer3": {"version": "made-up-3"}}} if new else {})}))
 (work / "preview").mkdir(parents=True, exist_ok=True)
 for name in ("overview.png", "page_01.png"):
     shutil.copy(control / "picture.png", work / "preview" / name)
@@ -156,10 +168,11 @@ class Page:
         root = Path(songcharter.__file__).resolve().parents[1]
 
         def command(song, out, options, threads):
-            work = self.cache / "work" / f"song-{Path(out).parent.name}"
+            key = Path(song).parent.name   # the upload's, for every version of the song
+            work = self.cache / "work" / f"song-{key}"
             work.mkdir(parents=True, exist_ok=True)
-            J.cache.mark(work, Path(song), Path(out).parent.name, None)
-            return [sys.executable, str(script), str(self.control), str(song), str(out), str(work)]
+            J.cache.mark(work, Path(song), key, None)
+            return [sys.executable, str(script), str(self.control), str(song), str(out), str(work), options.engine]
 
         self.jobs = lambda: J.Jobs(self.home, command=command, env={**os.environ, "PYTHONPATH": str(root)})
         self.serve()
@@ -192,6 +205,12 @@ class Page:
         part = self.control / f"{name}.part"   # put there whole: the chart reads it as soon as it is there
         part.write_text(how)
         os.replace(part, self.control / f"{name}.end")
+
+    def share(self, name, share, doing):
+        """The new engine says how much of its work on the song is done, and what it is doing."""
+        part = self.control / f"{name}.part"
+        part.write_text(f"{share} {doing}")
+        os.replace(part, self.control / f"{name}.share")
 
     def not_ended(self, name):
         """The song's next chart waits for its end again."""

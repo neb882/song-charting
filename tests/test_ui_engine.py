@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from songcharter.ui import server as S
 sys.path.insert(0, str(Path(__file__).parent))
 from test_ui_feedback import (A, B, DRUMS, FIRST, V1, V2, by_id, chart, get, lib, post, report, song_upload,  # noqa: E402,F401
                               wait_idle)
+from test_ui_browser import browser, made, page  # noqa: E402,F401
 
 OLD, NEW = remembered.ENGINES
 CREDIT = re.compile(r'<a class="credit" href="https://github\.com/dvar0/autochart" target="_blank" rel="noopener">'
@@ -372,3 +374,221 @@ def test_the_credit_is_there():
     assert CREDIT.search(box[:box.index("</fieldset>")]) and CREDIT.search(html[html.index("<footer>"):])
     readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
     assert "[Built with Autochart](https://github.com/dvar0/autochart)" in readme
+
+
+# ------------------------------------------------------------------------------------------------ the page, in a browser
+
+BOX = "document.getElementById('options').elements.engine"
+SHOWN = "(id) => document.getElementById(id).getClientRects().length > 0"
+WIDE = "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+
+
+@pytest.fixture
+def web(page, monkeypatch):                                                                                # noqa: F811
+    """tests/test_ui_browser.py's page, on a PC with a graphics card, the new engine whole."""
+    whole(monkeypatch)
+    return page
+
+
+def shown(b, *ids) -> list:
+    return b.js(f"{json.dumps(ids)}.filter({SHOWN})")
+
+
+def filled(web, *names):
+    """The options form, open for these songs."""
+    web.b.drag([web.song(n) for n in names], at=(200, 300))   # a point a narrow window has too
+    web.b.wait("!document.getElementById('options-screen').hidden && state.up === null")
+
+
+def tick(b, name, value):
+    b.click(f'#options input[name="{name}"][value="{value}"]')
+
+
+def sent(web, name) -> dict:
+    entry = web.entry(name)
+    return next(e["options"] for e in web.app.queue.snapshot_entries() if e["id"] == entry["id"])
+
+
+@pytest.mark.parametrize("first", [OLD, NEW])
+def test_the_form_offers_both_engines(web, monkeypatch, first):
+    """The form starts with the engine the one constant names, said in one line, both names there; Quick or Best and the
+    takes box go with the old one, a line with its time with the new one; what is chosen is sent, and is there for the
+    next song, with "As last time" (breaks: the constant not read; Best sent with the new engine; the choice not sent or
+    not remembered)."""
+    from test_ui_remembered import first_engine
+    first_engine(monkeypatch, first)
+    other = NEW if first == OLD else OLD
+    b = web.open()
+    filled(web, "Glass Harbour")
+    assert b.js(f"{BOX}.value") == first and b.js("[...document.querySelectorAll('#engine label')].map((l) => "
+                                                 "l.innerText.trim())") == ["New", "The one from 0.5"]
+    b.click("#more summary")
+
+    def with_takes():
+        return shown(b, "choice", "choice-cpu", "takes-label")
+
+    takes = {OLD: ["choice", "takes-label"], NEW: ["choice-cpu"]}
+    assert with_takes() == takes[first]
+    tick(b, "engine", OLD)
+    b.click('#choice input[value="best"]')
+    tick(b, "engine", NEW)
+    assert with_takes() == takes[NEW]
+    assert re.fullmatch(r"New charts on the CPU: about \d+ to \d+ minutes for this song\. That is a first estimate, "
+                        r"corrected while the song charts\.", b.text("#choice-cpu"))
+    tick(b, "engine", other)
+    assert with_takes() == takes[other]
+    b.click("#chart-top")
+    web.charting()
+    options = sent(web, "Glass Harbour")
+    assert (options.get("engine"), options.get("takes")) == ((NEW, None) if other == NEW else (None, 4))
+    web.end("Glass Harbour")
+    web.ended("Glass Harbour")
+    b.wait("!document.getElementById('done-screen').hidden")
+    b.click("#again")
+    filled(web, "Moth Parade")
+    assert b.js(f"{BOX}.value") == other
+    words = {NEW: "The new one for guitar and bass", OLD: "The one from 0.5 for guitar and bass, Best chart"}[other]
+    assert b.text("#last-time").startswith(f"As last time: {words}. ")
+    b.click("#to-defaults")
+    assert b.js(f"{BOX}.value") == first and with_takes() == takes[first]
+
+
+@pytest.mark.parametrize("first", [OLD, NEW])
+def test_without_its_files_new_cannot_be_ticked(web, monkeypatch, first):
+    """The new engine remembered, or first, and its files gone: the old one is ticked, "New" cannot be, the line says the
+    one thing to do, and the song is charted by the old one; the files back, the next form has the choice as it was
+    (breaks: neither ticked; "New" sent and the song failing; "New" gone for good)."""
+    from test_ui_remembered import first_engine
+    first_engine(monkeypatch, first)
+    remembered.keep(web.home, {"engine": NEW})
+    whole(monkeypatch, False)
+    b = web.open()
+    filled(web, "Glass Harbour")
+    assert b.js(f"{BOX}.value") == OLD and b.js("document.getElementById('engine-new').disabled")
+    assert b.text("#engine-lost") == S.NO_NEW + S.GET_NEW and shown(b, "choice", "last-time") == ["choice"]
+    b.click("#chart-top")
+    web.charting()
+    assert "engine" not in sent(web, "Glass Harbour")
+    web.end("Glass Harbour")
+    web.ended("Glass Harbour")
+    b.wait("!document.getElementById('done-screen').hidden")
+    whole(monkeypatch)
+    b.click("#again")
+    filled(web, "Moth Parade")
+    assert b.js(f"{BOX}.value") == NEW and shown(b, "engine-lost") == []
+
+
+def test_the_drums_alone_leave_the_choice_grey_and_in_place(web):
+    """The guitar and the bass unticked: the choice goes grey where it is, so nothing moves under the pointer, and the
+    song goes without an engine; one of them ticked again, the choice is as it was (breaks: the form refused; the page
+    jumping as the box goes; the engine lost)."""
+    b = web.open()
+    filled(web, "Glass Harbour")
+    tick(b, "engine", NEW)
+    at = "document.querySelector('#options input[name=instruments]').getBoundingClientRect().top + scrollY"
+    was = b.js(at)
+    tick(b, "instruments", "guitar")
+    assert not b.js("document.getElementById('engine').disabled")   # the bass is still its own
+    tick(b, "instruments", "bass")
+    assert b.js("document.getElementById('engine').disabled") and b.js(at) == was
+    b.click("#chart-top")
+    web.charting()
+    options = sent(web, "Glass Harbour")
+    assert options["instruments"] == ["drums"] and "engine" not in options and "takes" not in options
+    web.end("Glass Harbour")
+    web.ended("Glass Harbour")
+
+
+def test_the_page_shows_what_the_new_engine_is_doing(web):
+    """Its `progress` events: what it is doing and how much is done, on the row (which names both parts) and in the tab's
+    title; from a fifth on the time left, which the first estimate gives way to (breaks: the events not read; the row
+    called "Guitar" for both; no time left, or one from the first second)."""
+    b = web.open()
+    filled(web, "Glass Harbour")
+    tick(b, "engine", NEW)
+    b.click("#chart-top")
+    web.charting()
+    assert "on the CPU. That is a first estimate, corrected while the song charts." in b.text("#progress-estimate")
+    web.share("Glass Harbour", 0.08, "separating the instruments")
+    row = "[...document.querySelectorAll('#stages .stage')].find((s) => s.innerText.includes('Guitar and bass'))"
+    b.wait(f"{row} && {row}.querySelector('.takes').innerText === 'separating the instruments: 8 % done'")
+    assert b.js("document.title").startswith("Guitar and bass: 8 %") and shown(b, "progress-remaining") == []
+    web.share("Glass Harbour", 0.16, "finding the beat")
+    b.wait(f"{row}.querySelector('.takes').innerText.includes('16 %')")
+    time.sleep(3.2)   # estimate.JUMP_S: a share that came sooner counts as kept from before
+    web.share("Glass Harbour", 0.4, "writing the notes for the guitar")
+    b.wait(f"({SHOWN})('progress-remaining')")
+    assert re.fullmatch(r"About \d+ to \d+ more minutes, from how fast it has gone so far\.", b.text("#progress-remaining"))
+    assert b.js("document.getElementById('progress-estimate').classList.contains('struck')")
+    web.end("Glass Harbour")
+    web.ended("Glass Harbour")
+
+
+def test_a_song_the_new_engine_cannot_chart_goes_on_with_the_other(web):
+    """No beat found: the Done screen has the engine's own words and a button for the way on, which charts the song by
+    the old one in the same row; a cancelled song has none (breaks: no button; a second row; the new engine tried
+    again)."""
+    b = web.open()
+    filled(web, "Glass Harbour")
+    tick(b, "engine", NEW)
+    b.click("#chart-top")
+    web.charting()
+    web.end("Glass Harbour", str(F.NoBeatFound()))
+    web.ended("Glass Harbour", "not_finished")
+    button = "document.querySelector('#retry-row .retry-engine')"
+    b.wait(button)
+    assert b.js(f"{button}.innerText") == "Chart it with the one from 0.5" and "found no beat in this song" in b.text("#done-text")
+    web.not_ended("Glass Harbour")
+    b.click("#retry-row .retry-engine")
+    web.charting()
+    assert "engine" not in sent(web, "Glass Harbour") and len(web.app.queue.snapshot()["entries"]) == 1
+    b.click("#cancel")
+    web.ended("Glass Harbour", "cancelled")
+    b.wait("document.querySelector('#retry-row .retry')")
+    assert b.js(button) is None
+
+
+def test_two_charts_of_one_song_say_who_made_them(web):
+    """A song with one chart says nothing of an engine; charted differently with the other one, asked for in the panel,
+    both rows of Your charts and the Done screen say which made it, and the list's rows too (breaks: the engine said of
+    every chart; the panel sending the chart's own engine; two charts nobody can tell apart)."""
+    b = web.open()
+    web.end("Glass Harbour")
+    web.chart("Glass Harbour")
+    web.ended("Glass Harbour")
+    b.wait("document.querySelector('#played .again-msg')")
+    facts = "[...document.querySelectorAll('#charts-list .chart-facts')].map((f) => f.innerText)"
+    b.wait(f"{facts}.length === 1")
+    assert "guitar and bass" not in b.js(facts)[0] and shown(b, "done-version") == []
+    b.js("void [...document.querySelectorAll('#played button')].find((x) => x.innerText === 'Chart it differently')"
+         ".setAttribute('id', 'differently')")
+    b.click("#differently")
+    assert b.js("[...document.querySelectorAll('#played .chart-again button')].map((x) => x.innerText)") == [
+        "The one from 0.5 (as now)", "New"]
+    b.click("#played .chart-again button:last-child")
+    b.wait("document.getElementById('done-version').innerText.startsWith('Version 2')")
+    assert b.text("#done-version") == "Version 2: this song charted differently. Guitar and bass: New."
+    b.wait(f"{facts}.length === 2")
+    assert [x.split(" · ")[2] for x in b.js(facts)] == ["guitar and bass: New", "guitar and bass: the one from 0.5"]
+    assert engines(web.home, web.app.queue.snapshot_entries()[0]["upload"]["id"]) == {1: OLD, 2: NEW}
+    filled(web, "Glass Harbour")   # and sent once more from the form, with the engine it remembers
+    b.click("#chart-top")
+    b.wait("state.queue.entries.length === 3")
+    named = b.js("[...document.querySelectorAll('#queue-list li, #queue-earlier-list li')].map((li) => li.textContent)")
+    assert [("(guitar and bass: New)" in n, "(guitar and bass: the one from 0.5)" in n) for n in named] == [
+        (False, True), (False, True), (True, False)], named
+    web.ended("Glass Harbour")
+
+
+@pytest.mark.parametrize("width", [1280, 420])
+def test_the_credit_is_seen_in_the_page(web, width):
+    """"Built with Autochart" in the window beside the choice, and at the page's foot, at both widths, and nothing makes
+    the page wider than its window (breaks: hidden by a style; the page scrolling sideways on a narrow one)."""
+    b = web.open(width=width)
+    seen = "[...document.querySelectorAll('a.credit')].filter((a) => a.checkVisibility()).map((a) => [a.innerText, a.href])"
+    credit = ["Built with Autochart", "https://github.com/dvar0/autochart"]
+    assert b.js(seen) == [credit]
+    filled(web, "Glass Harbour")
+    assert b.js(seen) == [credit, credit] and b.js(WIDE)
+    side = b.js("[...document.querySelectorAll('#engine a.credit, #engine legend')].map((x) => x.getBoundingClientRect().top)")
+    assert 0 < side[1] - side[0] < 300

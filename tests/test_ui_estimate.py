@@ -403,3 +403,86 @@ def test_the_time_left_after_the_guitar_and_when_it_cannot_say():
     assert E.remaining(gpu, None) is None
     assert E.remaining(gpu, [PLAN, {"event": "take", "index": 1, "count": 4, "at": 1000.0},
                              {"event": "take", "index": 2, "count": 4}]) is None   # no clock
+
+
+# ---- the new engine (order 5)
+
+# (the song's seconds, the guitar's, the bass's after it), as each part's take.json has them: order 4's five charts
+# (docs/reports/f3-pipeline.md), other work beside them
+NEW_RUNS = [(30.0, 27.2, 8.0), (175.0, 146.1, 26.4), (241.0, 200.5, 41.6), (288.0, 195.2, 27.6), (600.0, 510.8, 111.0)]
+
+
+def test_the_new_engines_time_by_hand():
+    """240 s, guitar and bass: the other stages as ever, a first part and a later one; no square of the length (breaks:
+    the two parts at one rate; the old engine's takes counted too)."""
+    base = E.chart_seconds(240, 0, "cuda")
+    one, two = (E.chart_seconds(240, 0, "cuda", new_parts=n) for n in (1, 2))
+    assert [b - a for a, b in zip(base, one)] == pytest.approx([0.30 * 240, 10 + 1.00 * 240])
+    assert [b - a for a, b in zip(one, two)] == pytest.approx([0.05 * 240, 5 + 0.20 * 240])
+    longer = [E.chart_seconds(d, 0, "cuda", new_parts=2)[1] for d in (100, 200, 300)]
+    assert longer[2] - longer[1] == pytest.approx(longer[1] - longer[0])
+    # its cache may hold the separation and the beat, or may have gone: only the low end counts on it
+    base, again = (E.chart_seconds(240, 0, "cuda", cached=True, new_parts=n) for n in (0, 1))
+    assert [b - a for a, b in zip(base, again)] == pytest.approx([0.05 * 240, 10 + 1.00 * 240])
+
+
+@pytest.mark.parametrize("d, first, later", NEW_RUNS)
+def test_the_measured_parts_fall_inside_the_new_range(d, first, later):
+    for (fixed, rate), took in ((E.NEW_FIRST, first), (E.NEW_LATER, later)):
+        assert fixed[0] + rate[0] * d <= took <= fixed[1] + rate[1] * d
+
+
+def test_a_job_for_the_new_engine():
+    """Its parts, no takes, on the CPU whatever the PC has; the drums alone and the old engine have the estimate they had
+    (breaks: the graphics card's rates; a field more in the old engine's estimate)."""
+    both = E.for_job(240, options(engine=E.NEW), "cuda", "cuda")
+    assert (both["takes"], both["device"], both["new_parts"]) == (0, "cpu", 2)
+    assert (both["low_s"], both["high_s"]) == tuple(round(x, 1) for x in E.chart_seconds(240, 0, "cuda", new_parts=2))
+    bass = E.for_job(240, options(engine=E.NEW, instruments=["bass", "drums"]), "cpu")
+    assert (bass["new_parts"], bass["high_s"]) == (1, round(E.chart_seconds(240, 0, "cpu", new_parts=1)[1], 1))
+    drums = options(instruments=["drums"])
+    assert E.for_job(240, options(engine=E.NEW, instruments=["drums"]), "cpu") == E.for_job(240, drums, "cpu")
+    assert "new_parts" not in E.for_job(240, options(), "cuda") and J.ChartOptions().engine != E.NEW
+
+
+def worked(*shares, plan=("decode", "guitar", "assemble", "preview"), stage="guitar", start=1000.0):
+    """The events of a chart by the new engine: its stage starts at `start`, `shares` are (seconds later, share)."""
+    return [{"event": "plan", "stages": list(plan)}, {"event": "stage_start", "stage": stage, "at": start},
+            *({"event": "progress", "stage": stage, "part": stage, "index": 1, "count": 2, "doing": "x", "share": s,
+               "at": start + t} for t, s in shares)]
+
+
+def test_the_time_left_from_how_fast_the_new_engine_goes():
+    """A quarter done in 60 s: 180 s more at that pace, from 0.7 to 1.4 of it, and the build and the preview; nothing
+    before a fifth is done; when its stage has ended, what comes after it (breaks: a promise from the first seconds; the
+    build forgotten; a share read as what is left)."""
+    est = E.for_job(240, options(engine=E.NEW), "cuda")
+    build = [sum(f[i] + r[i] * 240 for f, r in (E.ASSEMBLE, E.PREVIEW)) for i in (0, 1)]
+    assert E.remaining(est, worked((20, 0.1), (40, 0.19))) is None
+    left = E.remaining(est, worked((20, 0.1), (60, 0.25)))
+    assert (left["from"], left["share"]) == (1060.0, 0.25)
+    assert (left["low_s"], left["high_s"]) == pytest.approx((180 * 0.7 + build[0], 180 * 1.4 + build[1]), abs=0.06)
+    assert (left["low_min"], left["high_min"]) == E.round_minutes(left["low_s"], left["high_s"])
+    events = worked((20, 0.1), (240, 1.0)) + [{"event": "stage_end", "stage": "guitar", "at": 1250.0}]
+    ended = E.remaining(est, events)
+    assert (ended["from"], ended["low_s"], ended["high_s"]) == (1250.0, *(pytest.approx(b, abs=0.06) for b in build))
+
+
+def test_what_the_new_engines_cache_had_is_not_its_pace():
+    """The separation and the beat from its cache, a share of 0.6 in the first second: done, but no pace; the next 0.1 in
+    30 s is one, for the 0.3 left (break: 0.6 a second, and "less than a minute" for two)."""
+    est = E.for_job(240, options(engine=E.NEW), "cpu")
+    build = [sum(f[i] + r[i] * 240 for f, r in (E.ASSEMBLE, E.PREVIEW)) for i in (0, 1)]
+    assert E.remaining(est, worked((1, 0.6), (15, 0.65))) is None
+    left = E.remaining(est, worked((1, 0.6), (15, 0.65), (30, 0.7)))
+    assert (left["low_s"], left["high_s"]) == pytest.approx((90 * 0.7 + build[0], 90 * 1.4 + build[1]), abs=0.06)
+
+
+def test_the_bass_alone_and_events_nobody_can_read():
+    """The bass alone is the engine's stage then; a share that is no number, or one with no start, says nothing (breaks:
+    no time left without a guitar; a crash on an odd event)."""
+    est = E.for_job(240, options(engine=E.NEW, instruments=["bass"]), "cpu")
+    assert E.remaining(est, worked((30, 0.5), plan=("decode", "bass", "assemble"), stage="bass"))["share"] == 0.5
+    assert E.remaining(est, worked((30, "half"), (31, None), (32, float("nan")), (33, True))) is None
+    assert E.remaining(est, worked((30, 0.5))[2:]) is None
+    assert E.remaining(est, [None, 3, {"event": "progress"}]) is None and E.remaining(est, []) is None
