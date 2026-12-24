@@ -85,7 +85,15 @@ class Server:
 
             def do_HEAD(self):   # the hub's client asks this first
                 server.requests.append((self.path, None))
-                self.send_error(server.status.get(self.path, 404))
+                data = server.files.get(self.path)
+                if data is None or self.path in server.status:
+                    self.send_error(server.status.get(self.path, 404))
+                    return
+                self.send_response(200)
+                self.send_header("ETag", f'"{sha(data)}"')
+                self.send_header("X-Repo-Commit", self.path.split("/resolve/")[-1].split("/")[0])
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -593,6 +601,9 @@ def hub(server, tmp_path, monkeypatch):
             for file, _ in sections.ALLIN1_FOLDS.values():
                 self.answer(sections.ALLIN1_REPO, sections.ALLIN1_REVISION, file, code)
 
+        def serve(self, repo, revision, file, data):
+            server.files[f"/{repo}/resolve/{revision}/{file}"] = data
+
         def separation_is_there(self):
             monkeypatch.setattr(separate, "model_paths", lambda name, get: {})
 
@@ -628,7 +639,7 @@ def test_folds_that_are_gone_are_a_warning_and_the_install_goes_on(server, hub, 
         R.step_pipeline_models(s)
     assert not isinstance(e.value, R.Gone) and s.warnings == []
     hub.folds(404)
-    monkeypatch.setattr(device, "report", lambda full: {"ok": True, "problems": [], "notes": ["another note"]})
+    monkeypatch.setattr(device, "report", lambda full, models: {"ok": True, "problems": [], "notes": ["another note"]})
     from songcharter import launch
     monkeypatch.setattr(launch, "environment", lambda runtime: {})
     assert R.setup(s, [("the pipeline's models", R.step_pipeline_models)]) == 0
@@ -660,6 +671,80 @@ def test_a_wrong_file_from_the_hub_is_downloaded_once_more(tmp_path):
     with pytest.raises(R.Gone):
         R.said_downloads(hub_of(b"evil", b"evil"), {}, said.append, pins)(*key)
     assert not path.exists()   # a rerun does not take it for the file
+
+
+def test_a_damaged_model_is_deleted_and_downloaded_once_more(server, hub, tmp_path, app, monkeypatch):
+    """Through the hub's real client and its cache's own layout. Before, every paste ended with "delete it and run
+    again", with a path in a hidden folder. Only checking, or offline, nothing is deleted."""
+    from huggingface_hub import hf_hub_download
+    repo, rev, file, good = "someone/model", "a" * 40, "m.pth", b"good" * 1000
+    cache = tmp_path / "hub"
+    hub.serve(repo, rev, file, good)
+
+    def get(local=False, said=None):
+        import functools
+        client = functools.partial(hf_hub_download, cache_dir=str(cache), local_files_only=local)
+        return R.said_downloads(client, {}, (said if said is not None else []).append, {(repo, file): sha(good)},
+                                local)(repo, file, revision=rev)
+
+    path = Path(get())
+    assert path.read_bytes() == good and path.is_symlink()
+    n = len(server.requests)
+    assert Path(get()) == path and len(server.requests) == n   # a good one: no request
+    path.resolve().write_bytes(good[:999])
+    assert Path(get(local=True)).read_bytes() == good[:999] and len(server.requests) == n
+    said = []
+    assert Path(get(said=said)) == path and path.read_bytes() == good
+    assert said[0] == "fetch m.pth: the file on this PC is damaged; downloading it again"
+    assert sum(r == (f"/{repo}/resolve/{rev}/{file}", None) for r in server.requests[n:]) >= 1
+
+
+def test_bad_models_names_what_is_missing_or_damaged(tmp_path, app, monkeypatch):
+    """doctor's look at an install's models: by name, with no download; allin1's folds the install went without (said
+    in runtime.json) do not count, a damaged one does."""
+    from songcharter import separate
+    from songcharter.engines import adtof, sections
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.delenv("SONGCHARTER_MODELS", raising=False)
+    s = setup_for(tmp_path, app)
+    catalog = {"components": [{"id": R.MODELS_COMPONENT, "files": [
+        {"path": "g.onnx", "size": 3, "sha256": sha(b"onn"), "source": "hub"}]}]}
+    make_tree(s.autochart, {"src/engine/catalog.json": json.dumps(catalog).encode(), "models/g.onnx": b"onn"})
+    pins = {("a/sep", "s.th"): sha(b"sep"), **{(sections.ALLIN1_REPO, f): sha(f.encode())
+                                               for f, _ in sections.ALLIN1_FOLDS.values()}}
+    spec = type("Spec", (), {"repo": "a/sep", "revision": "b" * 40})
+    monkeypatch.setitem(separate.MODELS, R.SEPARATION, spec)
+    monkeypatch.setattr(R, "hub_pins", lambda: pins)
+    monkeypatch.setattr(R, "hub_labels", lambda: {key: key[1] for key in pins})
+    monkeypatch.setattr(adtof, "WEIGHTS", adtof.Weights("https://example.invalid/w", sha(b"adt"), "w.pth", 3))
+
+    def cached(repo, file):
+        rev = spec.revision if repo == "a/sep" else sections.ALLIN1_REVISION
+        return R.hf_home() / "hub" / ("models--" + repo.replace("/", "--")) / "snapshots" / rev / file
+
+    folds = [f for f, _ in sections.ALLIN1_FOLDS.values()]
+    everything = {cached("a/sep", "s.th"): b"sep", adtof.models_dir() / "adtof" / "w.pth": b"adt",
+                  **{cached(sections.ALLIN1_REPO, f): f.encode() for f in folds}}
+    for path, data in everything.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def runtime(**over):
+        R._write_json(R.runtime_file(s.home), {"app": str(app), "lane": "cpu", **over})
+
+    runtime()
+    assert R.bad_models(s.home) == []
+    cached(sections.ALLIN1_REPO, folds[3]).unlink()   # only a model asked for by name reads it
+    assert R.bad_models(s.home) == []
+    cached(sections.ALLIN1_REPO, folds[4]).write_bytes(b"x")
+    cached(sections.ALLIN1_REPO, folds[0]).unlink()   # the one charts use
+    assert R.bad_models(s.home) == [folds[0], folds[4]]
+    runtime(warnings=[R.SECTIONS_LOST])
+    assert R.bad_models(s.home) == [folds[4]]
+    (s.autochart / "models" / "g.onnx").write_bytes(b"on")
+    cached("a/sep", "s.th").write_bytes(b"SEP")
+    (adtof.models_dir() / "adtof" / "w.pth").unlink()
+    assert R.bad_models(s.home) == ["the guitar and bass model's g.onnx", "s.th", folds[4], "the drum model"]
 
 
 def test_every_npm_package_comes_from_the_registry_with_its_checksum():
@@ -697,6 +782,79 @@ def test_npm_ci_runs_once_per_lock(tmp_path, app):
     with pytest.raises(R.StepFailed, match="scan.cjs is not the app's"):
         R.step_scan_chart(s)
     assert len(runs) == 2 and (folder / "scan.cjs").read_bytes() == b"scan"
+
+
+def tree(folder: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def test_an_npm_ci_that_fails_leaves_the_older_packages_working(tmp_path, app):
+    """npm ci deletes node_modules before it downloads, so a lost line in an update took the final check away. It runs in
+    a folder beside, with only the package files; the older scan-chart stays whole, its own scan.cjs included."""
+    s = setup_for(tmp_path, app, runs=[])
+    R.step_scan_chart(s)
+    folder, npm = s.runtime / "scan-chart", s.run
+    before = tree(folder)
+    for file, data in (("package-lock.json", b"{\"lock\": 3}"), ("scan.cjs", b"scan 2")):
+        (app / "tools" / "scan-chart" / file).write_bytes(data)
+
+    def fails(cmd, **kw):
+        cwd = Path(kw["cwd"])
+        assert cwd == folder.with_name("scan-chart.npm")
+        assert sorted(p.name for p in cwd.iterdir()) == ["package-lock.json", "package.json"]
+        (cwd / "node_modules" / "half").mkdir(parents=True)
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+    s.run = fails
+    with pytest.raises(R.StepFailed, match="npm ci for scan-chart's packages exited 1"):
+        R.step_scan_chart(s)
+    assert tree(folder) == before
+    s.run = npm
+    R.step_scan_chart(s)
+    assert (folder / "scan.cjs").read_bytes() == b"scan 2" and (folder / R.STAMP).is_file()
+    assert not (folder / "node_modules" / "half").exists() and not folder.with_name("scan-chart.npm").exists()
+
+
+@pytest.mark.parametrize("at", range(6))
+def test_a_stop_anywhere_in_the_swap_is_repaired_by_the_next_run(tmp_path, app, monkeypatch, at):
+    """The step stopped just before each of its changes to the disk once npm is done: the next run ends in the new
+    packages, whole."""
+    class Stop(BaseException):
+        pass
+
+    s = setup_for(tmp_path, app, runs=[])
+    R.step_scan_chart(s)
+    (app / "tools" / "scan-chart" / "package-lock.json").write_bytes(b"{\"lock\": 3}")
+    left, npm = [None], s.run
+
+    def run(cmd, **kw):
+        out = npm(cmd, **kw)
+        left[0] = at
+        return out
+
+    def counted(real):
+        def call(*a, **kw):
+            if left[0] is not None:
+                if left[0] == 0:
+                    raise Stop()
+                left[0] -= 1
+            return real(*a, **kw)
+        return call
+
+    with monkeypatch.context() as m:
+        s.run = run
+        m.setattr(R.os, "replace", counted(os.replace))
+        m.setattr(R, "_rmtree", counted(R._rmtree))
+        m.setattr(Path, "unlink", counted(Path.unlink))
+        m.setattr(Path, "write_text", counted(Path.write_text))
+        with pytest.raises(Stop):
+            R.step_scan_chart(s)
+    s.run, folder = npm, s.runtime / "scan-chart"
+    R.step_scan_chart(s)
+    assert (folder / R.STAMP).read_text(encoding="utf-8") == R._stamp(app / "tools" / "scan-chart")
+    assert (folder / "node_modules" / "scan-chart" / "package.json").is_file()
+    assert (folder / "package-lock.json").read_bytes() == b"{\"lock\": 3}"
+    assert not folder.with_name("scan-chart.npm").exists()
 
 
 def test_step_autochart_checks_every_file_of_the_archive(server, tmp_path, app, monkeypatch):
@@ -979,12 +1137,13 @@ def test_npm_ci_keeps_its_cache_inside_the_install(tmp_path, app):
     cache = s.runtime / "state" / "npm-cache"
     with pytest.raises(R.StepFailed, match=f"exited 1 .*kept in {cache}"):
         R.step_scan_chart(s)
-    assert seen[0] == ("scan-chart", cache) and (cache / "_logs" / "debug-0.log").is_file()
+    assert seen[0] == ("scan-chart.npm", cache) and (cache / "_logs" / "debug-0.log").is_file()
     R.step_scan_chart(s)   # the rerun succeeds: the cache goes
     assert not cache.exists()
     for name in ("autochart", "anything"):   # the same for every folder npm ci runs in
         folder = tmp_path / name
         folder.mkdir()
-        (folder / "package-lock.json").write_text("{}", encoding="utf-8")
-        R._npm_ci(s, folder, folder / "node_modules" / "scan-chart" / "package.json", name)
-        assert seen[-1] == (name, cache) and not cache.exists()
+        for file in ("package.json", "package-lock.json"):
+            (folder / file).write_text("{}", encoding="utf-8")
+        R._npm_ci(s, folder, s.runtime / name, "node_modules/scan-chart/package.json", name)
+        assert seen[-1] == (f"{name}.npm", cache) and not cache.exists()

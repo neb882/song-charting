@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import functools
 import hashlib
 import http.client
@@ -315,6 +316,41 @@ def fetch(urls: str | Sequence[str], dest: Path | str, sha256: str | None, size:
     raise Gone()
 
 
+# ------------------------------------------------------------------------------------------------ the packages uv installed
+
+def damaged_packages(env: Path) -> list[str]:
+    """The packages in the environment `env` whose files are not on the disk as they were installed: each dist-info's
+    RECORD (every file's path and size) against the disk, about half a second for 26,000 files. `uv sync` looks only at
+    which dist-infos are there, so a package it was stopped in, half linked, counts as installed for good. A path that
+    two packages bring may have either's size (the last one linked wins). A dist-info whose RECORD is gone or cut short
+    is deleted here, and its package named: an update stopped while it removed the older version leaves such a one,
+    which uv can never take away. No environment there: []."""
+    broken, files, sizes = set(), {}, {}   # names; package -> its files; file -> the sizes it may have
+    for info in sorted(Path(env).glob("lib/python3*/site-packages/*.dist-info")):
+        name, site = info.name.split("-")[0], info.parent
+        try:
+            rows = [row for row in csv.reader((info / "RECORD").read_text(encoding="utf-8").splitlines()) if row]
+        except (OSError, ValueError, csv.Error):
+            rows = []
+        if not any(row[0] == f"{info.name}/METADATA" for row in rows):
+            broken.add(name)
+            _rmtree(info)
+            continue
+        for row in rows:
+            path = os.path.normpath(os.path.join(site, row[0]))
+            files.setdefault(name, []).append(path)
+            sizes.setdefault(path, set()).add(int(row[2]) if len(row) > 2 and row[2].isdigit() else None)
+
+    def there(path: str) -> bool:
+        try:
+            size = os.stat(path).st_size
+        except OSError:
+            return False
+        return size in sizes[path] or None in sizes[path]
+
+    return sorted(broken | {name for name, paths in files.items() if not all(map(there, paths))})
+
+
 # ------------------------------------------------------------------------------------------------ the engine list
 
 def read_list(path: Path) -> dict[str, tuple[str, int]]:
@@ -458,42 +494,55 @@ def _copy_files(s: Setup, src: Path, dest: Path, names: tuple[str, ...]) -> None
             shutil.copyfile(src / name, dest / name)
 
 
-def _stamp(s: Setup, folder: Path) -> str:
-    return f"{file_sha256(folder / 'package-lock.json')} node-v{NODE_VERSION}\n"
+def _stamp(package: Path) -> str:
+    return f"{file_sha256(package / 'package-lock.json')} node-v{NODE_VERSION}\n"
 
 
-def _npm_ci(s: Setup, folder: Path, ready: Path, what: str) -> None:
-    """`npm ci --omit=dev --ignore-scripts --no-audit --no-fund` with our Node's npm in `folder`, unless its stamp says
-    it was done for this lock and `ready` (a file or folder npm ci makes) is there. npm_config_loglevel=error (M5-08):
+def _npm_ci(s: Setup, package: Path, folder: Path, ready: str, what: str) -> None:
+    """`folder`/node_modules as `npm ci --omit=dev --ignore-scripts --no-audit --no-fund` makes it, with our Node's npm,
+    from the app's `package` folder (its package.json and lock), unless the stamp in `folder` says it was made for this
+    lock and `ready` (a path in `folder` that npm ci makes) is there. npm ci deletes node_modules before it downloads,
+    so it runs in <folder>.npm, which holds only those two files, and node_modules is swapped in once it is whole: a
+    download that fails, or an install closed in it, leaves the older one working. npm_config_loglevel=error (M5-08):
     npm's warnings ("npm warn deprecated") are not shown, its errors are, and its debug log in the cache still has every
     line. Both locks take every package from npm's registry (tests/test_runtime.py): a git dependency's repository can
     be deleted, as scan-chart 8.0.1's was in November 2026, and then no new install works."""
-    stamp = folder / STAMP
-    if stamp.is_file() and stamp.read_text(encoding="utf-8") == _stamp(s, folder) and ready.exists():
+    stamp, want, work = folder / STAMP, _stamp(package), folder.with_name(folder.name + ".npm")
+    if s.download:
+        _rmtree(work)   # a stopped run's
+    if stamp.is_file() and stamp.read_text(encoding="utf-8") == want and (folder / ready).exists():
         return
     s.need(what)
-    stamp.unlink(missing_ok=True)
+    _copy_files(s, package, work, ("package.json", "package-lock.json"))
     npm = s.runtime / "node" / "lib" / "node_modules" / "npm" / "bin" / "npm-cli.js"
     # npm's cache (its tarballs, and its debug logs in _logs) in runtime/state, which uninstall removes either way; the
     # default, ~/.npm, it never would (M4-05). Kept after a failure, for the log npm's last line names and for the
-    # tarballs a rerun reuses; deleted once npm ci has succeeded.
+    # tarballs a rerun reuses; deleted once the new packages are in.
     cache = s.runtime / "state" / "npm-cache"
     env = {**os.environ, "PATH": f"{s.node.parent}{os.pathsep}{os.environ.get('PATH', '')}",
            "npm_config_update_notifier": "false", "npm_config_cache": str(cache), "npm_config_loglevel": "error"}
-    proc = s.run([str(s.node), str(npm), *NPM_CI], cwd=str(folder), env=env)
+    proc = s.run([str(s.node), str(npm), *NPM_CI], cwd=str(work), env=env)
     if proc.returncode != 0:
-        raise StepFailed(f"npm ci in {folder} exited {proc.returncode} (its output above names its log, kept in {cache})")
+        raise StepFailed(f"npm ci for {what} exited {proc.returncode} (its output above names its log, kept in {cache})")
+    if not (work / ready).exists():
+        raise StepFailed(f"npm ci for {what} left no {ready}")
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp.unlink(missing_ok=True)   # from here to the stamp's new text a stop means npm ci again, from its cache
+    if (folder / "node_modules").exists():
+        os.replace(folder / "node_modules", work / "older")
+    os.replace(work / "node_modules", folder / "node_modules")
+    stamp.write_text(want, encoding="utf-8")
     _rmtree(cache)
-    if not ready.exists():
-        raise StepFailed(f"npm ci in {folder} left no {ready.relative_to(folder)}")
-    stamp.write_text(_stamp(s, folder), encoding="utf-8")
+    _rmtree(work)
 
 
 def step_scan_chart(s: Setup) -> None:
-    """scan-chart in runtime/scan-chart: the app's scan.cjs and package files, then npm ci."""
-    folder = s.runtime / "scan-chart"
-    _copy_files(s, s.app / "tools" / "scan-chart", folder, SCAN_FILES)
-    _npm_ci(s, folder, folder / "node_modules" / "scan-chart" / "package.json", "scan-chart's packages")
+    """scan-chart in runtime/scan-chart: its packages, then the app's scan.cjs and package files, which need them."""
+    package, folder = s.app / "tools" / "scan-chart", s.runtime / "scan-chart"
+    if not s.download:   # `check` names a file that is not the app's first
+        _copy_files(s, package, folder, SCAN_FILES)
+    _npm_ci(s, package, folder, "node_modules/scan-chart/package.json", "scan-chart's packages")
+    _copy_files(s, package, folder, SCAN_FILES)
 
 
 def step_autochart(s: Setup) -> None:
@@ -527,10 +576,13 @@ def step_autochart(s: Setup) -> None:
         archive.unlink()
         _rmtree(src)
         os.replace(part, src)
-    _copy_files(s, s.app / "eval" / "tools" / "autochart", s.autochart, DRIVER_FILES)
-    keep_provider(s)   # before npm ci may empty node_modules
-    _npm_ci(s, s.autochart, s.autochart / "node_modules" / "onnxruntime-node" / "package.json",
+    package = s.app / "eval" / "tools" / "autochart"
+    if not s.download:
+        _copy_files(s, package, s.autochart, DRIVER_FILES)
+    keep_provider(s)   # before a new node_modules takes the place of the one that may hold it
+    _npm_ci(s, package, s.autochart, "node_modules/onnxruntime-node/package.json",
             "autochart's packages (onnxruntime-node)")
+    _copy_files(s, package, s.autochart, DRIVER_FILES)
     step_provider(s)
 
 
@@ -705,12 +757,19 @@ def hub_refused(e: BaseException | None) -> int | None:
     return None
 
 
+def _drop_cached(path: str) -> None:
+    """A file of the hub's cache deleted: the file itself and its link."""
+    for p in {Path(path).resolve(), Path(path)}:
+        p.unlink(missing_ok=True)
+
+
 def said_downloads(get: Callable[..., str], labels: dict[tuple[str, str], str], say: Callable[[str], None] = _say,
-                   pins: dict[tuple[str, str], str] | None = None) -> Callable[..., str]:
+                   pins: dict[tuple[str, str], str] | None = None, local: bool = False) -> Callable[..., str]:
     """`get` (hf_hub_download with the cache's settings) with our own lines in place of the hub's bars (which
     HF_HUB_DISABLE_PROGRESS_BARS turns off): for each file it downloads, `fetch <label>: <N> MB` first, when the hub
-    gives its size, and `fetch <label>: done, <N> MB` once it is there. A file already in the cache says nothing. The
-    size comes from the hub's dry run (`dry_run=True`: a metadata request, none for a file the cache has at the pinned
+    gives its size, and `fetch <label>: done, <N> MB` once it is there. A file already in the cache says nothing, unless
+    it is not `pins`': then it is damaged (this PC's disk, a stop), and is deleted and downloaded again, but not when
+    `local` (only checking, or offline), which leaves it to the loader's own check. The size comes from the hub's dry run (`dry_run=True`: a metadata request, none for a file the cache has at the pinned
     commit); its errors are the download's own. As `fetch` does: a file the hub no longer has (hub_refused) is Gone, and
     one just downloaded that is not `pins`' is downloaded once more, then deleted and Gone."""
     def download(repo_id: str, filename: str, **kw) -> str:
@@ -718,7 +777,12 @@ def said_downloads(get: Callable[..., str], labels: dict[tuple[str, str], str], 
         try:
             info = get(repo_id, filename, dry_run=True, **kw)
             if not info.will_download:
-                return get(repo_id, filename, **kw)
+                path = get(repo_id, filename, **kw)
+                if local or pin is None or file_sha256(Path(path)) == pin:
+                    return path
+                say(f"fetch {label}: the file on this PC is damaged; downloading it again")
+                _drop_cached(path)
+                info = get(repo_id, filename, dry_run=True, **kw)
             if info.file_size is not None:
                 say(f"fetch {label}: {info.file_size // MB} MB")
             path = get(repo_id, filename, **kw)
@@ -727,8 +791,7 @@ def said_downloads(get: Callable[..., str], labels: dict[tuple[str, str], str], 
                 path = get(repo_id, filename, force_download=True, **kw)
                 if (got := file_sha256(Path(path))) != pin:
                     say(f"fetch {label}: the file has SHA-256 {got}, not the pinned {pin}")
-                    for wrong in {Path(path).resolve(), Path(path)}:   # the cache's file and its link
-                        wrong.unlink(missing_ok=True)
+                    _drop_cached(path)
                     raise Gone()
         except StepFailed:
             raise
@@ -782,10 +845,10 @@ def step_pipeline_models(s: Setup) -> None:
     from . import separate
     from .engines import adtof
     get = said_downloads(functools.partial(hf_hub_download, cache_dir=str(hf_home() / "hub"), local_files_only=local),
-                         hub_labels(), s.say, hub_pins())
+                         hub_labels(), s.say, hub_pins(), local)
 
     def no_download(url: str, dest: Path) -> None:
-        raise StepFailed(f"the ADTOF weights are missing ({url} not downloaded: only checking)")
+        raise StepFailed(f"the ADTOF weights are missing or damaged ({url} not downloaded: only checking)")
 
     try:
         with hub_quiet():
@@ -796,6 +859,40 @@ def step_pipeline_models(s: Setup) -> None:
         raise
     except (OSError, ValueError, RuntimeError, EntryNotFoundError) as e:   # the hub's: mostly OSErrors
         raise StepFailed(f"{type(e).__name__}: {str(e).strip().splitlines()[0] if str(e).strip() else ''}") from e
+
+
+def bad_models(home: Path) -> list[str]:
+    """The installed copy's model files that are missing or damaged (size and SHA-256), by the names a person reads;
+    doctor's look (device.components). It downloads nothing. A fold of allin1 the install went without (get_folds) is
+    not counted: fold 0 when runtime.json's warnings say so, the others, which only a model asked for by name needs,
+    whenever they are missing; a damaged one is."""
+    from huggingface_hub import try_to_load_from_cache
+
+    from . import separate
+    from .engines import adtof, sections
+    runtime = json.loads(runtime_file(home).read_text(encoding="utf-8"))
+    s = Setup(Path(home), Path(runtime["app"]), runtime.get("lane") or "", download=False)
+    out = []
+    try:
+        out += [f"the guitar and bass model's {f['path']}" for f in model_files(s)
+                if not file_ok(s.autochart / "models" / f["path"], f["sha256"], f["size"])]
+    except (OSError, ValueError, KeyError, StepFailed):
+        pass   # no engine: autochart's own problem says so
+    revisions = {separate.MODELS[SEPARATION].repo: separate.MODELS[SEPARATION].revision,
+                 sections.ALLIN1_REPO: sections.ALLIN1_REVISION}
+    auto = (sections.ALLIN1_REPO, sections.ALLIN1_FOLDS[sections.AUTO_MODEL][0])
+    without = SECTIONS_LOST in (runtime.get("warnings") or [])
+    for (repo, file), sha in hub_pins().items():
+        path = try_to_load_from_cache(repo, file, cache_dir=str(hf_home() / "hub"), revision=revisions[repo])
+        if not isinstance(path, str) or not Path(path).is_file():
+            if repo == sections.ALLIN1_REPO and ((repo, file) != auto or without):
+                continue
+        elif file_ok(Path(path), sha):
+            continue
+        out.append(hub_labels()[repo, file])
+    if not file_ok(adtof.models_dir() / "adtof" / adtof.WEIGHTS.file, adtof.WEIGHTS.sha256, adtof.WEIGHTS.size):
+        out.append("the drum model")
+    return out
 
 
 STEPS: list[tuple[str, Callable[[Setup], None]]] = [
@@ -845,7 +942,7 @@ def doctor(home: Path, say: Callable[[str], None] = _say) -> int:
     from . import device, launch
     runtime = json.loads(runtime_file(home).read_text(encoding="utf-8"))
     os.environ.update(launch.environment(runtime))
-    report = device.report(full=True)
+    report = device.report(full=True, models=False)   # setup's steps have just checked every model file
     report["notes"] = [*(report.get("notes") or []), *(runtime.get("warnings") or [])]
     _write_json(Path(home) / "doctor.json", report)
     n = len(report["problems"])
@@ -918,7 +1015,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--lane-reason", default="")
     c = sub.add_parser("check", help="verify what setup made, downloading nothing")
     c.add_argument("--home", type=Path, required=True)
+    k = sub.add_parser("packages", help="the packages of an environment whose files are missing or cut short, on a line")
+    k.add_argument("env", type=Path)
     args = parser.parse_args(argv)
+    if args.command == "packages":
+        print(" ".join(damaged_packages(args.env)))
+        return 0
     if args.command == "check":
         return check(args.home.expanduser().absolute())
     s = Setup(args.home.expanduser().absolute(), args.app.expanduser().absolute(), args.lane, args.lane_reason)

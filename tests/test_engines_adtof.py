@@ -75,9 +75,13 @@ def test_pinned_weights_are_hash_checked_and_downloaded_once(tmp_path, monkeypat
     path = AD.weights_path(tmp_path, download)
     assert path == tmp_path / "adtof" / "w.pth" and path.read_bytes() == good
     assert AD.weights_path(tmp_path, download) == path and asked == ["https://example.invalid/w.pth"]  # reused
-    path.write_bytes(b"evil")
-    with pytest.raises(RuntimeError, match="delete it"):
+    path.write_bytes(b"evil")   # damaged on the disk: downloaded again, once, in its place; offline it is said and kept
+    monkeypatch.setenv("SONGCHARTER_OFFLINE", "1")
+    with pytest.raises(RuntimeError, match="is damaged"):
         AD.weights_path(tmp_path, download)
+    monkeypatch.delenv("SONGCHARTER_OFFLINE")
+    assert path.read_bytes() == b"evil" and AD.weights_path(tmp_path, download) == path
+    assert path.read_bytes() == good and len(asked) == 2
     path.unlink()
     with pytest.raises(RuntimeError, match="not the pinned"):
         AD.weights_path(tmp_path, lambda url, dest: dest.write_bytes(b"truncated"))
@@ -85,7 +89,7 @@ def test_pinned_weights_are_hash_checked_and_downloaded_once(tmp_path, monkeypat
     monkeypatch.setenv("SONGCHARTER_OFFLINE", "1")
     with pytest.raises(FileNotFoundError, match="OFFLINE"):
         AD.weights_path(tmp_path, download)
-    assert len(asked) == 1
+    assert len(asked) == 2
     monkeypatch.setenv("SONGCHARTER_MODELS", str(tmp_path / "m"))
     assert AD.models_dir() == tmp_path / "m"
 

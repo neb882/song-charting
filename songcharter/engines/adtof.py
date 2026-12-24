@@ -109,28 +109,31 @@ def weights_path(models: Path | str | None = None, download: Callable[[str, Path
     """The pinned weights file, models/adtof/<file> (models: models_dir() by default), downloaded on first use to a
     .part file and renamed once its SHA-256 matches: by runtime.fetch, songcharter's one downloader (resumed, retried,
     each of WEIGHTS' addresses in turn, runtime.Gone when none has the file), with its lines on stderr, or by `download`
-    (a stand-in). A file already there is checked too. SONGCHARTER_OFFLINE=1 forbids the download."""
+    (a stand-in). A file already there is checked too: a damaged one is downloaded again, in its place.
+    SONGCHARTER_OFFLINE=1 forbids the download."""
     path = Path(models or models_dir()) / "adtof" / WEIGHTS.file
-    if not path.is_file():
-        if os.environ.get("SONGCHARTER_OFFLINE") == "1":
-            raise FileNotFoundError(f"the ADTOF weights are not in {path.parent} and SONGCHARTER_OFFLINE=1")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if download is None:
-            from ..runtime import fetch
-            return fetch((WEIGHTS.url, *WEIGHTS.others), path, WEIGHTS.sha256, WEIGHTS.size,
-                         say=lambda text: print(text, file=sys.stderr, flush=True))
-        part = path.with_name(path.name + ".part")
-        download(WEIGHTS.url, part)
-        got = _sha256(part)
-        if got != WEIGHTS.sha256:
-            part.unlink()
-            raise ToolError(f"the ADTOF weights from {WEIGHTS.url} have SHA-256 {got}, not the pinned "
-                               f"{WEIGHTS.sha256}")
-        os.replace(part, path)
+    damaged = path.is_file()
+    if damaged and _sha256(path) == WEIGHTS.sha256:
         return path
-    got = _sha256(path)
+    if os.environ.get("SONGCHARTER_OFFLINE") == "1":
+        if damaged:
+            raise ToolError(f"{path} is damaged (its SHA-256 is not the pinned {WEIGHTS.sha256}), and "
+                            "SONGCHARTER_OFFLINE=1 forbids downloading it again")
+        raise FileNotFoundError(f"the ADTOF weights are not in {path.parent} and SONGCHARTER_OFFLINE=1")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if download is None:
+        from ..runtime import fetch
+        if damaged:
+            print(f"{path.name} is damaged; downloading it again", file=sys.stderr, flush=True)
+        return fetch((WEIGHTS.url, *WEIGHTS.others), path, WEIGHTS.sha256, WEIGHTS.size,
+                     say=lambda text: print(text, file=sys.stderr, flush=True))
+    part = path.with_name(path.name + ".part")
+    download(WEIGHTS.url, part)
+    got = _sha256(part)
     if got != WEIGHTS.sha256:
-        raise ToolError(f"{path} has SHA-256 {got}, not the pinned {WEIGHTS.sha256}; delete it and run again")
+        part.unlink()
+        raise ToolError(f"the ADTOF weights from {WEIGHTS.url} have SHA-256 {got}, not the pinned {WEIGHTS.sha256}")
+    os.replace(part, path)
     return path
 
 
