@@ -334,9 +334,11 @@ def test_parts_on_different_beats_are_refused(stand):
     stand.behave(bass={"sync": [120, 121, 119.6]})             # one tempo of the map is another
     error = stand.fails("beats")
     assert "the guitar and the bass" in str(error) and "Chart the song again" in str(error)
+    assert not list(stand.out.glob("*/take.json"))
     stand.behave()
-    song = stand.make()                                        # nothing of it was kept: made from the start
+    song = stand.make()                                        # made again, on beats found again
     assert not any(p.cached for p in song.parts.values()) and len(stand.calls()) == 4
+    assert song.parts["guitar"].cached_stages == ["demucs"]
 
 
 def test_a_kept_part_on_older_beats_is_made_again(stand):
