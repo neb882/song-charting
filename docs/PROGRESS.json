@@ -157,7 +157,7 @@
     {
       "order": "the fair test: autochart's third engine against v0.5.0 on songs newer than its weights",
       "stage": "read and checked 2026-12-24 (docs/reports/new-engine-fair-test.md): guitar and bass, take the new engine; drums, cannot tell (hits yes, cymbal names no)",
-      "then": "the owner decides whether guitar and bass move to it, with its visible credit; a drummer settles the drums from pairs that do not say which is which"
+      "then": "the owner said yes on 2026-12-24: guitar and bass move to it, with its visible \"Built with Autochart\" credit; the plan is being written, then built on a branch. A drummer settles the drums from pairs that do not say which is which"
     },
     {
       "order": "Install puts the song where the game looks (branch clone-hero, on top of the merged queue)",
