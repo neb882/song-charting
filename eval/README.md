@@ -617,8 +617,7 @@ SONGCHARTER_SCAN_CHART=$PWD/tools/scan-chart/scan.cjs uv run python -m pytest -q
 - The model weights (Demucs, allin1, ADTOF, Fretformer 2): downloaded by the code at pinned revisions and checked by
   SHA-256, so they need Hugging Face, GitHub and the network.
 - The first container's exact charts (step 9: `eval/baseline/summary.json` of 2026-11-03, in the history, holds their
-  hashes and F1s), and its
-  `sepcache/prep.py` (the snippet in step 7 stands in for it).
+  hashes and F1s), and its `sepcache/prep.py` (the snippet in step 7 stands in for it).
 - The hand-made `research/timing/venv2` (step 4): replaced by `packaging/allin1`, not reproduced.
 - The stress set's package list (`$EVAL_DATA/stress.local.json`, the owner's) and the owner's own audio of the
   stress songs: the owner provides them, as for the test song.
