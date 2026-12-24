@@ -13,6 +13,10 @@
 #   * Rerunnable: every step checks what is there first, downloads go through .part files (resumed), and a failure
 #     ends with "songcharter: <step> failed: <one line>. Run the same command again to continue." (exit 2). A rerun
 #     picks the lane again, so a new driver moves the install to the GPU build.
+#   * This script's own downloads (uv, the app): up to 8 tries at each address, each going on from where the last one
+#     stopped, and a connection that stalls for a minute counts as dropped. A file that is gone (HTTP 401, 403, 404,
+#     410, 451 at every address) or is not the pinned one twice ends with "this version of songcharter can no longer be
+#     installed ... Look for a newer version at ..." instead, as songcharter/runtime.py's downloads do.
 #   * --from takes the release assets (this script's tarball) from a folder or a URL prefix, for CI;
 #     $SONGCHARTER_RELEASE_URL replaces the release URL prefix (M4-07's check runs the guide's line against a local
 #     server). $SONGCHARTER_HOME moves the install (default ~/.local/share/songcharter).
@@ -37,6 +41,11 @@ UV_VERSION=0.13.5
 PYTHON_VERSION=3.13.17
 WSL_NVIDIA_SMI=/usr/lib/wsl/lib/nvidia-smi   # WSL's, from the Windows driver [doc: NVIDIA's WSL guide]
 SMI_TIMEOUT_S=15                             # songcharter.device's: a slower nvidia-smi is a GPU out of reach
+# uv's addresses in the order they are tried, both its publisher's; one hash for all (songcharter/runtime.py's _URLS)
+UV_URLS="$UV_URL https://releases.astral.sh/github/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz"
+RELEASES_PAGE=https://github.com/neb882/song-charting/releases   # where a version that still installs is
+DOWNLOAD_TRIES=8                             # tries at each address of a file
+DOWNLOAD_PAUSE_S=3                           # between two of them
 UI_PORTS=$(seq -s ' ' 8765 8784)             # songcharter ui's (songcharter/ui/server.py's PORTS; v0.1.0's too)
 UI_TIMEOUT_S=3                               # each port's answer: a server busy with a chart may be slow
 GB=1000000000
@@ -53,6 +62,11 @@ fail() {   # the one last line of a failure, then exit 2
   echo "songcharter: $step failed: $*. Run the same command again to continue." >&2
   exit 2
 }
+fail_gone() {   # the same for a file no address has any more: no rerun can help (songcharter/runtime.py's GONE)
+  trap - ERR
+  echo "songcharter: $step failed: this version of songcharter can no longer be installed, because a file it needs was removed or changed by its publisher. Look for a newer version at $RELEASES_PAGE" >&2
+  exit 2
+}
 on_error() { fail "'$2' exited $1"; }
 header() { step=$1; echo; echo "== [$2/10] $3"; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -67,26 +81,62 @@ usage() {
 
 sha_of() { sha256sum "$1" | cut -d' ' -f1; }
 
-download() {   # URL DEST SHA256: DEST, checked against SHA256, through DEST.part (resumed when it holds a start)
-  local url=$1 dest=$2 sha=$3 part=$2.part
+fetch_once() {   # URL PART: one try, going on from what PART holds; its status is curl's (or wget's), and $http the
+  # last HTTP status, or empty. A connection under 1000 bytes/s for a minute ends (wget: silent for a minute)
+  local code=0
+  http=""
+  if have curl; then
+    http=$(curl -fL --connect-timeout 30 --speed-limit 1000 --speed-time 60 -C - -o "$2" -w '%{http_code}' "$1") ||
+      code=$?
+  else
+    wget -c -t 1 -T 60 -O "$2" "$1" || code=$?
+    if [ "$code" -eq 8 ] || [ "$code" -eq 6 ]; then   # the server's error (6: a 401): which, asked without the file
+      http=$({ wget --spider -S -t 1 -T 30 "$1" 2>&1 || true; } | sed -n 's|^ *HTTP/[0-9.]* \([0-9]*\).*|\1|p' | tail -n 1)
+    fi
+  fi
+  return "$code"
+}
+
+download() {   # URLS DEST SHA256: DEST, checked against SHA256, from the first of the addresses URLS (separated by
+  # spaces) that has it, through DEST.part (resumed when it holds a start)
+  local urls=$1 dest=$2 sha=$3 part=$2.part url try code got http wrong failed=""
   if [ -f "$dest" ] && [ "$(sha_of "$dest")" = "$sha" ]; then return 0; fi
   rm -f "$dest"
   mkdir -p "$(dirname "$dest")"
   if [ -s "$part" ] && [ "$(sha_of "$part")" = "$sha" ]; then mv -f "$part" "$dest"; return 0; fi
-  echo "downloading $url"
-  if have curl; then
-    curl -fL --retry 5 --retry-delay 3 --connect-timeout 30 -C - -o "$part" "$url" ||
-      { rm -f "$part"; curl -fL --retry 5 --retry-delay 3 --connect-timeout 30 -o "$part" "$url"; } ||
-      fail "could not download $url"
-  elif have wget; then
-    wget -c -t 5 -T 60 -O "$part" "$url" || fail "could not download $url"
-  else
-    fail "neither curl nor wget is installed (sudo apt install curl)"
-  fi
-  local got
-  got=$(sha_of "$part")
-  if [ "$got" != "$sha" ]; then rm -f "$part"; fail "$url has SHA-256 $got, not the pinned $sha"; fi
-  mv -f "$part" "$dest"
+  have curl || have wget || fail "neither curl nor wget is installed (sudo apt install curl)"
+  for url in $urls; do
+    echo "downloading $url"
+    wrong=0
+    for ((try = 1; try <= DOWNLOAD_TRIES; try++)); do
+      code=0
+      fetch_once "$url" "$part" || code=$?
+      if [ "$code" -eq 0 ]; then
+        got=$(sha_of "$part")
+        if [ "$got" = "$sha" ]; then mv -f "$part" "$dest"; return 0; fi
+        rm -f "$part"
+        echo "$url has SHA-256 $got, not the pinned $sha"
+        wrong=$((wrong + 1))
+        if [ $wrong -eq 2 ]; then continue 2; fi   # as if it were gone: a second download, from the start, is no better
+        echo "downloading it again from the start"
+        continue
+      fi
+      case $http in
+        401 | 403 | 404 | 410 | 451) echo "$url: HTTP $http"; continue 2 ;;
+        416) rm -f "$part" ;;   # the .part has all the file's bytes or more, and its hash was wrong
+        408 | 429) ;;
+        4??) failed="$url (HTTP $http)"; continue 2 ;;   # no use asking again
+      esac
+      case $code in 33 | 36) rm -f "$part" ;; esac   # curl: the server cannot go on from the middle
+      if [ $try -lt "$DOWNLOAD_TRIES" ]; then
+        echo "the download stopped; going on with it (try $((try + 1)) of $DOWNLOAD_TRIES)"
+        sleep "$DOWNLOAD_PAUSE_S"
+      fi
+    done
+    failed="$url ($DOWNLOAD_TRIES tries)"
+  done
+  if [ -n "$failed" ]; then fail "could not download $failed"; fi
+  fail_gone
 }
 
 asset() {   # NAME DEST SHA256: a release asset, from --from (a folder or a URL prefix) or the release
@@ -340,7 +390,7 @@ main() {
   if [ -x "$uv" ] && [ "$("$uv" --version 2>/dev/null | cut -d' ' -f2)" = "$UV_VERSION" ]; then
     echo "uv $UV_VERSION: already here"
   else
-    download "$UV_URL" "$dl/uv.tar.gz" "$UV_SHA256"
+    download "$UV_URLS" "$dl/uv.tar.gz" "$UV_SHA256"
     rm -rf "$dl/uv.x"
     mkdir -p "$dl/uv.x"
     tar -xzf "$dl/uv.tar.gz" -C "$dl/uv.x" --strip-components=1

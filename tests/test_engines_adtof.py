@@ -90,6 +90,26 @@ def test_pinned_weights_are_hash_checked_and_downloaded_once(tmp_path, monkeypat
     assert AD.models_dir() == tmp_path / "m"
 
 
+def test_the_weights_come_from_any_of_their_addresses(tmp_path, monkeypatch):
+    """With no stand-in, runtime.fetch gets every address, the size and the hash: a second address is one more item."""
+    from songcharter import runtime
+    good = b"weights" * 100
+    monkeypatch.delenv("SONGCHARTER_OFFLINE", raising=False)
+    monkeypatch.setattr(AD, "WEIGHTS", AD.Weights("https://a.invalid/w.pth", hashlib.sha256(good).hexdigest(), "w.pth",
+                                                  len(good), ("https://b.invalid/w.pth",)))
+    asked = []
+
+    def download_part(url, part, size, **kw):
+        asked.append((url, size))
+        if "a.invalid" in url:
+            raise runtime.Refused("HTTP 404")
+        part.write_bytes(good)
+
+    monkeypatch.setattr(runtime, "download_part", download_part)
+    assert AD.weights_path(tmp_path).read_bytes() == good
+    assert asked == [("https://a.invalid/w.pth", 700), ("https://b.invalid/w.pth", 700)]
+
+
 def test_peaks_pick_local_maxima_over_the_moving_average():
     a = np.zeros(400, np.float32)
     a[100], a[102] = 0.9, 0.6       # two peaks two frames apart: the stronger stays

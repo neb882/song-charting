@@ -48,6 +48,10 @@ page.
 - It shows how much it will download (about 4 GB with an NVIDIA GPU) and how long that takes, then asks
   "Continue? [Y/n]". Press Enter. (Enter answers yes to a question that ends in [Y/n].)
 - If it stops halfway, paste the same line again: it carries on from where it stopped.
+- If it says "this version of songcharter can no longer be installed", pasting the line again won't help: a file it
+  needs is no longer on the internet. Get the newest version's line from
+  [the releases page](https://github.com/neb882/song-charting/releases). If that is the line you pasted, ask whoever
+  sent you this page.
 - If it says the guitar runs on the CPU because the driver is older than 580: update the driver, then paste the line
   again. It switches to the GPU build (about 3 GB).
 - If it says the GPU is out of reach (this can happen after a Windows update): restart Windows, then paste the line

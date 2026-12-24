@@ -1,6 +1,7 @@
 """packaging/linux/install.sh's decisions, sourced in bash for its functions: the lane from a stand-in nvidia-smi
 (each threshold), no silent move of a GPU install to the cpu lane when nvidia-smi fails, no `uv sync` without a lane,
-the usage and template refusals, and a running songcharter found on its ports. Then packaging/release/build.sh's
+the usage and template refusals, a running songcharter found on its ports, and its downloader (the real curl, and wget)
+against a local server. Then packaging/release/build.sh's
 three assets, with a stand-in curl for uv's published SHA-256. The whole install runs in CI
 (packaging/ci/linux.d/30-install.sh)."""
 import contextlib
@@ -8,7 +9,9 @@ import hashlib
 import http.server
 import io
 import json
+import os
 import re
+import shutil
 import socket
 import subprocess
 import tarfile
@@ -17,6 +20,9 @@ import time
 from pathlib import Path
 
 import pytest
+from test_runtime import Server   # tests/test_runtime.py's: Range, cuts, status codes
+
+from songcharter import runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / "packaging" / "linux" / "install.sh"
@@ -273,6 +279,139 @@ def test_a_running_songcharter_stops_the_install_with_the_line(tmp_path, version
     assert p.returncode == 0 and p.stdout == "went on\n" and p.stderr == ""
 
 
+# ------------------------------------------------------------------------------------------------ its downloader
+
+@pytest.fixture
+def server():
+    s = Server()
+    yield s
+    s.httpd.shutdown()
+
+
+def download(tmp_path, urls: str, data: bytes, with_curl: bool = True) -> subprocess.CompletedProcess:
+    """install.sh's download() of `urls` to dest, pinned to `data`'s hash, under its own error trap and with no pause;
+    `with_curl` False: as on a PC that has wget alone."""
+    script = f'DOWNLOAD_PAUSE_S=0; step=downloads; trap \'on_error $? "$BASH_COMMAND"\' ERR; '
+    if not with_curl:
+        script += 'have() { [ "$1" != curl ] && command -v "$1" >/dev/null 2>&1; }; '
+    return sourced(tmp_path, script + f'download "{urls}" "{tmp_path}/dest" {hashlib.sha256(data).hexdigest()}; echo ok')
+
+
+GONE_LINE = f"songcharter: downloads failed: {runtime.GONE}"
+WGET = pytest.param(False, marks=pytest.mark.skipif(shutil.which("wget") is None, reason="no wget"))
+
+
+@pytest.mark.parametrize("with_curl", [True, WGET])
+def test_a_line_that_drops_every_3_mb_brings_uv_in_one_paste(server, tmp_path, with_curl):
+    """Order 9: a cut transfer is none of the errors curl's --retry covers, and the second try began at zero, so uv's
+    16.7 MB never came over such a line, however often the person pasted. Each try now goes on from the last."""
+    data = os.urandom(16_700_000)
+    server.files["/uv.tar.gz"], server.every["/uv.tar.gz"] = data, 3_000_000
+    p = download(tmp_path, server.url + "/uv.tar.gz", data, with_curl)
+    assert p.returncode == 0 and p.stdout.endswith("ok\n"), p.stderr
+    assert (tmp_path / "dest").read_bytes() == data and not (tmp_path / "dest.part").exists()
+    assert [r and int(r[6:-1]) for _, r in server.requests] == [None, *(3_000_000 * i for i in range(1, 6))]
+
+
+@pytest.mark.parametrize("with_curl", [True, WGET])
+@pytest.mark.parametrize("code", runtime.GONE_CODES)
+def test_a_file_that_is_gone_stops_the_install_at_once(server, tmp_path, code, with_curl):
+    server.status["/f"] = code
+    p = download(tmp_path, server.url + "/f", b"x", with_curl)
+    assert p.returncode == 2 and last(p) == GONE_LINE and "Run the same command again" not in p.stderr
+    assert len(server.requests) == (1 if with_curl else 2)   # wget is asked again which error it was, without the file
+
+
+@pytest.mark.parametrize("with_curl", [True, WGET])
+@pytest.mark.parametrize("code", [503, 429])
+def test_a_server_that_is_down_keeps_the_words_to_try_again(server, tmp_path, code, with_curl):
+    """Eight tries at it; the .part an earlier run left stays for the next paste."""
+    server.status["/f"] = code
+    (tmp_path / "dest.part").write_bytes(b"start")
+    p = download(tmp_path, server.url + "/f", b"x" * 9, with_curl)
+    assert p.returncode == 2 and last(p) == (f"songcharter: downloads failed: could not download {server.url}/f (8 "
+                                             "tries). Run the same command again to continue.")
+    assert len(server.requests) == (8 if with_curl else 16) and (tmp_path / "dest.part").read_bytes() == b"start"
+
+
+def test_the_next_address_is_asked_when_the_first_is_gone_down_or_wrong(server, tmp_path):
+    data = os.urandom(50_000)
+    server.files.update({"/wrong": b"another file", "/good": data})
+    server.status["/down"] = 503
+    for first, asked in (("/missing", 1), ("/down", 8), ("/wrong", 2)):
+        server.requests.clear()
+        (tmp_path / "dest").unlink(missing_ok=True)
+        p = download(tmp_path, f"{server.url}{first} {server.url}/good", data)
+        assert p.returncode == 0 and (tmp_path / "dest").read_bytes() == data, p.stderr
+        assert [path for path, _ in server.requests] == [first] * asked + ["/good"]
+
+
+def test_a_wrong_file_is_never_installed(server, tmp_path):
+    """Twice from each address, the second time from the start; then the words for a file that is gone. A .part of
+    another file (an older uv's, say), short, whole or longer than the file, only costs another try."""
+    data, other = b"the pinned bytes", b"other bytes"
+    server.files.update({"/a": other, "/b": data[:-1], "/good": data})
+    p = download(tmp_path, f"{server.url}/a {server.url}/b", data)
+    assert p.returncode == 2 and last(p) == GONE_LINE and not list(tmp_path.glob("dest*"))
+    assert [x for x, _ in server.requests] == ["/a", "/a", "/b", "/b"]
+    assert f"{server.url}/a has SHA-256 {sha(other)}, not the pinned {sha(data)}" in p.stdout
+    for part in (b"older", b"an older version", b"an older and longer version"):
+        (tmp_path / "dest").unlink(missing_ok=True)
+        (tmp_path / "dest.part").write_bytes(part)
+        assert download(tmp_path, server.url + "/good", data).returncode == 0
+        assert (tmp_path / "dest").read_bytes() == data
+
+
+def test_a_wrong_file_already_there_is_replaced_and_the_right_one_kept(server, tmp_path):
+    """uv.tar.gz has no version in its name: an install killed before its clean-up leaves an older uv's there."""
+    server.files["/f"] = data = b"the pinned bytes"
+    (tmp_path / "dest").write_bytes(b"an older uv")
+    for asked in (1, 1):   # the second time it is there, and right: no request
+        assert download(tmp_path, server.url + "/f", data).returncode == 0
+        assert (tmp_path / "dest").read_bytes() == data and len(server.requests) == asked
+
+
+@pytest.mark.parametrize("with_curl", [True, WGET])
+def test_a_refusal_that_says_nothing_of_the_file_stops_at_once_with_the_words_to_try_again(server, tmp_path, with_curl):
+    server.status["/f"] = 400
+    p = download(tmp_path, server.url + "/f", b"x", with_curl)
+    assert p.returncode == 2 and last(p) == (f"songcharter: downloads failed: could not download {server.url}/f (HTTP "
+                                             "400). Run the same command again to continue.")
+    assert len(server.requests) == (1 if with_curl else 2)
+
+
+def test_a_server_that_cannot_go_on_from_the_middle_is_asked_for_the_whole_file(server, tmp_path):
+    data = os.urandom(200_000)
+    server.files["/f"], server.drop["/f"] = data, 100_000
+    server.no_range.add("/f")
+    p = download(tmp_path, server.url + "/f", data)
+    assert p.returncode == 0 and (tmp_path / "dest").read_bytes() == data, p.stderr
+    assert [r for _, r in server.requests] == [None, "bytes=100000-", None]
+
+
+def test_a_stalled_connection_ends(tmp_path):
+    """--speed-limit and --speed-time are there, a minute, and end a connection that sends nothing (here after 1 s)."""
+    script = INSTALL.read_text(encoding="utf-8")
+    assert "--speed-limit 1000 --speed-time 60 " in script
+    quick = tmp_path / "install.sh"
+    quick.write_text(script.replace("--speed-time 60 ", "--speed-time 1 "), encoding="utf-8")
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+        url = f"http://127.0.0.1:{silent.getsockname()[1]}/f"
+        p = subprocess.run(["bash", "-c", f'source "{quick}"; fetch_once {url} "{tmp_path}/part"'], timeout=30,
+                           capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    assert p.returncode == 28, p.stderr   # curl's "operation timeout"
+
+
+def test_the_words_are_the_pythons():
+    """install.sh and songcharter.runtime say the same of a file that is gone, and both name the releases page."""
+    script = INSTALL.read_text(encoding="utf-8")
+    assert f"RELEASES_PAGE={runtime.RELEASES_PAGE} " in script
+    assert runtime.GONE.replace(runtime.RELEASES_PAGE, "$RELEASES_PAGE") in script
+    assert " | ".join(map(str, runtime.GONE_CODES)) + ")" in script
+
+
 def in_git() -> bool:
     return subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True).returncode == 0
 
@@ -464,14 +603,15 @@ out="" url=""
 while [ $# -gt 0 ]; do
   case $1 in
     -o) out=$2; shift 2 ;;
-    -C | --retry | --retry-delay | --connect-timeout) shift 2 ;;
+    -C | -w | --speed-limit | --speed-time | --connect-timeout) shift 2 ;;
     -*) shift ;;
     *) url=$1; shift ;;
   esac
 done
 echo "$url" >>@FAKE@/curl.log
-[ -f "@FAKE@/served/${url##*/}" ] || exit 22
+[ -f "@FAKE@/served/${url##*/}" ] || { echo 404; exit 22; }
 cp "@FAKE@/served/${url##*/}" "$out"
+echo 200
 '''
 
 
@@ -644,9 +784,10 @@ def test_a_download_that_is_not_the_pinned_file_fails_the_install(tmp_path, serv
     bad = b"not uv at all" if served == "wrong" else i.uv[: len(i.uv) // 2]
     i.serve("uv-x86_64-unknown-linux-gnu.tar.gz", bad)
     p = i.run("--from", str(i.dist))
-    assert p.returncode == 2 and last(p) == (
-        f"songcharter: downloads failed: {UV_URL} has SHA-256 {sha(bad)}, not the pinned {sha(i.uv)}. Run the same "
-        "command again to continue.")
+    assert p.returncode == 2 and last(p) == GONE_LINE
+    assert p.stdout.count(f"{UV_URL} has SHA-256 {sha(bad)}, not the pinned {sha(i.uv)}") == 2
+    second = "https://releases.astral.sh/github/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-gnu.tar.gz"
+    assert i.log("curl.log") == [UV_URL] * 2 + [second] * 2   # uv's publisher's own second address
     assert list((i.share / "runtime" / "state" / "downloads").iterdir()) == [] and not (i.share / "bin" / "uv").exists()
     assert not i.launcher.exists()
 
@@ -666,13 +807,12 @@ def test_a_release_asset_that_is_not_the_built_one_fails_the_install(tmp_path):
     assert p.returncode == 2 and f"{i.dist} has no {tarball.name}" in last(p)
     i.serve(tarball.name, b"another tarball")
     p = i.run("--from", "https://mirror.invalid/v0")
-    assert p.returncode == 2 and last(p).startswith(
-        f"songcharter: downloads failed: https://mirror.invalid/v0/{tarball.name} has SHA-256 "
-        f"{sha(b'another tarball')}, not the pinned {sha(i.app)}.")
+    assert p.returncode == 2 and last(p) == GONE_LINE
+    assert (f"https://mirror.invalid/v0/{tarball.name} has SHA-256 {sha(b'another tarball')}, not the pinned "
+            f"{sha(i.app)}") in p.stdout
     (i.fake / "served" / tarball.name).unlink()
     p = i.run()   # the release URL, which serves nothing here
-    assert p.returncode == 2 and last(p).startswith(
-        f"songcharter: downloads failed: could not download https://rel.invalid/{tarball.name}.")
+    assert p.returncode == 2 and last(p) == GONE_LINE and f"https://rel.invalid/{tarball.name}: HTTP 404" in p.stdout
     i.serve(tarball.name, i.app)
     assert i.run("--from", "https://mirror.invalid/v0").returncode == 0
     assert i.log("curl.log")[-1] == f"https://mirror.invalid/v0/{tarball.name}"
