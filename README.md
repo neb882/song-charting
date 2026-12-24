@@ -70,7 +70,7 @@ songcharter chart "song.mp3" --out "Songs/Artist - Title"
   and its version; nothing updates by itself, and `SONGCHARTER_OFFLINE=1` turns the check off.
 - **When something goes wrong:** `songcharter diagnostics --out FILE.zip` (or the page's Diagnostics link) makes
   one file to send. This file holds logs and settings, the names of the songs you charted lately or rated, your
-  ratings and notes, and the guitar notes around each spot you marked; no audio, no lyrics and no pictures.
+  ratings and notes, and the chart's notes around each spot you marked; no audio, no lyrics and no pictures.
 
 ## What does not live here
 

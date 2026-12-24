@@ -142,11 +142,13 @@ Nothing is downloaded or installed; charting never waits for it.
     in the cache) are the queue's own routes behind the same guards. POST /api/open's `job`, when given, must be
     one of these ids (400 otherwise: never a path). Nothing deletes a chart.
   * **How it played** (M8-14, ui/feedback.py, DESIGN.md 4.5): GET /api/jobs/<id>/feedback and POST with one change
-    ({"rating": 1-5 or null}, {"add": {"at": "m:ss", "reasons": [...], "note": "..."}} or {"remove": <spot id>}), by
-    a job's id, "current" or a chart's id like every route above (the chart its result names, in the library), behind
-    the same guards: {"chart", "rating", "spots" ({"id", "at", "time", "reasons", "note"}), "earlier", "length",
-    "reasons", "note_max"}; 400 with why in plain words for a bad change (a rating not 1 to 5, a time not m:ss or after
-    the song's end, no reason or one not in the list, a note over 300 characters, an unknown spot), or no finished
+    ({"rating": 1-5 or null}, {"add": {"at": "m:ss", "part": "drums", "reasons": [...], "note": "..."}} or
+    {"remove": <spot id>}), by a job's id, "current" or a chart's id like every route above (the chart its result
+    names, in the library), behind the same guards: {"chart", "rating", "spots" ({"id", "at", "time", "part",
+    "reasons", "note"}), "earlier", "length", "parts" (the chart's instruments), "part" (the form's: the only one, or
+    the last one chosen, or null), "reasons" (each with the `parts` it can be said of), "note_max"}; 400 with why in plain words for a bad change (a rating not
+    1 to 5, a time not m:ss or after the song's end, no instrument where the chart has several, or one it has not, no
+    reason or one not in the list, a note over 300 characters, an unknown spot), or no finished
     chart; 507 in plain words, with no path, when it cannot be saved for a full disk (500 for another OSError, with
     its strerror alone), logged. Kept in <home>/state/feedback/, by the chart's id. GET /api/library's charts carry each one's `rating` and
     `spots` (how many). All of them for the notes.chart in the chart's folder now: a rating given to an earlier chart
@@ -1087,11 +1089,12 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         folder = self._library_chart(job)
         cid, report = chart_id(folder), read_report(folder) or {}
-        length = feedback.song_length(report)
+        length, parts = feedback.song_length(report), feedback.chart_parts(report)
         if body is None:
-            return self._json(200, feedback.public(feedback.read(app.home, cid, folder), length))
+            return self._json(200, feedback.public(feedback.read(app.home, cid, folder), length, parts,
+                                                   remembered.spot_part(app.home)))
         try:
-            record = feedback.change(app.home, cid, body, length, notes=feedback.notes_id(folder))
+            record = feedback.change(app.home, cid, body, length, notes=feedback.notes_id(folder), parts=parts)
         except InputError as e:
             raise Refused(400, str(e)) from None
         except OSError as e:   # a full disk is his to fix, not a bug: said plainly, with no path; the page keeps
@@ -1100,7 +1103,12 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(507 if full else 500, NOT_SAVED["full"] if full else NOT_SAVED["other"].format(
                 why=e.strerror or type(e).__name__)) from None
         app.log(f"feedback on {cid}: rating {record['rating']}, {len(record['spots'])} spot(s)", console=False)
-        return self._json(200, feedback.public(record, length))
+        if len(parts) > 1 and isinstance(body.get("add"), dict):   # the instrument he chose: the next spot's
+            try:
+                remembered.keep_spot_part(app.home, body["add"]["part"])
+            except OSError as e:   # the spot itself is saved
+                app.log(f"the spot's instrument could not be remembered ({e})")
+        return self._json(200, feedback.public(record, length, parts, remembered.spot_part(app.home)))
 
     def _again(self, job, body: dict) -> None:
         """POST /api/jobs/<id>/again (the module docstring): the chart's song again with the next seed."""

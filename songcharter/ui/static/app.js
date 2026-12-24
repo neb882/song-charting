@@ -2520,7 +2520,8 @@ function chartRow(c, versioned, was) {
 // ------------------------------------------------------------------------------------------------ how it played (M8-14)
 
 // "How did it play?": 1 to 5 (optional, and changed or taken back with another press), and the spots he marks: a
-// time as Clone Hero shows it (m:ss), one or more reasons, a short note. Kept by songcharter with the chart (not in
+// time as Clone Hero shows it (m:ss), the instrument (asked when the chart has several, the last one chosen ticked),
+// one or more reasons, a short note. Kept by songcharter with the chart (not in
 // its folder, which goes into Clone Hero) and sent back in the diagnostics zip. One folded line until he opens it,
 // which reads it from the server; each change is saved at once.
 const RATING_WORDS = "1 = no fun, 5 = great";
@@ -2629,10 +2630,22 @@ async function sendFeedback(fb, body, msg) {
   return false;
 }
 
-// what is typed in a box's spot form: the time, the note, the ticks
+// what is typed in a box's spot form: the time, the note, the instrument, the ticks
 function typedIn(form) {
-  return { at: form.at.value, note: form.note.value,
+  return { at: form.at.value, note: form.note.value, part: chosenPart(form),
     ticks: form.boxes.filter((x) => x.tick.checked).map((x) => x.tick.value) };
+}
+
+function chosenPart(form) { return (form.parts.find((x) => x.tick.checked) || { tick: { value: null } }).tick.value; }
+
+// the reasons that can be said of the instrument chosen; until one is, those of every instrument the chart has. One
+// that goes is not ticked any more
+function offerReasons(form, d) {
+  const part = chosenPart(form), of = part ? [part] : (d.parts || []).map((x) => x.id);
+  for (const x of form.boxes) {
+    x.label.hidden = !of.every((p) => !x.parts || x.parts.includes(p));
+    if (x.label.hidden) x.tick.checked = false;
+  }
 }
 
 // a spot half typed is kept by its chart's id, for a box made again: the Done screen's goes with each Look
@@ -2648,7 +2661,7 @@ function renderFeedback(fb, clear) {
   const d = fb.data;
   const was = clear ? null : fb.form ? typedIn(fb.form) : state.drafts.get(fb.ref) || null;
   // the field he is typing in goes to its place in the new form, with its caret (the second review's R3 and R4)
-  const fields = (f) => [f.at, f.note, ...f.boxes.map((x) => x.tick)];
+  const fields = (f) => [f.at, f.note, ...f.parts.map((x) => x.tick), ...f.boxes.map((x) => x.tick)];
   const held = was && fb.form ? heldFocus() : null, typing = held ? fields(fb.form).indexOf(held.el) : -1;
   text(fb.line, feedbackLine(d));
   const msg = make("p", "error feedback-msg");
@@ -2663,9 +2676,12 @@ function renderFeedback(fb, clear) {
   rate.append(" ", make("span", "small", RATING_WORDS));
   const spots = make("ul", "spots");
   const words = Object.fromEntries((d.reasons || []).map((x) => [x.id, x.words]));
+  const parts = d.parts || [], several = parts.length > 1;
+  const partWords = Object.fromEntries(parts.map((x) => [x.id, x.words]));
   for (const spot of d.spots || []) {
     const li = make("li");
-    li.append(make("span", "spot-time", spot.time), " ", (spot.reasons || []).map((x) => words[x] || x).join(", "));
+    const on = several ? `${partWords[spot.part] || "Instrument not said"}: ` : "";
+    li.append(make("span", "spot-time", spot.time), " ", on + (spot.reasons || []).map((x) => words[x] || x).join(", "));
     if (spot.note) li.append(": ", make("q", "spot-note", spot.note));
     li.append(" ", smallButton("Remove", () => sendFeedback(fb, { remove: spot.id }, msg)));
     spots.append(li);
@@ -2678,14 +2694,17 @@ function renderFeedback(fb, clear) {
   at.placeholder = "m:ss";
   at.autocomplete = "off";
   at.ariaLabel = "When, as minutes and seconds";
-  const boxes = (d.reasons || []).map((x) => {
+  const ticks = (list, type) => (list || []).map((x) => {
     const label = make("label", "check");
     const tick = make("input");
-    tick.type = "checkbox";
+    tick.type = type;
     tick.value = x.id;
     label.append(tick, ` ${x.words}`);
-    return { label, tick };
+    return { label, tick, parts: x.parts };
   });
+  const boxes = ticks(d.reasons, "checkbox"), which = several ? ticks(parts, "radio") : [];
+  state.forms += 1;
+  for (const x of which) x.tick.name = `spot-part-${state.forms}`;   // a group of its own in each box
   const note = make("input", "spot-note-input");
   note.type = "text";
   note.maxLength = d.note_max || 300;
@@ -2694,22 +2713,34 @@ function renderFeedback(fb, clear) {
   const add = smallButton("Mark it", async () => {
     const reasons = boxes.filter((x) => x.tick.checked).map((x) => x.tick.value);
     if (!at.value.trim()) { text(msg, "Write when, as minutes and seconds: 2:28, say.").hidden = false; return; }
+    const part = chosenPart(fb.form);
+    if (several && !part) { text(msg, "Choose the instrument.").hidden = false; return; }
     if (!reasons.length) { text(msg, "Tick at least one reason.").hidden = false; return; }
-    await sendFeedback(fb, { add: { at: at.value, reasons, note: note.value || null } }, msg);
+    const add = { at: at.value, ...(several ? { part } : {}), reasons, note: note.value || null };
+    await sendFeedback(fb, { add }, msg);
   }, "small-button");
   const length = d.length > 0 ? ` (the song is ${mmss(Math.floor(d.length))})` : "";   // the server's own end
   const reasons = make("span", "spot-reasons");
   reasons.append(...boxes.map((x) => x.label));
+  const choice = make("span", "spot-parts");
+  choice.role = "radiogroup";
+  choice.ariaLabel = "The instrument";
+  choice.append(...which.map((x) => x.label));
+  const part = (was && was.part) || d.part;
+  for (const x of which) x.tick.checked = x.tick.value === part;
   if (was) {
     at.value = was.at;
     note.value = was.note;
     for (const x of boxes) x.tick.checked = was.ticks.includes(x.tick.value);
   }
-  fb.form = { at, note, boxes };
-  for (const el of [at, note, ...boxes.map((x) => x.tick)]) el.addEventListener("input", () => keepDraft(fb));
+  fb.form = { at, note, parts: which, boxes };
+  offerReasons(fb.form, d);
+  for (const x of which) x.tick.addEventListener("input", () => offerReasons(fb.form, d));
+  for (const el of fields(fb.form)) el.addEventListener("input", () => keepDraft(fb));
   form.append(make("p", "spot-head", "Mark a spot"),
-    make("p", "small", `When, as Clone Hero shows it${length}, and what is wrong there (or great):`),
-    at, reasons, note, add);
+    make("p", "small", `When, as Clone Hero shows it${length}, ${several ? "which instrument, " : ""}` +
+      "and what is wrong there (or great):"),
+    at, ...(several ? [choice] : []), reasons, note, add);
   fb.body.replaceChildren(rate, spots, form, msg);
   if (typing >= 0) giveFocus(held, fields(fb.form)[typing]);
 }

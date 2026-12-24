@@ -199,19 +199,20 @@ def test_a_rating_and_spots_are_saved_by_the_charts_id(lib):
     status, fb = get(lib, by_id(V1, "/feedback"))
     assert status == 200 and fb["chart"] == V1 and fb["rating"] is None and fb["spots"] == []
     assert fb["length"] == 247.5 and fb["note_max"] == 300   # 245 s of song and its 2.5 s lead-in
-    assert [r["id"] for r in fb["reasons"]] == ["too_many_chords", "missing_notes", "extra_notes", "off_beat",
-                                                "hard_to_read", "great"]
+    assert [r["id"] for r in fb["reasons"]] == ["too_many_chords", "wrong_drum", "missing_notes", "extra_notes",
+                                                "pattern_changes", "off_beat", "hard_to_read", "great"]
     assert [r["words"] for r in fb["reasons"]][-1] == "Great part"
     assert post(lib, by_id(V1, "/feedback"), {"rating": 4})[1]["rating"] == 4
     assert post(lib, by_id(V1, "/feedback"), {"rating": 2})[1]["rating"] == 2
     note = "  the solo's chords: way too many  "
-    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": "2:28", "reasons": ["off_beat", "too_many_chords"],
-                                                            "note": note}})
-    assert status == 200 and fb["spots"] == [{"id": fb["spots"][0]["id"], "at": 148, "time": "2:28",
+    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": "2:28", "part": "guitar", "note": note,
+                                                            "reasons": ["off_beat", "too_many_chords"]}})
+    assert status == 200 and fb["spots"] == [{"id": fb["spots"][0]["id"], "at": 148, "time": "2:28", "part": "guitar",
                                               "reasons": ["too_many_chords", "off_beat"], "note": note}]
-    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:31", "reasons": ["great"], "note": "   "}})
+    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:31", "part": "guitar", "reasons": ["great"],
+                                                            "note": "   "}})
     assert [(s["time"], s["note"]) for s in fb["spots"]] == [("0:31", None), ("2:28", note)]
-    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": 61, "reasons": ["missing_notes"]}})
+    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": 61, "part": "guitar", "reasons": ["missing_notes"]}})
     assert [s["time"] for s in fb["spots"]] == ["0:31", "1:01", "2:28"]
     status, fb = post(lib, by_id(V1, "/feedback"), {"remove": fb["spots"][1]["id"]})
     assert status == 200 and [s["time"] for s in fb["spots"]] == ["0:31", "2:28"]
@@ -226,18 +227,20 @@ def test_a_rating_and_spots_are_saved_by_the_charts_id(lib):
     ({"rating": 0}, "the rating is 1 to 5"), ({"rating": 6}, "the rating is 1 to 5"),
     ({"rating": "4"}, "the rating is 1 to 5"), ({"rating": True}, "the rating is 1 to 5"),
     ({"rating": 3.5}, "the rating is 1 to 5"),
-    ({"add": {"at": "2:75", "reasons": ["great"]}}, "2:75 is not a time: write minutes and seconds, such as 2:28"),
-    ({"add": {"at": "148", "reasons": ["great"]}}, "148 is not a time"),
-    ({"add": {"at": "", "reasons": ["great"]}}, "nothing is not a time"),
-    ({"add": {"at": "4:08", "reasons": ["great"]}}, "4:08 is after the song's end (4:07)"),
-    ({"add": {"at": -3, "reasons": ["great"]}}, "the time is minutes and seconds"),
-    ({"add": {"at": True, "reasons": ["great"]}}, "the time is minutes and seconds"),
-    ({"add": {"at": "1:00", "reasons": []}}, "choose at least one reason for the spot"),
-    ({"add": {"at": "1:00"}}, "choose at least one reason for the spot"),
-    ({"add": {"at": "1:00", "reasons": ["boring"]}}, "'boring' is not a reason"),
-    ({"add": {"at": "1:00", "reasons": "great"}}, "choose at least one reason"),
-    ({"add": {"at": "1:00", "reasons": ["great"], "note": "x" * 301}}, "the note is 301 characters: at most 300"),
-    ({"add": {"at": "1:00", "reasons": ["great"], "note": 5}}, "the note is text"),
+    ({"add": {"at": "2:75", "part": "guitar", "reasons": ["great"]}},
+     "2:75 is not a time: write minutes and seconds, such as 2:28"),
+    ({"add": {"at": "148", "part": "guitar", "reasons": ["great"]}}, "148 is not a time"),
+    ({"add": {"at": "", "part": "guitar", "reasons": ["great"]}}, "nothing is not a time"),
+    ({"add": {"at": "4:08", "part": "guitar", "reasons": ["great"]}}, "4:08 is after the song's end (4:07)"),
+    ({"add": {"at": -3, "part": "guitar", "reasons": ["great"]}}, "the time is minutes and seconds"),
+    ({"add": {"at": True, "part": "guitar", "reasons": ["great"]}}, "the time is minutes and seconds"),
+    ({"add": {"at": "1:00", "part": "guitar", "reasons": []}}, "choose at least one reason for the spot"),
+    ({"add": {"at": "1:00", "part": "guitar"}}, "choose at least one reason for the spot"),
+    ({"add": {"at": "1:00", "part": "guitar", "reasons": ["boring"]}}, "'boring' is not a reason"),
+    ({"add": {"at": "1:00", "part": "guitar", "reasons": "great"}}, "choose at least one reason"),
+    ({"add": {"at": "1:00", "part": "guitar", "reasons": ["great"], "note": "x" * 301}},
+     "the note is 301 characters: at most 300"),
+    ({"add": {"at": "1:00", "part": "guitar", "reasons": ["great"], "note": 5}}, "the note is text"),
     ({"add": "1:00"}, "a spot is a time and its reasons"),
     ({"remove": "nope"}, "no such spot"), ({"remove": None}, "no such spot"),
     ({}, "give one of rating, add or remove"), ({"rating": 3, "remove": "x"}, "give one of rating, add or remove"),
@@ -252,11 +255,12 @@ def test_bad_feedback_is_refused_in_plain_words(lib, body, error):
 def test_the_limits_and_the_song_length(lib):
     """A note of exactly 300 characters is kept; 4:07 (the song's end, lead-in counted) is taken; at most SPOTS_MAX
     spots; a chart whose length is unknown is not checked for it (breaks: an off-by-one at either limit)."""
-    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": "4:07", "reasons": ["great"], "note": "é" * 300}})
+    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": "4:07", "part": "guitar", "reasons": ["great"],
+                                                            "note": "é" * 300}})
     assert status == 200 and fb["spots"][0]["note"] == "é" * 300
     for i in range(FB.SPOTS_MAX - 1):
-        assert post(lib, by_id(V1, "/feedback"), {"add": {"at": i, "reasons": ["great"]}})[0] == 200
-    assert post(lib, by_id(V1, "/feedback"), {"add": {"at": 1, "reasons": ["great"]}}) == (
+        assert post(lib, by_id(V1, "/feedback"), {"add": {"at": i, "part": "guitar", "reasons": ["great"]}})[0] == 200
+    assert post(lib, by_id(V1, "/feedback"), {"add": {"at": 1, "part": "guitar", "reasons": ["great"]}}) == (
         400, {"error": f"this chart has {FB.SPOTS_MAX} spots marked already"})
     rec = json.loads((lib.first / "report.json").read_text())
     del rec["audio"]
@@ -270,7 +274,8 @@ def test_feedback_is_kept_with_the_chart_not_in_its_folder_and_survives_a_restar
     Install copies into Clone Hero; a new server on the same home reads it; a re-chart of the same folder leaves it
     (breaks: written into the song folder; kept in memory only)."""
     post(lib, by_id(V1, "/feedback"), {"rating": 5})
-    post(lib, by_id(V1, "/feedback"), {"add": {"at": "1:15", "reasons": ["hard_to_read"], "note": "busy"}})
+    post(lib, by_id(V1, "/feedback"), {"add": {"at": "1:15", "part": "guitar", "reasons": ["hard_to_read"],
+                                                "note": "busy"}})
     path = FB.path_for(lib.home, V1)
     assert path.parent == lib.home / "state" / "feedback"
     assert path.name == hashlib.sha256(V1.encode()).hexdigest()[:24] + ".json"
@@ -323,7 +328,8 @@ def test_the_diagnostics_zip_carries_every_charts_feedback_and_no_path(lib, tmp_
     path in it; the pipeline not attached)."""
     post(lib, by_id(V1, "/feedback"), {"rating": 4})
     note = "chords at the bridge – too many"
-    post(lib, by_id(V2, "/feedback"), {"add": {"at": "3:01", "reasons": ["too_many_chords"], "note": note}})
+    post(lib, by_id(V2, "/feedback"), {"add": {"at": "3:01", "part": "guitar", "reasons": ["too_many_chords"],
+                                                "note": note}})
     post(lib, by_id(f"{B}:{DRUMS}", "/feedback"), {"rating": 3})
     post(lib, by_id(f"{B}:{DRUMS}", "/feedback"), {"rating": None})   # taken back: nothing to send
     shutil.rmtree(lib.second)   # deleted in Windows after he marked a spot on it
@@ -1014,7 +1020,7 @@ def test_a_damaged_spot_is_left_out_and_the_rest_still_works(lib, tmp_path):
     assert status == 200 and [s["id"] for s in fb["spots"]] == ["0a0b0c0d"] and fb["rating"] == 3
     charts = {c["id"]: c for c in get(lib, "/api/library")[1]["charts"]}
     assert charts[V1]["spots"] == 1
-    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:10", "reasons": ["off_beat"]}})
+    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:10", "part": "guitar", "reasons": ["off_beat"]}})
     assert status == 200 and [s["time"] for s in fb["spots"]] == ["0:10", "1:15"]
     status, fb = post(lib, by_id(V1, "/feedback"), {"remove": "0a0b0c0d"})
     assert status == 200 and [s["time"] for s in fb["spots"]] == ["0:10"]
@@ -1022,7 +1028,7 @@ def test_a_damaged_spot_is_left_out_and_the_rest_still_works(lib, tmp_path):
     z = zipfile.ZipFile(diagnostics.bundle(lib.home, tmp_path / "d.zip", cache_root=lib.root, report=lambda: {},
                                            clonehero_info=lambda home: {}))
     assert [{k: v for k, v in x.items() if k != "around"} for x in json.loads(z.read("feedback.json"))["charts"][0][
-        "spots"]] == [good]
+        "spots"]] == [{**good, "part": "not said"}]
 
 
 def test_a_saved_time_too_long_for_a_float_is_left_out(lib):
@@ -1347,7 +1353,8 @@ def test_a_rating_stays_with_the_chart_it_was_given_to(lib, tmp_path):
     earlier ones, the newest first (breaks: the record read by the chart's id alone; the earlier one dropped; the
     library's counts the old chart's; the chart charted back not given its own; no cap)."""
     post(lib, by_id(V1, "/feedback"), {"rating": 5})
-    post(lib, by_id(V1, "/feedback"), {"add": {"at": "1:15", "reasons": ["great"], "note": "made up"}})
+    post(lib, by_id(V1, "/feedback"), {"add": {"at": "1:15", "part": "guitar", "reasons": ["great"],
+                                                "note": "made up"}})
     first = (lib.first / "notes.chart").read_bytes()
     path = FB.path_for(lib.home, V1)
     (lib.first / "notes.chart").write_text("[Song]\n{\n}\n// charted again with other options\n", encoding="utf-8")
@@ -1559,10 +1566,11 @@ def test_the_zip_carries_the_guitar_notes_around_each_spot(lib, tmp_path, monkey
     notes.chart than the one there: no notes, and why; notes.chart itself still refused (breaks: no notes; another
     clock; the kinds or the sustain wrong; the tempo in force left out; a word of the chart sent; no cap)."""
     (lib.first / "notes.chart").write_text(NOTES, encoding="utf-8", newline="")
-    post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:10", "reasons": ["off_beat"]}})
-    post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:40", "reasons": ["great"]}})
-    post(lib, by_id(V1, "/feedback"), {"add": {"at": "1:00", "reasons": ["too_many_chords"]}})
-    post(lib, by_id(V2, "/feedback"), {"add": {"at": "0:05", "reasons": ["great"]}})   # its notes.chart: no chart
+    post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:10", "part": "guitar", "reasons": ["off_beat"]}})
+    post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:40", "part": "guitar", "reasons": ["great"]}})
+    post(lib, by_id(V1, "/feedback"), {"add": {"at": "1:00", "part": "guitar", "reasons": ["too_many_chords"]}})
+    # its notes.chart: no chart
+    post(lib, by_id(V2, "/feedback"), {"add": {"at": "0:05", "part": "guitar", "reasons": ["great"]}})
 
     def zipped(name):
         z = zipfile.ZipFile(diagnostics.bundle(lib.home, tmp_path / name, cache_root=lib.root, report=lambda: {},
@@ -1574,6 +1582,7 @@ def test_the_zip_carries_the_guitar_notes_around_each_spot(lib, tmp_path, monkey
     text, charts = zipped("d.zip")
     ten, forty, sixty = (x["around"] for x in charts[V1]["spots"])
     assert (ten["from_s"], ten["to_s"], ten["resolution"], ten["left_out"]) == (0.0, 20, 192, 0)
+    assert ten["part"] == "guitar"
     assert ten["tempos"] == [{"tick": 0, "bpm": 120.0, "s": 0.0}, {"tick": 4608, "bpm": 60.0, "s": 12.0}]
     assert ten["notes"] == [
         {"s": 4.0, "tick": 1536, "frets": [0, 2], "open": False, "kind": "strum", "sustain": 0},
@@ -1600,10 +1609,10 @@ def test_the_zip_carries_the_guitar_notes_around_each_spot(lib, tmp_path, monkey
     _, charts = zipped("total.zip")
     sixty = charts[V1]["spots"][2]["around"]
     assert (len(sixty["notes"]), sixty["left_out"], sixty["why"]) == (4, 26, "at most 10 notes in this file, reached")
-    drums = f"{B}:{DRUMS}"   # a chart with no Expert guitar
+    drums = f"{B}:{DRUMS}"   # a chart of drums alone, whose notes.chart has no Expert part
     (lib.drums / "notes.chart").write_text(NOTES.split("[ExpertSingle]")[0], encoding="utf-8", newline="")
     post(lib, by_id(drums, "/feedback"), {"add": {"at": "0:05", "reasons": ["great"]}})
-    assert zipped("none.zip")[1][drums]["spots"][0]["around"] == {"why": "the chart has no Expert guitar part"}
+    assert zipped("none.zip")[1][drums]["spots"][0]["around"] == {"why": "the chart has no Expert drums part"}
     (lib.first / "notes.chart").unlink()   # the spots of a notes.chart no longer there
     assert zipped("gone.zip")[1][V1]["spots"][0]["around"] == {
         "why": "these spots were marked on another notes.chart than the one there now"}
@@ -1640,7 +1649,7 @@ def test_a_rating_that_cannot_be_saved_says_so_plainly(lib, monkeypatch):
     monkeypatch.setattr(FB, "_write", failing(errno.ENOSPC, "No space left on device"))
     assert post(lib, by_id(V1, "/feedback"), {"rating": 5}) == (507, {"error": (
         "This was not saved: C: (or WSL's disk) is full. Free some space on C:, then try again.")})
-    assert post(lib, by_id(V1, "/feedback"), {"add": {"at": "1:00", "reasons": ["great"]}})[0] == 507
+    assert post(lib, by_id(V1, "/feedback"), {"add": {"at": "1:00", "part": "guitar", "reasons": ["great"]}})[0] == 507
     monkeypatch.setattr(FB, "_write", failing(errno.EACCES, "Permission denied"))
     assert post(lib, by_id(V1, "/feedback"), {"rating": 5}) == (500, {"error": (
         "This was not saved: songcharter could not write it (Permission denied). Try again in a moment.")})
@@ -1656,7 +1665,7 @@ def test_a_change_while_notes_chart_cannot_be_read_keeps_the_charts_sha(lib):
     assert post(lib, by_id(V1, "/feedback"), {"rating": 5})[0] == 200
     rated = FB.notes_id(lib.first)
     (lib.first / "notes.chart").unlink()
-    assert post(lib, by_id(V1, "/feedback"), {"add": {"at": "1:00", "reasons": ["great"]}})[0] == 200
+    assert post(lib, by_id(V1, "/feedback"), {"add": {"at": "1:00", "part": "guitar", "reasons": ["great"]}})[0] == 200
     assert json.loads(FB.path_for(lib.home, V1).read_text(encoding="utf-8"))["notes_sha"] == rated
     (lib.first / "notes.chart").write_text("[Song]\n{\n}\n// another chart\n", encoding="utf-8")
     status, fb = get(lib, by_id(V1, "/feedback"))
@@ -1708,7 +1717,7 @@ def test_a_feedback_json_too_big_goes_without_the_notes(tmp_path, monkeypatch):
                and len(c["earlier"]) == FB.EARLIER_MAX for c in fb["charts"])
     whole = next(x for x in manifest if x.startswith("  the page's ratings") and "over" in x)
     assert int(whole.rsplit(": ", 1)[1].split()[0]) > diagnostics.MAX_BYTES   # with the notes: over the limit
-    assert manifest[-1] == ("feedback.json holds each chart's rating and marked spots, without the guitar's notes "
+    assert manifest[-1] == ("feedback.json holds each chart's rating and marked spots, without the notes "
                             "around them: with them it would be over 5 MB; a spot's note is the player's own words, "
                             "as he wrote them.")
     monkeypatch.setattr(diagnostics, "MAX_BYTES", 10 ** 6)   # the ratings alone are over it too
@@ -1716,3 +1725,159 @@ def test_a_feedback_json_too_big_goes_without_the_notes(tmp_path, monkeypatch):
     assert fb is None and manifest[-1] == (
         "The ratings and marked spots are not in this zip: feedback.json would be over 1 MB even without the notes "
         "around the spots. They are kept in the state/feedback folder of songcharter's home (above).")
+
+
+# ------------------------------------------------------------------------------------------------ a spot's instrument
+
+# NOTES with an Expert drum part: a kick with a red pad at 8 s, a yellow cymbal, a double kick and a yellow tom after
+DRUM_NOTES = NOTES + ("[ExpertDrums]\r\n{\r\n  3072 = N 0 0\r\n  3072 = N 1 0\r\n  3168 = N 2 0\r\n  3168 = N 66 0\r\n"
+                      "  3264 = N 32 0\r\n  3360 = N 2 0\r\n}\r\n")
+
+
+def sent_feedback(ctx, name="spots.zip") -> dict:
+    """feedback.json of a diagnostics zip made now."""
+    z = zipfile.ZipFile(diagnostics.bundle(ctx.home, ctx.tmp / name, cache_root=ctx.root, report=lambda: {},
+                                           clonehero_info=lambda home: {}))
+    return json.loads(z.read("feedback.json"))
+
+
+def test_a_drum_spot_names_the_drums_and_holds_drum_hits(lib):
+    """Order 10's first "done when": a spot marked on the drums is saved and sent as the drums', with the drum hits
+    around it (the pad, the cymbal, the double kick), and one on the guitar at the same time has the guitar's notes;
+    an instrument with no notes in the notes.chart says so (breaks: the part not saved; the guitar's notes around
+    every spot; a cymbal or a double kick lost)."""
+    (lib.first / "notes.chart").write_text(DRUM_NOTES, encoding="utf-8", newline="")
+    for part, reasons in (("drums", ["pattern_changes", "wrong_drum"]), ("guitar", ["too_many_chords"]),
+                          ("bass", ["great"])):
+        status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:08", "part": part, "reasons": reasons}})
+        assert status == 200, fb
+    saved = json.loads(FB.path_for(lib.home, V1).read_text(encoding="utf-8"))["spots"]
+    assert sorted((x["part"], *x["reasons"]) for x in saved) == [
+        ("bass", "great"), ("drums", "wrong_drum", "pattern_changes"), ("guitar", "too_many_chords")]
+    data = sent_feedback(lib)
+    spots = {x["part"]: x["around"] for x in data["charts"][0]["spots"]}
+    assert spots["drums"]["part"] == "drums" and spots["drums"]["notes"] == [
+        {"s": 8.0, "tick": 3072, "pad": "kick", "cymbal": False, "double_kick": False},
+        {"s": 8.0, "tick": 3072, "pad": "red", "cymbal": False, "double_kick": False},
+        {"s": 8.25, "tick": 3168, "pad": "yellow", "cymbal": True, "double_kick": False},
+        {"s": 8.5, "tick": 3264, "pad": "kick", "cymbal": False, "double_kick": True},
+        {"s": 8.75, "tick": 3360, "pad": "yellow", "cymbal": False, "double_kick": False}]
+    assert spots["guitar"]["part"] == "guitar" and all("frets" in n for n in spots["guitar"]["notes"])
+    assert len(spots["guitar"]["notes"]) == 5
+    assert spots["bass"] == {"why": "the chart has no Expert bass part"}
+    # the zip says what its spots hold: each key of a hit and of a note, the instruments, and an old spot's words
+    for word in ("guitar, bass, drums", "not said", "pad", "cymbal", "double_kick", "frets", "sustain"):
+        assert word in data["about"], word
+    assert data["reasons"]["wrong_drum"] == "Wrong drum or cymbal"
+    assert data["reasons"]["pattern_changes"] == "The pattern changes from bar to bar"
+
+
+def test_a_spot_needs_its_instrument_where_the_chart_has_several(lib):
+    """A chart of three instruments: a spot without one is refused, and so is one that is no instrument, or is not
+    this chart's, or a reason that is not said of it; nothing is saved. A chart of one: taken without asking, and
+    still refused when it names another (breaks: a part missing or unknown dropped, or taken for the guitar)."""
+    def refused(chart_id, **spot):
+        status, answer = post(lib, by_id(chart_id, "/feedback"), {"add": {"at": "0:08", "reasons": ["great"], **spot}})
+        assert status == 400 and not FB.path_for(lib.home, chart_id).exists(), answer
+        return answer["error"]
+
+    assert refused(V1) == refused(V1, part=None) == "choose the instrument: Guitar, Bass or Drums"
+    assert refused(V1, part="kazoo") == "'kazoo' is not an instrument of this chart (Guitar, Bass and Drums)"
+    assert refused(V1, part=["drums"]) == "\"['drums']\" is not an instrument of this chart (Guitar, Bass and Drums)"
+    assert refused(V1, part="drums", reasons=["too_many_chords"]) == (
+        '"Too many chords" is not a reason for the drums')
+    assert refused(V1, part="bass", reasons=["great", "wrong_drum"]) == (
+        '"Wrong drum or cymbal" is not a reason for the bass')
+    assert refused(V1, part="guitar", reasons=["pattern_changes"]) == (
+        '"The pattern changes from bar to bar" is not a reason for the guitar')
+    drums = f"{B}:{DRUMS}"
+    assert refused(drums, part="guitar") == "'guitar' is not an instrument of this chart (Drums)"
+    status, fb = post(lib, by_id(drums, "/feedback"), {"add": {"at": "0:08", "reasons": ["wrong_drum"]}})
+    assert status == 200 and [(x["part"], x["reasons"]) for x in fb["spots"]] == [("drums", ["wrong_drum"])]
+
+
+def test_the_form_starts_with_the_instrument_of_the_last_spot(lib):
+    """GET's `parts` and `part`: none chosen at first on a chart of several; then the last spot's instrument, on
+    another chart too, and after a restart; a chart without it has none chosen; a chart of one instrument has its own
+    and leaves the last choice as it was; what is kept there never changes a saved spot (breaks: the last choice not
+    kept; a chart offered an instrument it has not)."""
+    def form(chart_id):
+        fb = get(lib, by_id(chart_id, "/feedback"))[1]
+        return [p["id"] for p in fb["parts"]], fb["part"]
+
+    drums = f"{B}:{DRUMS}"
+    every = ["guitar", "bass", "drums"]
+    assert form(V1) == (every, None) and form(drums) == (["drums"], "drums")
+    assert post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:08", "part": "bass", "reasons": ["great"]}})[1][
+        "part"] == "bass"
+    assert form(V2) == (every, "bass")
+    post(lib, by_id(drums, "/feedback"), {"add": {"at": "0:08", "reasons": ["great"]}})
+    assert form(V2) == (every, "bass")
+    chart(lib.home, C, "Made-Up Band - Two", 3000, rec=report(parts=("guitar", "drums")))
+    assert form(f"{C}:Made-Up Band - Two") == (["guitar", "drums"], None)
+    fb = get(lib, by_id(V1, "/feedback"))[1]
+    assert [p["words"] for p in fb["parts"]] == ["Guitar", "Bass", "Drums"]
+    assert {r["id"]: r["parts"] for r in fb["reasons"] if len(r["parts"]) < 3} == {
+        "too_many_chords": ["guitar", "bass"], "wrong_drum": ["drums"], "pattern_changes": ["drums"]}
+
+
+def test_a_spot_is_saved_though_its_instrument_cannot_be_remembered(lib, monkeypatch):
+    """The last choice is a convenience: a file that cannot be written is logged and the spot is saved (break: a 500
+    for a spot that is there)."""
+    from songcharter.ui import remembered
+    logged = []
+    monkeypatch.setattr(lib.app, "log", lambda text, console=True: logged.append(text))
+
+    def full(home, new):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(remembered, "_change", full)
+    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:08", "part": "drums", "reasons": ["great"]}})
+    assert status == 200 and len(fb["spots"]) == 1 and fb["part"] is None
+    assert [t for t in logged if "the spot's instrument could not be remembered" in t]
+
+
+def test_an_older_songcharters_spots_still_load(lib):
+    """Order 10's second "done when": a record 0.5 saved, whose spots name no instrument: read whole, each spot's part
+    null for the page ("not said"), kept so through a new spot; in the zip "not said", with the guitar's notes as
+    before (or a drums chart's drum hits), its earlier charts' spots too (breaks: the old spots left out, taken for
+    the guitar's, or refused; the zip failing on them)."""
+    old = {"id": "0a0b0c0d", "at": 8, "reasons": ["too_many_chords"], "note": "made up"}
+    (lib.first / "notes.chart").write_text(DRUM_NOTES, encoding="utf-8", newline="")
+    (lib.drums / "notes.chart").write_text(DRUM_NOTES.replace(NOTES[NOTES.index("[ExpertSingle]"):], ""),
+                                           encoding="utf-8", newline="")
+    drums = f"{B}:{DRUMS}"
+    for chart_id, folder in ((V1, lib.first), (drums, lib.drums)):
+        path = FB.path_for(lib.home, chart_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"version": 1, "chart": chart_id, "rating": 2, "spots": [old],
+                                    "notes_sha": FB.notes_id(folder), "updated": 1.0, "earlier": [
+                                        {"rating": 1, "spots": [old], "notes_sha": "0" * 16, "updated": 0.5}]}),
+                        encoding="utf-8")
+    status, fb = get(lib, by_id(V1, "/feedback"))
+    assert status == 200 and fb["rating"] == 2
+    assert [(x["id"], x["part"], x["reasons"], x["note"]) for x in fb["spots"]] == [
+        ("0a0b0c0d", None, ["too_many_chords"], "made up")]
+    status, fb = post(lib, by_id(V1, "/feedback"), {"add": {"at": "0:09", "part": "drums", "reasons": ["wrong_drum"]}})
+    assert status == 200 and [x["part"] for x in fb["spots"]] == [None, "drums"]
+    charts = {c["chart"]: c for c in sent_feedback(lib)["charts"]}
+    first, new = charts[V1]["spots"]
+    assert (first["part"], first["around"]["part"], len(first["around"]["notes"])) == ("not said", "guitar", 5)
+    assert (new["part"], new["around"]["part"]) == ("drums", "drums")
+    assert [x["part"] for x in charts[V1]["earlier"][0]["spots"]] == ["not said"]
+    (only,) = charts[drums]["spots"]
+    assert (only["part"], only["around"]["part"], len(only["around"]["notes"])) == ("not said", "drums", 5)
+
+
+def test_a_charts_instruments_are_those_with_notes():
+    """chart_parts: the instruments charted, in the form's order; not one the report says ended with no notes; all
+    three for a report that names none, so a spot on it still names one (breaks: `tracks` not read; an empty list,
+    which no spot could pass)."""
+    def parts(*made, **report):
+        return FB.chart_parts({"config": {"parts": [{"instrument": p} for p in made]}, **report})
+
+    assert parts("drums", "guitar") == ["guitar", "drums"] and parts("bass") == ["bass"]
+    assert parts("guitar", "bass", "drums", tracks={"guitar": {"expert": {}}, "bass": {}, "drums": {"expert": {
+        "onsets": 3}}}) == ["guitar", "drums"]
+    for report in ({}, {"config": None}, {"config": {"parts": "guitar"}}, {"config": {"parts": ["guitar", 5]}}):
+        assert FB.chart_parts(report) == ["guitar", "bass", "drums"], report

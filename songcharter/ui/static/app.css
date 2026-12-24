@@ -287,8 +287,8 @@ button.rate { min-width: 2.2rem; }
 }
 .spot-form .spot-at { width: 5.5rem; }
 .spot-form .spot-note-input { width: 100%; max-width: 28rem; display: block; }
-.spot-reasons { display: block; margin: 0.1rem 0 0.2rem; }
-.spot-reasons label.check { margin-right: 0.9rem; }
+.spot-parts, .spot-reasons { display: block; margin: 0.1rem 0 0.2rem; }
+.spot-parts label.check, .spot-reasons label.check { margin-right: 0.9rem; }
 #retry-row { margin: 0.5rem 0 1rem; }
 #retry-row .actions { margin: 0; }
 .chart-again:empty { display: none; }

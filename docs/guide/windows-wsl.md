@@ -130,10 +130,11 @@ page.
 - **Tell us how it played:** under "Ready" and under each chart in "Your charts" there is a line "How did it play?".
   Click it to open it, then press 1 (no fun) to 5 (great); press the same number again to take it back, or another
   to change it. To mark a bad spot, write when it is, as Clone Hero shows it (minutes and seconds, such as 2:28),
-  tick what is wrong there (too many chords, missing notes, extra notes, off the beat, hard to read) or "Great part"
-  for a part you liked, add a short note if you want, and press "Mark it". Mark as many spots as you like; "Remove"
-  takes one away. It is all optional, and saved as you go. Your ratings and spots go into the diagnostics zip (below),
-  with your notes as you wrote them, so we can see what to fix.
+  choose the instrument, tick what is wrong there (too many chords, missing notes, off the beat; for the drums, a wrong
+  drum or cymbal; and more) or "Great part" for a part you liked, add a short note if you want, and press "Mark it".
+  Mark as many spots as you like; "Remove" takes one away. It is all optional, and saved as you go. Your ratings and spots go into the diagnostics zip (below),
+  with your notes as you wrote them and the notes that instrument has in the chart around each spot, so we can see
+  what to fix.
 - **Chart it differently:** if you don't like how a song's guitar came out, press "Chart it differently" (under
   "Ready", or beside the chart in "Your charts"). songcharter charts the guitar again another way, with the same
   options; the bass, drums and sections stay as they were, so it takes about the guitar's time. The new chart is
@@ -192,7 +193,7 @@ page.
 - **If songcharter's page says that the last update did not finish,** close the songcharter window and paste the
   install line again. Your charts are kept.
 - The "Diagnostics" link at the bottom of songcharter's page saves a zip to your Downloads folder. This file holds
-  logs and settings, the names of the songs you charted lately or rated, your ratings and notes, and the guitar notes
+  logs and settings, the names of the songs you charted lately or rated, your ratings and notes, and the chart's notes
   around each spot you marked; no audio, no lyrics and no pictures. Your notes are in it as you wrote them. Your user
   name is taken out of the folder paths, which read `~` and `C:\Users\<user>` instead. Send it. Or, in Ubuntu, type `songcharter diagnostics --out diagnostics.zip`: the line that
   starts "in Windows:" says where the zip is.
