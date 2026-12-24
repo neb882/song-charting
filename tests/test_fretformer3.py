@@ -301,6 +301,10 @@ def test_the_settings_are_the_fair_tests(stand):
     for asked in (c["job"]["generation"]["resolved"] for c in calls[:2]):
         assert (asked["temperature"], asked["topP"], asked["guidanceScale"]) == (0.95, 0.98, 2)
         assert asked["difficulty"] == "expert" and asked["timingDetector"] == "md_beat_this"
+    for job in (c["job"] for c in calls):                      # and the rest of the job file is the same for all
+        assert (job["schemaVersion"], job["difficulty"], job["keepStems"], job["audioIdentity"]) == (1, "expert", False, None)
+        assert job["sourceTransform"] == {"kind": "original", "leadInSilenceSeconds": 0, "leadInSilenceMs": 0,
+                                          "key": "lead-in:0", "label": "No lead-in"}
 
 
 @pytest.mark.parametrize("bad", ["", "0", "two", "1.5"])
