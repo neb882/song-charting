@@ -515,9 +515,8 @@ def test_stopping_the_chart_stops_the_engine(new, tmp_path, sign):
     clean_after(new, tmp_path)
 
 
-def test_cancel_in_the_page_stops_the_engine(new, tmp_path):
-    """The page's own job: its command, its events, its cancel."""
-    new.behave(**TUNE, hang=True)
+def page_job(new, tmp_path, **options):
+    """A job of the page's own (its command, its process, its events), with the stand-ins in the child: (jobs, job)."""
     child = tmp_path / "child.py"
     child.write_text(CHILD)
 
@@ -525,14 +524,26 @@ def test_cancel_in_the_page_stops_the_engine(new, tmp_path):
         cmd = J.chart_command(*a)
         return [cmd[0], str(child), str(TESTS), *cmd[3:]]
     home = tmp_path / "home"
-    home.mkdir()
     song = home / "uploads" / "0123456789abcdef" / "song.flac"
     song.parent.mkdir(parents=True)
     song.write_bytes(new.song.read_bytes())
     jobs = J.Jobs(home, command=command, env={**os.environ, "PYTHONPATH": str(TESTS.parent)})
-    job = jobs.start({"id": "0123456789abcdef", "name": "song.flac", "metadata": {}, "path": str(song)},
-                     {"engine": "fretformer3", "takes": 4, "instruments": ["guitar"], "preview": False})
+    return jobs, jobs.start({"id": "0123456789abcdef", "name": "song.flac", "metadata": {}, "path": str(song)},
+                            {"engine": "fretformer3", "takes": 4, "instruments": ["guitar"], "preview": False, **options})
+
+
+def test_cancel_in_the_page_stops_the_engine(new, tmp_path):
+    new.behave(**TUNE, hang=True)
+    jobs, job = page_job(new, tmp_path)
     pid = engine_pid(new)
     jobs.cancel(job.id)
     assert job.wait_end(30) and job.state == "cancelled" and gone(pid)
     assert any(e["event"] == "stage_start" and e["stage"] == "guitar" for e in job.events)
+
+
+def test_a_failed_job_in_the_page_says_what_the_module_says(new, tmp_path):
+    new.behave(beats=0, error="No beat was found")
+    _, job = page_job(new, tmp_path)
+    assert job.wait_end(120) and job.state == "failed"
+    [error] = [e for e in job.events if e["event"] == "error"]
+    assert error["kind"] == "input" and error["message"] == str(F.NoBeatFound())
