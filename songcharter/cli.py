@@ -2,7 +2,8 @@
 
     songcharter chart <song file> --out DIR [--work DIR] [--instruments guitar,bass,drums]
                       [--levels expert|all|expert,hard,...] [--solos labels|stems|off|"NAME,NAME"] [--takes N]
-                      [--seed N] [--device auto|cpu|cuda] [--no-cpu-retry] [--threads N] [--no-preview] [--lyrics FILE]
+                      [--engine fretformer2|fretformer3] [--seed N] [--device auto|cpu|cuda] [--no-cpu-retry]
+                      [--threads N] [--no-preview] [--lyrics FILE]
                       [--stems] [--one-audio] [--keep-earlier DIR]
                       [--album-art FILE] [--background FILE] [--title ...] [--artist ...] [--album ...] [--year ...]
                       [--genre ...] [--events]
@@ -39,6 +40,10 @@ try (pipeline.GpuError), "bug" (exit 3), "interrupted" (130). Without --events n
 --lyrics FILE: the song's lyrics as a text file (UTF-8, or Windows' ANSI code page 1252), a line per phrase and a
 blank line between sections; they are timed to the vocal stem and written into the chart (pipeline.py, 3b). Without
 the aligner (pip install songcharter[lyrics]) the chart is made without them, with a warning.
+
+--engine: who charts guitar and bass. fretformer2 (the default) is the engine every version has had, with our rules for
+the bass; fretformer3 is the new one, for both, on the processor, one take (so no --takes above 1), and its beats are the
+song's. The drums are the same engine's either way. A part of the new engine missing ends the chart before it starts.
 
 --seed N (M8-14): the guitar takes' seeds, moved on by N (0, the default: the seeds every version before gave;
 pipeline.take_seeds). Another N charts the guitar another way from the same song, as the page's "Chart it
@@ -324,6 +329,9 @@ def main(argv: list[str] | None = None) -> int:
                         "separated and quoted as one argument when a name holds a space: --solos \"Solo 1,Solo 2\" "
                         "(names as the build's sections are called; anything but labels and off needs the guitar "
                         "charted)")
+    c.add_argument("--engine", choices=("fretformer2", "fretformer3"), default="fretformer2",
+                   help="who charts guitar and bass: fretformer2 (default), or fretformer3, the new engine (on the "
+                        "processor, one take, and the song's beats are its own)")
     c.add_argument("--takes", type=int, default=None, metavar="N",
                    help="guitar takes, spliced by agreement: 1, or 3 or more, each about one more autochart run "
                         "(default: 1 on every device; 4 is the page's \"Best chart\": slower, and only sometimes "
@@ -443,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
                                        solos=args.solos, preview=not args.no_preview, lyrics=lyrics,
                                        album_art=args.album_art, background=args.background,
                                        cpu_retry=not args.no_cpu_retry, stems=args.stems, one_audio=args.one_audio,
-                                       seed=args.seed, keep_earlier=args.keep_earlier)
+                                       engine=args.engine, seed=args.seed, keep_earlier=args.keep_earlier)
             done = pipeline.chart(args.song, args.out, options, events=_event if events else None)
             result, extra = done.assembled, pipeline.summary(done)
         else:
@@ -451,8 +459,12 @@ def main(argv: list[str] | None = None) -> int:
             cfg = load_config(args.config, args.out.resolve() if args.out else None)
             result, extra = assemble(cfg), None
     except (SongcharterError, OSError) as e:  # a bad input, a missing or failing tool, song.ogg out of sync
-        print(f"songcharter: error: {e}", file=sys.stderr)
-        return failed(2, _error_kind(e), str(e))
+        text = str(e)
+        if args.command == "chart" and args.engine == "fretformer3" and not events:   # the page names its own choice
+            from .engines.fretformer3 import for_terminal
+            text = for_terminal(text)
+        print(f"songcharter: error: {text}", file=sys.stderr)
+        return failed(2, _error_kind(e), text)
     except KeyboardInterrupt:
         print("songcharter: interrupted", file=sys.stderr)
         return failed(130, "interrupted", "interrupted")

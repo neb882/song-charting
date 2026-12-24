@@ -90,6 +90,13 @@
     (`take_failed`), and so does a retry that fails, on the CPU; the takes that finished stay in the cache for the
     next run. When the first take
     of several on CUDA is the one retried, it is used alone, as when autochart moved it to the CPU by itself.
+  * **The new engine** (`engine` "fretformer3", --engine; engines/fretformer3.py; DESIGN.md 2.7): one stage, where the
+    guitar's is, charts guitar and bass from work/decode.wav on the CPU, one take, and its beats become the song's grid
+    (assemble's `beats`, each of its parts "place": "given"); the bass rules do not run, and the drums stay ADTOF's, on
+    those beats. The stage goes by its first part's name ("guitar", or "bass" alone). A chart of the drums alone has
+    today's path with either word. The engine finds its own beats: no tempo or first beat can be given here. When its
+    files are not all there the chart stops before any audio work, with both ways on; nothing falls back to the other
+    engine by itself. With "fretformer2", the default, nothing here has changed: the same configs, commands and files.
   * **GPU memory.** On CUDA, torch's cache is emptied after the separation and after the drums, and each stage
     that runs in this process records torch's own peak (`torch_peak_vram_mb`: reset as it begins).
   * **Solos** ("labels" by default): every section the sections engine names "Solo" (allin1's solo label), within
@@ -132,7 +139,9 @@
     children included), for the peak-memory checks on a 16 GB PC (M4-08).
     Progress goes to `log` (stderr on the command line), a line when a stage starts and one when it ends.
   * **Events** (`events`, for the UI: `songcharter chart --events`, M4-04): a dict per step, its kind in "event":
-    `plan` {"stages"} once the stages are known; `stage_start` {"stage", "index", "count", "detail"} (index from 1,
+    `plan` {"stages"} once the stages are known; `progress` {"stage", "part", "index", "count", "doing", "share"} as
+    the new engine works (`_Progress`: the share of the stage's work that is done, 0 to 1, which never goes back);
+    `stage_start` {"stage", "index", "count", "detail"} (index from 1,
     as the log's [k/n]); `take` {"index", "count", "seed"} before each guitar take that runs (not one its cache
     answers; index from 1 among the stage's takes, so 4 takes count 1 to 4 of 4), and again
     with "device": "cpu" and the same index before a take's run again on the CPU; `fallback` {"stage", "from", "to", "reason"} for every record in `fallbacks`, also those only
@@ -180,6 +189,8 @@ EXTRA_SEED_STEP = 101    # takes after the first use seeds 101, 202, 303, ... (t
 MAX_SEED = 999_999       # `seed` at most this: the engine's seed stays far inside a 32-bit integer [judgement]
 SHORT = 12               # a short hash in report.json's `engines`: this many hex characters
 CUDA_TAKES = 1           # guitar takes by default on CUDA too (guitar_takes; the owner, 2026-11-09), as on the CPU
+ENGINES = ("fretformer2", "fretformer3")   # who charts guitar and bass (Options.engine): today's engine for the guitar
+                         # with our rules for the bass, or the new one for both
 CPU_RETRIES = 1          # guitar takes a chart runs again on the CPU after their CUDA run failed (cpu_retry)
 REASON_CHARS = 120       # at most this much of the engine's error line goes into a retry's reason (engine_line)
 GUITAR_END_GAP_S = 10.0  # a continued guitar take whose last note is this long before its stem stops playing, and
@@ -240,6 +251,7 @@ class Options:
                                                  # a chart (the module docstring); the page has no control for it
     stems: bool = False                          # also the six stems as FLAC, beside the song folder (step 4b)
     one_audio: bool = False                      # one song.ogg instead of Clone Hero's multitrack audio (step 4)
+    engine: str = "fretformer2"                  # who charts guitar and bass (ENGINES); the drums stay ADTOF's
     seed: int = 0                                # moves each guitar take's seed on by this (take_seeds; M8-14):
                                                  # 0 to MAX_SEED, 0 the seeds of every earlier version
     keep_earlier: Path | None = None             # where the folder a build replaces moves to (assemble's
@@ -257,6 +269,11 @@ class Options:
                              f"each other), not {self.takes!r}")
         if self.takes is not None and self.takes > 1 and "guitar" not in self.instruments:
             raise InputError("takes are guitar takes: chart the guitar too, or leave takes at 1")
+        if self.engine not in ENGINES:
+            raise InputError(f"engine is {' or '.join(ENGINES)}, not {self.engine!r}")
+        if self.takes is not None and self.takes > 1 and self.new_engine:
+            raise InputError("the new engine makes one chart of the guitar, not several to choose from: leave --takes "
+                             "out, or use --engine fretformer2")
         if self.device not in ("auto", "cpu", "cuda"):
             raise InputError(f"device is auto, cpu or cuda, not {self.device!r}")
         if not isinstance(self.preview, bool):
@@ -298,6 +315,13 @@ class Options:
                 raise InputError(f"{key} is an image file's path or None, not {value!r}")
 
 
+    @property
+    def new_engine(self) -> tuple[str, ...]:
+        """The parts the new engine charts: guitar and bass, those asked for, with `engine` fretformer3. None of them (or
+        the other engine): today's path, whichever word was given."""
+        return tuple(i for i in ("guitar", "bass") if i in self.instruments) if self.engine == "fretformer3" else ()
+
+
 @dataclass(frozen=True)
 class Run:
     """One engine run: the file assemble reads, whether the engine's cache answered, and what it reports."""
@@ -330,6 +354,7 @@ class ChartResult:
     lyrics: dict | None = None   # pipeline.json's `lyrics` (counts and confidence only); None when none were given
     art: dict = field(default_factory=dict)   # pipeline.json's `art`: {"album_art", "background"} (art.prepare)
     stems: Path | None = None    # the stems folder (step 4b) when `stems` was on
+    engine: str = "fretformer2"  # who charted guitar and bass (Options.engine)
 
     @property
     def ok(self) -> bool:
@@ -373,8 +398,9 @@ def folder_record(record: Mapping) -> dict:
     seed, each take's transcriber device, the seeds run again on the CPU, and each take's engine stages' devices
     and the stages its engine took from its own cache (`stage_devices`, `cached_stages`: the driver's devices and
     cachedStages, the gate advisor's 6); each fallback's stage, from and to; and the engines' identities (`engines`,
-    engine_identities). Numbers, short words and short hashes only: no reason, as an engine's line can hold a
-    path."""
+    engine_identities). With the new engine (`fretformer3`: fretformer3.Song.record) `takes` is None, and that record
+    has its app's commit, the seeds, the device, the threads, the beats' hash and each part. Numbers, short words and
+    short hashes only: no reason, as an engine's line can hold a path."""
     opts, dev, takes = record.get("options") or {}, record.get("device") or {}, record.get("takes")
     return {"song": record.get("cache_key"), "seed": opts.get("seed", 0), "threads": opts.get("threads"),
             "device": {"asked": dev.get("asked"), "chosen": dev.get("chosen")},
@@ -383,7 +409,8 @@ def folder_record(record: Mapping) -> dict:
                 "seeds": takes.get("seeds"), "devices": takes.get("devices"), "cpu_retries": takes.get("cpu_retries"),
                 "stage_devices": takes.get("stage_devices"), "cached_stages": takes.get("cached_stages")},
             "fallbacks": [{k: f.get(k) for k in ("stage", "from", "to")} for f in record.get("fallbacks") or []],
-            "engines": dict(record.get("engines") or {})}
+            "engines": dict(record.get("engines") or {}),
+            **({"fretformer3": record["fretformer3"]} if record.get("fretformer3") else {})}
 
 
 def short_hash(value: Any) -> str | None:
@@ -417,6 +444,9 @@ def engine_identities(stage: str, info: Mapping) -> dict:
     if stage == "guitar":     # autochart.take_key: the engine's version and the install's hash (install_key)
         key = info.get("install") or {}
         return {"engine": key.get("engineVersion"), "install": short_hash(key.get("install"))}
+    if stage == "fretformer3":   # fretformer3.part_key: the engine's version, the install and our settings' commit
+        return {"name": "fretformer3", "engine": info.get("engineVersion"), "install": short_hash(info.get("install")),
+                "commit": short_hash(info.get("app_commit"))}
     raise ValueError(f"no engine identity for the stage {stage!r}")
 
 
@@ -760,12 +790,12 @@ class Engines:
             problems.append(str(e))
         if not (_has("torch") and _has("demucs")):
             problems.append("stem separation needs torch and demucs: pip install songcharter[separate]")
-        if "bass" in options.instruments and not _has("librosa"):
+        if "bass" in options.instruments and not options.new_engine and not _has("librosa"):
             problems.append("the bass engine needs librosa: pip install songcharter[bass]")
         if not _has("librosa"):  # even with allin1: its fallback, for when allin1 fails
             problems.append("sections need librosa (the fallback when allin1 is absent or fails): pip install "
                             "songcharter[sections]")
-        if "guitar" in options.instruments:
+        if "guitar" in options.instruments and not options.new_engine:
             from .engines.autochart import find_install
             try:
                 find_install()
@@ -782,6 +812,11 @@ class Engines:
                 problems.append(f"device cuda asked for, but torch {torch.__version__} here has no "
                                 f"{'CUDA' if why is None else f'working CUDA ({why})'}: use --device auto or cpu")
         return problems
+
+    def new_engine_ready(self, parts: Sequence[str]) -> None:
+        """An error with both ways on (fretformer3.EngineError "missing") unless the new engine is whole here."""
+        from .engines import fretformer3
+        fretformer3.ready(parts)
 
     def device(self, asked: str) -> tuple[str, str | None, str | None]:
         """The torch device the options mean, why it is the CPU (device.choose_device's sentence, else None), and
@@ -883,6 +918,14 @@ class Engines:
                                    artist=artist, work=scratch, on_take=on_take)
         return [Run(t.chart, t.cached, {**t.summary, "seconds": t.seconds, "devices": t.devices,
                                         "install": _take_key(t.chart.parent / autochart.TAKE)}) for t in takes]
+
+    def fretformer3(self, audio: Path, out: Path, parts: Sequence[str], seed: int, title: str, artist: str,
+                    scratch: Path, on_part: Callable[[int, int, str], None],
+                    on_stage: Callable[[str, str, float | None], None]):
+        """The new engine's charts of `parts` and their one beat list, kept in `out` (engines.fretformer3.Song)."""
+        from .engines import fretformer3
+        return fretformer3.generate(fretformer3.ready(parts), audio, out, parts, scratch=scratch, seed=seed, title=title,
+                                    artist=artist, on_part=on_part, on_stage=on_stage)
 
 
 def _take_key(path: Path) -> dict | None:
@@ -1177,14 +1220,19 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
     problems = engines.missing(options)
     if problems:
         raise ToolError("cannot chart: " + "; ".join(problems))
+    new = options.new_engine
+    if new:
+        engines.new_engine_ready(new)
     pictures = ART.prepare(audio, options.album_art, options.background)   # a bad given image: before any audio work
 
     instruments = [i for i in INSTRUMENTS if i in options.instruments]
     # the quick engines first, so a failure there comes before the guitar's minutes
-    order = ["decode", "separate"] + [i for i in ("drums", "bass") if i in instruments] + ["sections"]
+    order = ["decode", "separate"] + [i for i in ("drums", "bass") if i in instruments and i not in new] + ["sections"]
     no_lyrics = engines.lyrics_missing() if options.lyrics is not None else None
     order += ["lyrics"] * (options.lyrics is not None and no_lyrics is None)
-    order += ["guitar"] * ("guitar" in instruments) + ["assemble"] + ["stems"] * options.stems
+    # the new engine's one stage goes by its first part's name, which the page has a word for
+    order += list(new[:1]) if new else ["guitar"] * ("guitar" in instruments)
+    order += ["assemble"] + ["stems"] * options.stems
     no_preview = engines.preview_missing() if options.preview else None
     order += ["preview"] * (options.preview and no_preview is None)
     emit({"event": "plan", "stages": list(order)})
@@ -1194,7 +1242,8 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
     report: dict[str, Any] = {"songcharter": __version__, "input": str(audio), "output": str(out), "work": str(work),
                               "scratch": None if scratch is None else str(scratch), "cache_key": key,
                               "options": {**{k: v for k, v in options.__dict__.items()
-                                             if k not in ("work", "lyrics", "keep_earlier")},
+                                             if k not in ("work", "lyrics", "keep_earlier")
+                                             and (k, v) != ("engine", "fretformer2")},   # as before there were two
                                           "instruments": instruments, "metadata": dict(options.metadata),
                                           "lyrics": options.lyrics is not None,    # whether given; never the text
                                           "album_art": options.album_art is not None,   # whether given; no path
@@ -1227,14 +1276,14 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
               "detail": what})
         if smp is not None:
             smp.begin(name)
-        if name != "guitar":   # a child process of its own: torch's peak here says nothing about it
+        if name not in ("guitar", *new):   # a child process of its own: torch's peak here says nothing about it
             engines.vram_reset(on_gpu())
         return time.perf_counter()  # wall times are reported only; nothing depends on them
 
     def end(name: str, t0: float, cached: bool, detail: str, info: dict | None = None) -> Stage:
         s = Stage(name, round(time.perf_counter() - t0, 2), cached, detail, info or {})
         stages.append(s)
-        memory = {} if name == "guitar" else {"torch_peak_vram_mb": engines.vram_peak_mb(on_gpu())}
+        memory = {} if name in ("guitar", *new) else {"torch_peak_vram_mb": engines.vram_peak_mb(on_gpu())}
         if smp is not None:
             memory.update(smp.end(name))
         report["stages"].append({"stage": s.name, "seconds": s.seconds, "cached": s.cached, "detail": s.detail,
@@ -1262,15 +1311,15 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
         if options.lyrics is not None and no_lyrics is not None:
             warn(f"lyrics: not added ({no_lyrics})")
             report["lyrics"] = {"given": True, "added": False, "why": no_lyrics}
-        parts, sections, stem_files, stem_folder, timed = _engine_stages(audio, work, scratch, options, engines, meta,
-                                                                         begin, end, warn, fallback, report, emit,
-                                                                         log, stems_folder(out) if options.stems
-                                                                         else None)
+        parts, sections, stem_files, stem_folder, timed, beats = _engine_stages(
+            audio, work, scratch, options, engines, meta, begin, end, warn, fallback, report, emit, log,
+            stems_folder(out) if options.stems else None)
         if not parts:
             raise InputError(f"no instrument has notes ({', '.join(instruments)} all came out empty): nothing to "
                              "chart")
         cfg = {"_about": f"written by songcharter {__version__} chart for {audio.name}",
                "audio": str(work / "decode.wav"), "stems": stem_files, "beat_hints": None, "lead_in": 2.5,
+               **({"beats": beats} if beats else {}),
                "parts": parts, "sections": sections,
                "solos": (options.solos if isinstance(options.solos, str) else list(options.solos))
                if any(p["instrument"] == "guitar" for p in parts) else "off",
@@ -1342,7 +1391,7 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
         size = cache.tree_size(work) + (cache.tree_size(scratch) if scratch is not None else 0)
         report["work_bytes"] = size
         return ChartResult(result, stages, work, config, meta, warnings, preview, scratch, size, fallbacks,
-                           report.get("lyrics"), pictures.record, saved)
+                           report.get("lyrics"), pictures.record, saved, options.engine if new else "fretformer2")
     except BaseException as e:
         report["error"] = f"{type(e).__name__}: {e}"
         report["traceback"] = traceback.format_exc()
@@ -1360,9 +1409,10 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
 def _engine_stages(audio: Path, work: Path, scratch: Path | None, options: Options, engines: Engines, meta: dict,
                    begin, end, warn, fallback, record: dict, emit: Callable[[dict], None],
                    log: Callable[[str], None] = lambda line: None, stems_to: Path | None = None
-                   ) -> tuple[list[dict], str | None, dict[str, str], Path, Timed | None]:
+                   ) -> tuple[list[dict], str | None, dict[str, str], Path, Timed | None, str | None]:
     """Decode, separation and the engines: the assemble parts, the sections file, the stem files assemble reads,
-    the folder of every stem (the preview's) and the timed lyrics (None without); `record` (pipeline.json) gets the
+    the folder of every stem (the preview's), the timed lyrics (None without) and the new engine's beats, which are
+    the song's grid (None without it); `record` (pipeline.json) gets the
     device and why, the guitar takes chosen and why, each take's continuation, and the lyrics' counts; `fallback`
     records each move to the CPU; `emit` gets a `take` event before each guitar take that runs; `log` gets a line
     per piece of a guitar take that was continued; `stems_to` (the stems folder, when asked for) is checked for room
@@ -1411,7 +1461,7 @@ def _engine_stages(audio: Path, work: Path, scratch: Path | None, options: Optio
         engines_used["drums"] = engine_identities("drums", run.info)
         end("drums", t0, run.cached, f"{n} Expert onsets", {"onsets": n})
         engines.free_gpu(device)
-    if "bass" in options.instruments:
+    if "bass" in options.instruments and not options.new_engine:
         t0 = begin("bass", "rule engine (HFC onsets, pYIN pitch)")
         run = engines.bass(mix, stems["bass"], work / "bass")
         n = take("bass", run, {"instrument": "bass", "source": str(run.path), "hopo": "forced"})
@@ -1459,7 +1509,11 @@ def _engine_stages(audio: Path, work: Path, scratch: Path | None, options: Optio
     if options.lyrics is not None:
         engines.free_gpu(device)
 
-    if "guitar" in options.instruments:
+    beats = None
+    if options.new_engine:
+        del mix, stems   # it reads decode.wav; the arrays are not needed again
+        beats = _new_engine_stage(wav, work, scratch, options, engines, meta, begin, end, warn, record, emit, log, parts)
+    elif "guitar" in options.instruments:
         gdev = "cuda" if device == "cuda" else "cpu"
         n_takes, why = guitar_takes(options.takes, gdev)
         planned, seeds = n_takes, take_seeds(n_takes, options.seed)
@@ -1575,7 +1629,74 @@ def _engine_stages(audio: Path, work: Path, scratch: Path | None, options: Optio
             "in the first", {"seeds": list(seeds), "takes": [str(r.path) for r in runs], "onsets": n,
                              "chosen": record["takes"]})
     parts.sort(key=lambda p: INSTRUMENTS.index(p["instrument"]))
-    return parts, sections, stem_files, folder, timed
+    return parts, sections, stem_files, folder, timed, beats
+
+
+class _Progress:
+    """How far the new engine is, as `progress` events: its callbacks (fretformer3.generate's `on_part`, `on_stage`)
+    against the whole stage's work. The first part that runs also separates the song and finds its beat, which the next
+    one reads from the engine's cache: WORK, their times on the six public songs, about. The share never goes back,
+    whatever the engine says: a stage told twice, one with no share of its own, parts made again."""
+    WORK = {"demucs": 3, "timing": 2, "transcription": 1}   # units; a later part has the last one alone
+
+    def __init__(self, stage: str, emit: Callable[[dict], None], log: Callable[[str], None]):
+        self.stage, self.emit, self.log = stage, emit, log
+        self.at, self.count, self.ran = 1, 1, 0        # this part's place, of how many, and how many have run before it
+        self.first, self.total = sum(self.WORK.values()), 1
+        self.share, self.told = 0.0, None
+
+    def part(self, index: int, count: int, part: str) -> None:
+        if not self.ran:
+            self.total = self.first + count - index    # the parts before it came from the kept files
+        self.at, self.count, self.ran = index, count, self.ran + 1
+
+    def heard(self, part: str, stage: str, share: float | None) -> None:
+        from .engines.fretformer3 import STAGES
+        names = list(self.WORK) if self.ran == 1 else ["transcription"]
+        before = 0 if self.ran == 1 else self.first + self.ran - 2
+        order = list(STAGES)
+        done = before + sum(self.WORK[n] for n in names if order.index(n) < order.index(stage))
+        if stage in names:
+            done += self.WORK[stage] * min(max(share or 0.0, 0.0), 1.0)
+        self.share = max(self.share, min(done / self.total, 1.0))
+        doing = f"{part}: {STAGES[stage]}"
+        told = (doing, int(100 * self.share))
+        if told == self.told:
+            return
+        if self.told is None or self.told[0] != doing:
+            self.log(f"  {doing} (part {self.at} of {self.count}), {told[1]} % of this stage done")
+        self.told = told
+        self.emit({"event": "progress", "stage": self.stage, "part": part, "index": self.at, "count": self.count,
+                   "doing": STAGES[stage], "share": told[1] / 100})
+
+
+def _new_engine_stage(wav: Path, work: Path, scratch: Path | None, options: Options, engines: Engines, meta: dict,
+                      begin, end, warn, record: dict, emit: Callable[[dict], None], log: Callable[[str], None],
+                      parts: list[dict]) -> str:
+    """The new engine's stage (Options.new_engine): its charts of guitar and bass go to `parts` with every note's place
+    given, and its beats file is returned, the song's grid. What it makes is kept in work/f3; its own cache goes to the
+    song's scratch folder (cache.scratch_folder), or into work/f3/work with --work. `record` gets the run's record
+    (`fretformer3`), with no path in it."""
+    from .engines.fretformer3 import LABEL, NoNotesFound, engine_seed
+    asked, name = options.new_engine, options.new_engine[0]
+    t0 = begin(name, f"{LABEL}, {' and '.join(asked)} (seed {engine_seed(options.seed)}) on cpu")
+    progress = _Progress(name, emit, log)
+    song = engines.fretformer3(wav, work / "f3", asked, options.seed, meta["name"], meta["artist"],
+                               scratch if scratch is not None else work / "f3" / "work", progress.part, progress.heard)
+    for text in song.warnings:
+        warn(text)
+    record["fretformer3"] = song.record()
+    for part, made in song.parts.items():
+        parts.append({"instrument": part, "source": str(made.chart), "hopo": "forced", "place": "given"})
+        record["engines"][part] = engine_identities("fretformer3", song.versions)
+    end(name, t0, all(p.cached for p in song.parts.values()) and bool(song.parts),
+        ", ".join(f"{part} {made.onsets}" for part, made in song.parts.items()) + " Expert onsets" if song.parts
+        else "no notes", {"onsets": {part: made.onsets for part, made in song.parts.items()}})
+    if not song.parts:
+        if not parts:
+            raise NoNotesFound(asked)
+        warn(f"The new engine found no {' and no '.join(asked)} notes in this song, so only the drums are charted.")
+    return str(song.beats)
 
 
 def _lyrics_stage(options: Options, engines: Engines, stems: Mapping[str, np.ndarray], work: Path, device: str,
@@ -1649,7 +1770,8 @@ def summary(result: ChartResult) -> str:
     if result.stems is not None:
         lines.append(f"stems: {result.stems}")
     made = result.scratch is not None and result.scratch.is_dir()  # not made by a run without the guitar
-    scratch = f"; autochart's scratch folder {result.scratch}" if made else ""
+    whose = "autochart's" if result.engine == "fretformer2" else "the new engine's"
+    scratch = f"; {whose} scratch folder {result.scratch}" if made else ""
     lines.append(f"work folder: {result.work} ({cache.size_text(result.work_bytes)}{scratch})")
     total = sum(s.seconds for s in result.stages)
     lines.append("stages: " + ", ".join(f"{s.name} {s.seconds:.1f} s{' (cached)' if s.cached else ''}"
