@@ -222,6 +222,7 @@ input file ──ffmpeg (bundled), gapless──► mix: 44.1 kHz stereo float32
 | `sections.py` | allin1 segments, or an imported chart's sections, on measure starts: merged, split and named (§2.5). |
 | `separate.py` | `separate`: one Demucs pass on the decoded array (htdemucs_6s by default, htdemucs_ft for M2), weights at a pinned Hugging Face revision with every file's SHA-256 checked, `random` and torch seeded right before the call; device auto takes CUDA only when a CUDA kernel runs (`cuda_works`: `is_available()` is also true on a GPU the torch build has no kernels for), else the CPU (reported); CUDA out of memory retried on the CPU (reported); a float32 WAV stem cache keyed by the samples and settings, a hit only when every stem its `info.json` lists is there and reads (§2.2). Optional dependency `songcharter[separate]`. |
 | `engines/autochart.py` | Lead guitar by route B1 (§2.7, decided in §9 Q3): our job driver `eval/tools/autochart/ac_headless.cjs` runs autochart's engine once per seed, Expert only, behind a process boundary (no AGPL code is imported). `generate(install, audio, out, seeds)` writes one song folder per take (`seed_<seed>/`), reused when its `take.json`, written after the run, matches: the input's SHA-256, the seed, the sampling settings, the difficulty and the install (`engine/manifest.json`'s engineVersion and a SHA-256 over the engine's manifest and catalog, the models' manifest, onnxruntime-node's `package.json` and the driver), so an updated engine, model set or driver runs every take again; the takes share one engine work folder, so takes after the first pay only for the transcription. `find_install` names whatever is missing (node, the engine, the models, onnxruntime-node). |
+| `engines/fretformer3.py` | Guitar, bass and drums from Fretformer 3, autochart's newer engine, behind the same process boundary (§2.7, The new engine): `generate(install, audio, out, parts, scratch=...)` gives a chart a part and one beat list. Not wired in yet. |
 | `engines/adtof.py`, `engines/drumlanes.py` | The drums engine of §2.9 (Goal 2). `adtof.generate(mix, drums, out, settings)` runs ADTOF's Frame_RNN, our own PyTorch module and a separate component treated as BY-NC-SA, on the drum stem and on the mix. The weights come from xavriley/ADTOF-pytorch at commit 85c192e7, are checked against their SHA-256, are downloaded on first use to `models_dir()/adtof/` and are loaded with `weights_only=True`. drumlanes.py holds the fusion, the G3 hat gate, drummap2's lanes, the two-hands and shared-pad rules and the 2x kicks. The output is notes.chart (Expert only, 120 BPM at resolution 480), song.ini (pro_drums = True) and engine.json, cached by a key of the samples, the weights, the settings and the beat period used (beatgrid's tempo estimate of the mix unless `beat_s` is given, so a hit still estimates it: a few seconds). The activations are cached apart (`activations.npz`), so a change to the lane settings alone does not rerun the model. Optional dependency `songcharter[drums]`. |
 | `engines/bass.py` | The bass rule engine of §2.8: HFC onsets on the bass stem (delta 0.07), the leakage gate of §2.2 (stem within 30 dB of the mix from 50 ms before to 200 ms after the onset), `librosa.pyin` at 22.05 kHz (fmin 30, fmax 400, frame 2048, hop 220) in 30-s chunks, v1's `map_v2` lanes (identical to the prototype), sustains where the pitch track holds the note. `generate(mix, bass, out)` writes `notes.chart` (Expert bass on a constant 120 BPM map at resolution 480) and `engine.json`; the folder is reused when its key (samples, settings, rules and library versions) and chart match. Optional dependency `songcharter[bass]` (librosa). |
 | `engines/sections.py`, `engines/allin1_runner.py` | `find_sections(mix, stems, out, settings)`: `out/segments.json` (allin1 format: what `sections.read_allin1` and assemble's `"sections"` read) and `out/engine.json` (backend, why, versions, timings, key), cached by a key of the samples the backend read and every setting; a hit rewrites engine.json's why and settings for the call that hit. `backend="auto"`: allin1 when a Python with it is configured (`$SONGCHARTER_ALLIN1_PYTHON`, or this one) and its probe and run succeed, else the librosa fallback, with the reason recorded. allin1 runs as `allin1_runner.py` in that Python under its own import rules (user site and PYTHONPATH count), all-in-one-infer first, else allin1 1.x, fed our stems folded to its four, as int16 on stdin: no second separation, no stem files. Fold 0 on every device (`AUTO_MODEL`; a model asked for wins, the 8-fold `harmonix-all` among them; M6-10: before it CUDA ran the ensemble). The probe runs a CUDA kernel; with device auto, a failed CUDA run is redone on the CPU with the same model. Checkpoints from `taejunkim/allinone` @379e5fd0, SHA-256 checked. The fallback's `beats=` drops times outside the audio. allin1 failing with librosa absent is a `ToolError` that names both. The runner reports its own peak RSS (VmHWM on Linux, PeakWorkingSetSize on Windows), kept in engine.json. Optional dependency `songcharter[sections]` (librosa). |
@@ -1813,6 +1814,41 @@ to detect, from the guitar's pick noise, where our chart is too sparse, and to f
   0.304; that run read the 16-bit `input.wav` that `build_refs.sh` writes [inference], this one our float32
   decode).
 - **Engine B (rules)** is not built for Goal 1. It is the M5 fallback only if non-commercial weights are rejected. Even then it is not free of NC weights while it reads htdemucs_6s stems (§4.2).
+
+#### The new engine: Fretformer 3 (built; not the default, and not offered yet)
+`engines/fretformer3.py` [code] makes guitar and bass (drums run the same way) with the newer autochart app at commit
+ced7d2a. The fair test of 2026-12-24 chose it for guitar and bass; wiring it in is a later order. autochart.py, its driver and
+its folders are unchanged.
+- **How it runs:** Python writes the job file the engine's app would write and runs the engine's own command, once a part,
+  against one cache a song, so the second part and every other seed reuse the separation and the beats. The one line of
+  JavaScript of ours (`fretformer3_threads.cjs`, loaded before the engine) sets 3 threads a model: the engine has no
+  setting for it. Processor only so far; the device and the environment variables the engine reads are pinned.
+- **Where:** in the engine folder, the app in `src3/`, the models in `models3/`, the `node_modules` shared with today's
+  engine. `needed(parts)` is the one list of files, the 62 of the program that a run loads among them, so a lost one is
+  said before anything runs, with the install line as the way out [here: the real engine made all three parts from a folder
+  with only these of its 715]. The beat finder does not start on the processor without its two
+  graphics-card files, although it then loads their processor versions [here, the real engine].
+- **Settings:** `fretformer3_settings.json`, the fair test's. The engine puts its own default in for a value it does not
+  take, and another beat finder when one is not there, so its answer is compared with what was asked and a run that did
+  otherwise is refused. The app's seed 0 is the engine's 1.
+- **Beats:** the chart's own tempo map (its SyncTrack), one beat every Resolution ticks from tick 0, so the notes stand on
+  them exactly; timing.json's beat times, up to 2 ms from them on the six public songs [here], give only the downbeats, and
+  a downbeat is up to 20 ms from its beat there. They go into `beats.json`
+  (`beats`, `downbeats`, `source`). Parts with different SyncTracks never go into one chart: a kept one is made again on the
+  new beats, else the run stops.
+- **When it gives nothing:** a part without notes is left out with today's warning. A song without a beat stops with "Choose
+  "The one from 0.5" and chart it again" (told by the number of beats: on silence this engine says only that its
+  transcription failed [here]). Files missing, stopped from outside, too long, a full disk and any other failure each
+  stop with one thing to do. Nothing falls back to today's engine by itself.
+- **Kept:** each part's chart, timing.json and take.json, reused when the input, the part, the seed, the device, the threads,
+  the install and the part's model are the same and the files are undamaged. "The install" is a SHA-256 over the program's
+  code as it is on disk, its lists, the shared models' manifests, onnxruntime's version, our settings and our preload. The
+  engine's own version name can stay the same from one commit to the next, and an update can bring our new settings while the
+  old program stays. The engine's cache carries the install, the
+  device and the threads in its folder's name.
+- **Checked:** on the six public songs, guitar and bass, its charts are byte-identical to the fair test's own runner's (12 of
+  12; the engine's seed 1, processor, one boot), although that one read the original files with another ffmpeg and Node
+  [docs/reports/f3-engine.md].
 
 #### Engine A (B2) method, v1's design corrected
 1. **Model:** the HF `Dvaro/autochart-models` pack at `8a88855d…` (Fretformer 2, about 0.5 GB, SHA-256s matched). It is run by our Python driver, which follows only the pack's `manifest.json`. Keep a written record of that, because the prototype's author had cloned the AGPL repo (critique G13).

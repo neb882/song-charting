@@ -43,6 +43,7 @@ packages = ["songcharter", "songcharter.engines", "songcharter.ui"]
 
 [tool.setuptools.package-data]
 "songcharter.ui" = ["static/*.html", "static/*.js", "static/*.css"]   # the page (ui/server.py serves it)
+"songcharter.engines" = ["fretformer3_settings.json", "fretformer3_threads.cjs"]   # the new engine's (engines/fretformer3.py)
 
 [tool.uv]
 required-version = "==0.13.5"   # the installer's uv (packaging/linux/install.sh)
