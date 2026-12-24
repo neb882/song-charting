@@ -9,6 +9,12 @@ one chart runs at a time as a child process group (jobs.py). In WSL the Windows 
      update installed while the old server's window stayed open: its page would still say the update is out) is
      not reused: this stops with exit 2 (an InputError), saying to close the songcharter window first, and opens no
      page (M5-12). No request stops a server, and it may be running a chart: closing its window does (6. below).
+     **One server a home** (`HomeLock`): then it takes <home>/state/server.lock, an flock held until the process ends,
+     however it ends. That is what holds for two starts at the same moment and for one on another --port, which no
+     question over the network can: two servers on one home would run two charts and lose each other's queue. When
+     another start has it, its address is in the file, and it is asked for `ANSWER_S` (a busy PC answers late), then
+     its page opens as above; one that is stopping is waited for; one that never answers is an exit 2 that says to
+     close its window. /api/hello is never asked through a proxy.
   2. **Bind** to 127.0.0.1 on the first free port from 8765 (or --port's). Each start makes an instance token,
      secrets.token_hex(8), which /api/hello returns.
   3. **The Windows self-check** (WSL with interop): wsl.windows_curl("http://localhost:<port>/api/hello") must return
@@ -25,13 +31,15 @@ one chart runs at a time as a child process group (jobs.py). In WSL the Windows 
   4. **The browser**, unless --no-browser: in WSL wsl.open_url (explorer.exe), elsewhere webbrowser.open. The URL is
      printed in every case: http://localhost:<port>/ in WSL (what the self-check proved), http://127.0.0.1:<port>/
      elsewhere, or the fallback address.
-  5. **Logs** to $SONGCHARTER_HOME/logs/ui-<yyyyMMdd>.log (every request too) and to the console window. Uploads older
+  5. **Logs** to $SONGCHARTER_HOME/logs/ui-<yyyyMMdd>.log (every request too) and to the console window (`Terminal`:
+     a window that is paused, by Ctrl+S or by text selected in it, never holds the page up; its lines are left out).
+     Uploads older
      than 7 days go, but those the queue's waiting songs name (jobs.queued_uploads).
   6. **Stops** on SIGHUP or SIGTERM (the window closes) and Ctrl+C: a running job's tree is killed first, and its
      song goes back to waiting at the top of the queue (Queue.shutdown). A page that closes does not stop it. A
      server killed outright (SIGKILL, a crash) cannot: its chart runs on, and the next start stops it once its own
      port is bound, when chart.pid's server is gone (jobs.stop_orphan, by <home>/state/chart.pid; a second advisor's
-     finding 7, the re-review's R1).
+     finding 7, the re-review's R1). Until then a request that touches the queue waits (Queue.held).
 
 **The update notice** (M5-07): once the first page (index.html) has been served, never before (nothing on the
 startup path waits on the network, or asks it), a daemon thread runs updates.check once per server process: at most
@@ -49,7 +57,7 @@ Nothing is downloaded or installed; charting never waits for it.
   * Static files only from the package's ui/static/, by exact name (no path is ever joined from a request).
 
 **API:**
-  * GET /api/hello: {"app", "version", "token", "url"}.
+  * GET /api/hello: {"app", "version", "token", "url"} (null until it is bound), and "stopping" while it stops.
   * GET /api/status: the doctor summary ({"device", "gpu", "guitar_device", "guitar_reason", "notes", "ok", "source"}:
     $SONGCHARTER_HOME/doctor.json, else device.report(full=False) made once, at startup), the current job (no
     events), the defaults with threads_default, and `update`: {"version", "line", "url", "news"} once the update
@@ -65,6 +73,8 @@ Nothing is downloaded or installed; charting never waits for it.
     charts the guitar on the GPU, `quick` estimate.for_job's range with every option at its default (1 take),
     `best` with 4 takes (null off the GPU); `edited`: whether somebody changed files in the folder of the chart it
     would replace (jobs.edited_by_hand).
+    A file whose first 10 s do not decode (audio.head_seconds: damaged, or copy-protected) is a 415 in plain words, and
+    nothing of it is kept.
   * POST /api/upload/image (M4-11): a picture for the album art or the background, as the song is uploaded (the same
     guards, folder and pruning; upload.json's kind "image"). An extension not in art.EXTENSIONS: 415; over
     art.MAX_BYTES (20 MB): 413. It must decode as art.py's checks say (a JPEG, PNG or WebP within its pixel limit),
@@ -72,7 +82,8 @@ Nothing is downloaded or installed; charting never waits for it.
   * POST /api/jobs {"upload", "options"} (M8-10): the song added to the queue (jobs.Queue), which starts it at once
     when nothing charts and none waits: 202 {"job" (null when it waits), "entry", "state": "charting" or "waiting"};
     400 for bad options (Options.check()'s message, checked when it is added), an unknown upload, or lyrics in a
-    song that would wait (jobs.LYRICS_WAIT); 409 with jobs.QUEUE_MAX songs waiting. The options' `album_art` and `background` are image upload ids, which become the
+    song that would wait (jobs.LYRICS_WAIT); 409 with jobs.QUEUE_MAX songs waiting; 507 in plain words when the disk
+    is full, 500 for another disk error. The options' `album_art` and `background` are image upload ids, which become the
     images' paths here (an unknown one, or a song's: 400), so no path ever comes from the page. The job gets its
     estimate here (M7-10: estimate.for_job, from the upload's length, the options, and the doctor summary's device
     and guitar device); a bug in it is logged, and the chart starts without one.
@@ -90,15 +101,24 @@ Nothing is downloaded or installed; charting never waits for it.
     the page then follows the next song from its first event.
   * POST /api/jobs/current/cancel: 200 with the job's state after the cancel; 409 when no job runs.
   * The queue (M8-10, DESIGN.md 4.5): GET /api/queue (also /api/status's `queue`): {"paused" (null, "restart",
-    "you", "failures" or "disk", only while a song waits), "why" (the disk's), "restarted" (the songs that were
+    "you", "failures", "disk" or "problem", only while a song waits), "why" (the disk's), "restarted" (the songs that were
     waiting when songcharter closed), "run", "max", "entries" ({"id", "run", "name", "chart", "title",
     "artist" (the finished chart's own, from its result event; null for one an earlier build made), "state" (waiting,
     charting, ready, check_failed, not_finished, cancelled), "job", "estimate", "added", "started", "ended",
-    "error"}), "left" ({"low_s", "high_s", "songs"}: the whole queue's time left, or null), "version" (this
+    "error", "lyrics", "lyrics_lost", "gpu"}), "left" ({"low_s", "high_s", "songs"}: the whole queue's time left, or
+    null), "version" (this
     songcharter's: a page that a different version answers loads itself again)}. POST /api/queue/pause
     (after this song; 409 when none waits), /api/queue/carry-on, /api/queue/clear (every song but the charting
     one), /api/queue/remove {"entry"} (409 for the charting one or none): each answers the queue. A cancel ends the
     charting song only, and the next starts.
+  * **Try again**: POST /api/queue/retry {"entry", "device"?, "lyrics"?, "upload"?}: a song of the list that did not
+    finish or was cancelled, charted again in the row it has, with the options and the pictures the list keeps (a
+    job's snapshot does not say which pictures: jobs.Queue.retry); `device` "cpu" puts it on the CPU; `lyrics` as the
+    page's form gives them (the entry's `lyrics` says whether it had some: they are never kept). 202 {"job", "entry",
+    "state"} as POST /api/jobs, 409 for a song that charts, waits or is charted already (a double click makes one).
+    400 {"error", "drop": true, "name"} when the song file is no longer among the uploads: the page asks for it, and
+    sends its id as `upload`, which must be the same file's. An entry's `gpu` is true when its error was the GPU's
+    and the CPU is still to try.
   * **By job id** (M8-10): every route below on "current" also takes a job's id (/api/jobs/<yyyyMMdd-HHmmss[-n]>/...,
     JOB_PATH), for a finished song's Done screen once the next has started: the current job, or the queue's record
     of a finished one (jobs.Kept, from queue.json after a restart too), or, once the list has dropped it (Clear the
@@ -210,6 +230,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import http.client
 import ipaddress
 import json
 import math
@@ -240,10 +261,10 @@ from ..errors import InputError, ToolError
 from ..timed import DIFFICULTIES, INSTRUMENTS
 from . import estimate, feedback
 from . import home as default_home
-from .jobs import (CLOSING, LIBRARY_ID, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue, NotRunning, Queue,
-                   QueueFull, chart_folders, chart_id, chart_seed, edited_by_hand, entry_seed, find_chart,
-                   last_chart_is, library, parse_options,
-                   queued_uploads, read_chart, read_report, rechart, song_named, stop_orphan, upload_of, version_of)
+from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
+                   NotRunning, Queue, QueueFull, chart_folders, chart_id, chart_seed, edited_by_hand, entry_seed,
+                   find_chart, last_chart_is, library, parse_options, queued_uploads, read_chart,
+                   read_report, rechart, song_named, stop_orphan, upload_of, version_of)
 
 APP = "songcharter"
 PORTS = range(8765, 8785)          # 8765-8784
@@ -260,7 +281,16 @@ UPLOAD_DAYS = 7                    # uploads older than this go when the server 
 KEEPALIVE_S = 15.0
 END_WAIT_S = 10.0                  # after a closing event, the stream waits this long for the job's process to exit
 HELLO_TIMEOUT_S = 0.5
+# the server that holds the home's lock, asked by a second start: how long it may stay silent before it counts as hung,
+# and how long it may take to start or to stop (a chart's tree is killed first)
+ANSWER_S = 10.0
+SETTLE_S = 30.0
+SILENT = "songcharter is running but does not answer: close its window, then start it again"
 CHUNK = 1 << 20
+# the queue's own (POST /api/jobs, Try again, Chart it differently): the chart's log or its folder cannot be made
+NO_ROOM = "C: (or WSL's disk) is full: free some space on C:, then try again"
+NO_WRITE = ("songcharter could not write to its folder ({why}): C: may be full. Free some space on C:, then close "
+            "songcharter's window and start it again")
 DISK_FULL = "C: (or WSL's disk) is full: free some space on C:, then drop the song again"   # an upload's 507
 # a rating or spot that could not be saved (the gate advisor's 7: it showed "internal error: OSError ..." with a path)
 NOT_SAVED = {"full": "This was not saved: C: (or WSL's disk) is full. Free some space on C:, then try again.",
@@ -289,10 +319,61 @@ JOB_REF = re.compile(r"^(?:current|\d{8}-\d{6}(?:-\d{1,4})?)$")
 VERSIONS = ("state", "versions.json")   # <home>/state/versions.json: each song's last seed asked for (M8-14)
 
 
-def console_line(text: str) -> None:
+def console_line(text: str, fd: int = 1) -> None:
     """A line on the console (stdout), unbuffered: once the window has closed, a write raises at once (EIO) and
     nothing stays in a buffer for the interpreter's exit to fail on."""
-    os.write(1, (text + "\n").encode(sys.stdout.encoding or "utf-8", "replace"))
+    os.write(fd, (text + "\n").encode(sys.stdout.encoding or "utf-8", "replace"))
+
+
+class Terminal:
+    """The console window, when stdout is one: opened a second time, so that a line it does not take now (Ctrl+S, text
+    selected in it) is dropped instead of waited for, with every request behind it (the log file has the line). Not
+    O_NONBLOCK on stdout itself, whose open file the launcher shares. Ctrl+S is also switched off (the terminal's IXON)
+    until `close`."""
+
+    def __init__(self) -> None:
+        self.fd: int | None = None
+        self.paused_by_key = False   # IXON was on
+        try:
+            if os.isatty(1):
+                self.fd = os.open(os.ttyname(1), os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        except OSError:
+            return
+        self.paused_by_key = self._ixon(False)
+
+    def line(self, text: str) -> None:
+        assert self.fd is not None
+        try:
+            console_line(text, self.fd)
+        except BlockingIOError:   # paused, not gone
+            pass
+
+    def _ixon(self, on: bool) -> bool:
+        """IXON set to `on`; whether that changed it. Not from the background, where it would stop this process."""
+        if self.fd is None:
+            return False
+        try:
+            import termios
+        except ImportError:
+            return False
+        try:
+            if os.tcgetpgrp(self.fd) != os.getpgrp():
+                return False
+        except OSError:   # not this session's terminal: nothing stops us
+            pass
+        try:
+            mode = termios.tcgetattr(self.fd)
+            if bool(mode[0] & termios.IXON) == on:
+                return False
+            mode[0] = mode[0] | termios.IXON if on else mode[0] & ~termios.IXON
+            termios.tcsetattr(self.fd, termios.TCSANOW, mode)
+            return True
+        except (termios.error, OSError):   # the window has closed
+            return False
+
+    def close(self) -> None:
+        if self.paused_by_key:
+            self._ixon(True)
 
 
 class Log:
@@ -335,6 +416,7 @@ class App:
                  updates: Callable[[Callable[[str], None]], dict | None] | None = None,
                  cache_root: Path | None = None):
         self.home = Path(home)
+        self.stopping = False   # /api/hello says so: a start meanwhile waits for the end instead of opening this page
         self._cache_root = cache_root          # the charts' work folders: cache.cache_root() when None (M8-13)
         self.log = log or Log()
         self.jobs = jobs or Jobs(self.home, log=self.log)
@@ -764,7 +846,8 @@ class Handler(BaseHTTPRequestHandler):
     def _get(self, path: str) -> None:
         app = self.app
         if path == "/api/hello":
-            return self._json(200, {"app": APP, "version": __version__, "token": app.token, "url": app.url})
+            return self._json(200, {"app": APP, "version": __version__, "token": app.token, "url": app.url,
+                                    **({"stopping": True} if app.stopping else {})})
         if path == "/api/status":
             return self._json(200, app.status())
         if path == "/api/queue":
@@ -824,6 +907,8 @@ class Handler(BaseHTTPRequestHandler):
                                     "state": "charting" if job is not None else "waiting"})
         if path in QUEUE_POSTS:
             return self._queue(path)
+        if path == "/api/queue/retry":
+            return self._retry(self._read_json())
         m = JOB_PATH.match(path)
         if m and m[2] == "/cancel":   # by id (M8-10's review S-S1): only while that job is the running one
             self._drain()
@@ -870,11 +955,13 @@ class Handler(BaseHTTPRequestHandler):
         raise Refused(404, "not found")
 
     # --- the queue (M8-10)
-    def _add(self, upload: dict, options: Any, lyrics: Any = None, cached: bool = False) -> tuple[dict, Job | None]:
-        """A song into the queue (POST /api/jobs, and "Chart it differently"): the page's `options` checked, its
-        pictures' upload ids made into their paths for the check (the queue keeps the ids: none comes from the page),
-        its estimate (`cached`: its stages but the guitar's takes come from the cache, estimate.for_job), and the
-        lyrics (the options', else `lyrics`); Refused 400 or 409 as the module docstring says."""
+    def _add(self, upload: dict, options: Any, lyrics: Any = None, cached: bool = False,
+             retry: str | None = None) -> tuple[dict, Job | None]:
+        """A song into the queue (POST /api/jobs, and "Chart it differently"), or, with the list's entry `retry`, that
+        song again in its row (Try again): the page's `options` checked, its pictures' upload ids made into their paths
+        for the check (the queue keeps the ids: none comes from the page), its estimate (`cached`: its stages but the
+        guitar's takes come from the cache, estimate.for_job), and the lyrics (the options', else `lyrics`); Refused
+        400 or 409 as the module docstring says, 507 or 500 in plain words for a disk that is full or fails."""
         app = self.app
         given = dict(options) if isinstance(options, dict) else options   # the queue keeps the pictures' ids
         if isinstance(options, dict):   # the images' upload ids become their paths: none comes from the page
@@ -900,12 +987,21 @@ class Handler(BaseHTTPRequestHandler):
             app.log(f"estimate: internal error:\n{traceback.format_exc()}", console=False)
             est = None
         try:
+            if retry is not None:
+                return app.queue.retry(retry, given or {}, estimate=est, lyrics=opts.lyrics)
             return app.queue.add(upload, given or {}, estimate=est, lyrics=opts.lyrics)
+        except NotInQueue as e:
+            raise Refused(409, str(e)) from None
         except (JobRunning, QueueFull) as e:
             raise Refused(409, str(e) if isinstance(e, QueueFull) else f"a chart is running already (job {e})"
                           ) from None
         except InputError as e:
             raise Refused(400, str(e)) from None
+        except OSError as e:   # the disk: the person's to fix, not a bug (a full C: under WSL can read as EIO or EROFS)
+            app.log(f"{upload.get('name')} could not start: {e}")
+            full = e.errno == errno.ENOSPC
+            raise Refused(507 if full else 500, NO_ROOM if full else
+                          NO_WRITE.format(why=e.strerror or type(e).__name__)) from None
 
     # --- how it played, and "Chart it differently" (M8-14)
     def _library_chart(self, job) -> Path:
@@ -1061,6 +1157,36 @@ class Handler(BaseHTTPRequestHandler):
             name = m[2][:-len(".failed")] if m[2].endswith(".failed") else m[2]
             raise Refused(400, f"{name}'s folder is not there any more: it was moved or deleted")
         return chart
+
+    def _retry(self, body: dict) -> None:
+        """POST /api/queue/retry (the module docstring): a song that did not finish, or was cancelled, again."""
+        app = self.app
+        ref, given, on, lyrics = (body.get(k) for k in ("entry", "upload", "device", "lyrics"))
+        entry = next((e for e in app.queue.snapshot_entries() if e["id"] == ref), None)
+        if entry is None:
+            raise Refused(409, "That song is not in the list any more: drop it again.")
+        if entry["state"] in NOT_RETRIED:   # before its file is looked for: a second press, from another tab
+            raise Refused(409, NOT_RETRIED[entry["state"]])
+        if on not in (None, "cpu"):
+            raise Refused(400, f"device is cpu or not given, not {on!r}")
+        if lyrics is not None and not isinstance(lyrics, str):
+            raise Refused(400, "lyrics is text")
+        name, song = entry["upload"].get("name") or "the song", entry["upload"].get("id")
+        if given is not None and given != song:
+            raise Refused(400, f"That is not the song file of {name} (its sound is not the same): drop that file, or "
+                               "press Not now to chart this one as a new song.")
+        upload = read_upload(app.home, song)
+        if upload is None:   # the uploads go after 7 days: the page asks for the file again
+            return self._json(400, {"error": f"songcharter no longer has the song file of {name}: drop it again.",
+                                    "drop": True, "name": name})
+        options = {**entry["options"], **({"device": "cpu"} if on else {})}
+        for key, what in IMAGE_OPTIONS.items():   # it was there when the song was added
+            if options.get(key) is not None and read_upload(app.home, options[key], kind="image") is None:
+                raise Refused(400, f"songcharter no longer has the {what} you chose for {name}: drop the song again, "
+                                   "and choose the picture again.")
+        entry, job = self._add(upload, options, lyrics if lyrics and lyrics.strip() else None, retry=ref)
+        return self._json(202, {"job": job.id if job is not None else None, "entry": entry["id"],
+                                "state": "charting" if job is not None else "waiting"})
 
     def _queue(self, path: str) -> None:
         queue = self.app.queue
@@ -1361,10 +1487,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def _upload(self) -> dict:
         name, target, dest, n, key = self._receive(AUDIO, MAX_UPLOAD, "a song file songcharter takes")
-        from .. import pipeline   # numpy loads with it
+        from .. import audio, pipeline   # numpy loads with them
+        seconds = estimate.duration(dest)   # the progress screen's estimate (M7-10)
+        head = audio.head_seconds(dest)
+        if head is not None and (head == 0 or (head < 1 and (seconds or 0) > audio.HEAD_S)):   # [judgement: 1 s]
+            dest.unlink(missing_ok=True)
+            if not (target / "upload.json").is_file():
+                shutil.rmtree(target, ignore_errors=True)
+            self.app.log(f"upload refused: {name} ({n} bytes, {head:g} s of its first {audio.HEAD_S:g} decode)")
+            raise Refused(415, audio.unreadable(name))
         tags = pipeline.read_tags(dest)
         meta, origin = pipeline.song_metadata(Path(name), tags, {})   # the name as dropped, not its safe form
-        seconds = estimate.duration(dest)   # the progress screen's estimate (M7-10)
         self._keep(target, dest, {"id": target.name, "name": name, "file": dest.name, "bytes": n, "sha256": key,
                                   "metadata": meta, "origin": origin, "seconds": seconds, "uploaded": time.time()})
         self.app.log(f"upload {target.name}: {name} ({n} bytes" + (f", {seconds} s)" if seconds else ")"))
@@ -1593,14 +1726,92 @@ class Server(ThreadingHTTPServer):
 
 # ------------------------------------------------------------------------------------------------ startup
 
+# this machine's own address is never asked through a proxy (http_proxy set, no_proxy not: it hid the running server)
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def hello(port: int, host: str = "127.0.0.1", timeout: float = HELLO_TIMEOUT_S) -> dict | None:
     """What /api/hello answers on that port, when it is songcharter's, else None."""
     try:
-        with urllib.request.urlopen(f"http://{host}:{port}/api/hello", timeout=timeout) as r:
+        with _DIRECT.open(f"http://{host}:{port}/api/hello", timeout=timeout) as r:
             value = json.loads(r.read(4096).decode("utf-8"))
-    except (OSError, ValueError, urllib.error.URLError):
+    except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException):
         return None
     return value if isinstance(value, dict) and value.get("app") == APP else None
+
+
+class HomeLock:
+    """<home>/state/server.lock: held by the one server of that home until its process ends (an flock, which goes with
+    the process however it ends; a chart left running does not hold it, as Python's files close in a child). It
+    stops nothing else: the file can be deleted, with its folder, while it is held. The file says whose it is:
+    {"pid", "version", "url" (null until it is bound)}. A file system without flock has no lock, and the start goes
+    on."""
+
+    def __init__(self, home: Path):
+        self.path = Path(home) / "state" / "server.lock"
+        self.fd: int | None = None
+
+    def take(self) -> bool:
+        """Whether the home is this process's to serve; False while another holds it."""
+        try:
+            import fcntl
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o600)
+        except (ImportError, OSError):
+            return True
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            os.close(fd)
+            return not isinstance(e, BlockingIOError)
+        self.fd = fd
+        self.say(None)
+        return True
+
+    def say(self, url: str | None) -> None:
+        """Written in place: the lock is on this very file."""
+        if self.fd is None:
+            return
+        text = json.dumps({"pid": os.getpid(), "version": __version__, "url": url}) + "\n"
+        try:
+            os.ftruncate(self.fd, 0)
+            os.pwrite(self.fd, text.encode(), 0)
+        except OSError:   # a full disk: a second start is then told that this one does not answer
+            pass
+
+    def read(self) -> dict:
+        try:
+            record = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return record if isinstance(record, dict) else {}
+
+    def release(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+
+def running_here(lock: HomeLock) -> tuple[int, dict] | None:
+    """None once `lock` is this process's; else the port and the hello of the server that has it. One that is starting
+    or stopping is waited for up to SETTLE_S; an InputError (SILENT) when it stays silent for ANSWER_S."""
+    began = time.monotonic()
+    silent = None   # since when it has an address and does not answer there
+    while not lock.take():
+        now = time.monotonic()
+        url = lock.read().get("url")
+        try:
+            port = urlsplit(url).port if isinstance(url, str) else None
+        except ValueError:
+            port = None
+        got = hello(port, timeout=2.0) if port else None
+        if got is not None and not got.get("stopping"):
+            return port, got
+        silent = None if port is None or got is not None else silent or now
+        if now - began > SETTLE_S or (silent is not None and now - silent > ANSWER_S):
+            raise InputError(SILENT)
+        time.sleep(0.2)
+    return None
 
 
 def find_running(ports: Iterable[int]) -> tuple[int, dict] | None:
@@ -1791,7 +2002,11 @@ def _main(port: int | None, browser: bool, from_shortcut: bool, home: Path | Non
         return 2
     ports = [port] if port is not None else list(PORTS)
     in_wsl = wsl.is_wsl()
+    root = Path(home) if home is not None else default_home()
+    lock = HomeLock(root)
     running = find_running(ports)
+    if running is None or running[1].get("stopping") or not running[1].get("url"):   # none, or it stops or starts now
+        running = running_here(lock)
     if running is not None:
         url = running[1].get("url") or f"http://{'localhost' if in_wsl else '127.0.0.1'}:{running[0]}/"
         why = other_version(running[1].get("version"), url)
@@ -1801,13 +2016,23 @@ def _main(port: int | None, browser: bool, from_shortcut: bool, home: Path | Non
         if browser:
             open_browser(url, in_wsl)
         return 0
-    root = Path(home) if home is not None else default_home()
+    terminal = Terminal()
+    try:
+        return _run(root, lock, terminal, ports, browser, from_shortcut, in_wsl)
+    finally:
+        terminal.close()
+        lock.release()
+
+
+def _run(root: Path, lock: HomeLock, terminal: Terminal, ports: list[int], browser: bool, from_shortcut: bool,
+         in_wsl: bool) -> int:
+    """The home's one server, from its log to its end (Startup 2 to 6)."""
     try:
         (root / "logs").mkdir(parents=True, exist_ok=True)
     except OSError as e:
         print(f"songcharter: error: cannot write {root / 'logs'}: {e}", file=sys.stderr)
         return 2
-    log = Log(root / "logs" / f"ui-{time.strftime('%Y%m%d')}.log")
+    log = Log(root / "logs" / f"ui-{time.strftime('%Y%m%d')}.log", terminal.line if terminal.fd is not None else None)
     log(f"songcharter {__version__} ui: home {root}" + (", started from the Start-menu shortcut" if from_shortcut
                                                          else ""))
     gone = prune_uploads(root, keep=queued_uploads(root))
@@ -1821,17 +2046,19 @@ def _main(port: int | None, browser: bool, from_shortcut: bool, home: Path | Non
         return fallback_address(wsl.wslconfig().get("networking_mode"))
 
     try:
-        servers = bind(app, ports, check, fallback)
+        # a page left open since last time can ask for Carry on as soon as a port answers: that waits until the chart
+        # which a songcharter killed outright left running (jobs.py) is stopped, or two would run on one song. It is
+        # stopped only once the port is bound: a start that cannot bind (another songcharter it did not find holds
+        # the ports) never touches that one's chart (the v0.5.0 re-review's R1)
+        with app.queue.held():
+            servers = bind(app, ports, check, fallback)
+            stop_orphan(root, log)
     except NoPort as e:
         log(f"songcharter: error: {e}: close the program that uses them, or pass --port")
         return 2
     except Unreachable as e:
         log(unreachable(ports, str(e), log.path))
         return 2
-    # a chart a songcharter killed outright left running (jobs.py), only now: a start that cannot bind (another
-    # songcharter it did not find holds the ports) never touches that one's chart (the v0.5.0 re-review's R1); before
-    # any page can ask for Carry on
-    stop_orphan(root, log)
     stop = threading.Event()
 
     def on_signal(signum, frame) -> None:
@@ -1841,6 +2068,7 @@ def _main(port: int | None, browser: bool, from_shortcut: bool, home: Path | Non
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, on_signal)
     assert app.url is not None
+    lock.say(app.url)
     log(f"songcharter is at {app.url} (Ctrl+C or closing this window stops it)")
     if browser and not open_browser(app.url, in_wsl):
         log("no browser opened: open the address above")
@@ -1850,6 +2078,7 @@ def _main(port: int | None, browser: bool, from_shortcut: bool, home: Path | Non
     except KeyboardInterrupt:
         log("Ctrl+C: stopping")
     finally:
+        app.stopping = True
         try:
             app.queue.shutdown()   # the charting song goes back to waiting at the top of queue.json
         finally:

@@ -43,7 +43,7 @@ const state = { status: null, upload: null, job: null, stages: {}, offset: 0, ti
   listen: { parts: {}, job: null }, running: false, wake: null, remaining: null, asking: false,
   box: { items: [], at: 0 }, queue: null, queueKey: null, uploads: [], shown: null, note: "",
   charts: null, chartsKey: null, chartsOwn: false, again: null, feedbackRows: new Map(), feedbackDone: null,
-  chartRows: new Map(),
+  chartRows: new Map(), retries: new Map(), retold: null, retriedAt: 0,   // Try again's buttons, the line once it waits
   up: null, left: "", form: null, ready: null, said: null,   // the upload under way, the form's song, the foot's lines
   drafts: new Map(), listenAsk: 0, lookAsk: 0, polling: false, missed: 0, lost: false, serves: null,
   toldAt: 0, waits: null, folder: "" };   // `waits`: gone()'s line, `folder`: the Songs folder's box as filled in
@@ -95,10 +95,11 @@ function fieldInUse() {
   return el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || "") && el.type !== "file" && !el.readOnly ? el : null;
 }
 
-// a field of Your charts has the focus (a spot he is marking, lyrics he is pasting)
+// a field of Your charts, of Your songs or of Try again has the focus (a spot he is marking, lyrics he is pasting)
 function typing() {
-  const el = fieldInUse(), box = $("charts-box");
-  return !!el && typeof box.contains === "function" && box.contains(el);
+  const el = fieldInUse();
+  return !!el && ["charts-box", "queue-box", "retry-row"].map($).some((box) => typeof box.contains === "function" &&
+    box.contains(el));
 }
 
 // what loading the page again would lose, on any screen: the form, an upload, the song file "Chart it differently"
@@ -359,8 +360,10 @@ function upload(file, rest, got, failed) {
     let data = {};
     try { data = JSON.parse(xhr.responseText); } catch (e) { data = {}; }
     if (xhr.status === 200) up.got.push(data);
-    else if (xhr.status === 415) up.failed.push(`${who()}That is not a song file songcharter takes. ${data.error || ""}`);
-    else up.failed.push(`${who()}${data.error || `The upload failed (${xhr.status}).`}`);
+    else {   // the server's own words, which name the file when it is the file's fault
+      const said = data.error || `The upload failed (${xhr.status}).`;
+      up.failed.push(said.includes(file.name) ? said : who() + said);
+    }
     next();
   });
   xhr.addEventListener("error", () => { up.failed.push(`${who()}The upload failed: is songcharter still running?`); next(); });
@@ -1021,7 +1024,9 @@ function closing(ev) {
       outcome: ev.ok ? "ready" : "check_failed" };
   }
   if (ev.event === "error") {
-    return { title: "It did not finish", message: ev.message, summary: null,
+    // what to do; the engine's own lines after it, when there are some, in the fold
+    const [message, ...lines] = String(ev.message || "").split("\n\n");
+    return { title: "It did not finish", message, summary: lines.join("\n\n") || null,
       how: { at: ev.at, line: "Stopped after", open: true }, results: false, outcome: "not_finished" };
   }
   return { title: "Cancelled",
@@ -1047,6 +1052,7 @@ function closedNow(c, told) {
     if (!open && !told) readyLine(c, was);
   } else {
     state.shown = was || null;
+    renderRetry();
     tell(`${c.title}. ${String(c.message || "").split("\n", 1)[0]}`);
     // the results of the chart that ended, by its id: after a gap that spanned the whole next song, "current" is that
     // song's (the v0.5.0 review fixes, F2)
@@ -1128,11 +1134,13 @@ function showDone(title, message, summary, how) {
   text($("done-title"), title);
   text($("done-text"), message);
   text($("summary"), summary || "");
+  text($("summary-title"), how && how.open ? "What the engine said" : "What the build reported");
   $("summary-box").hidden = !summary;
   $("summary-box").open = !!(how && how.report);   // the engines' lines, for a look; open when the check failed
   labelAgain();
   if (adding()) return;   // under the form he is filling: in the list, with Look, until he leaves it
   $("done-screen").hidden = false;
+  renderRetry();
   toDone();
 }
 
@@ -1426,7 +1434,11 @@ function pausedText(q) {
   }
   if (q.paused === "you") return "Paused after this song: Carry on charts the rest.";
   if (q.paused === "failures") {
-    return "Two songs in a row did not finish, so the queue is paused: see why with Look. Carry on tries the rest.";
+    return "Two songs in a row did not finish, so the queue is paused: see why with Look. Try again charts that song " +
+      "now, then the rest; Carry on charts the rest without it.";
+  }
+  if (q.paused === "problem") {
+    return "songcharter had a problem starting the next song, so the queue is paused. Press Carry on.";
   }
   return q.why || "The queue is paused: Carry on goes on.";
 }
@@ -1521,9 +1533,12 @@ function queueRow(e) {
   const msg = make("span", "queue-msg small");
   msg.hidden = true;
   if (e.state === "ready" && e.job) actions.append(smallButton("Install", () => installFrom(e, msg), "small-button"));
+  const again = RETRIED.has(e.state) ? retryParts(e, "row") : null;
+  if (again) actions.append(...again.buttons);
   if (FINISHED.has(e.state) && e.job) actions.append(smallButton("Look", () => look(e.job)));
   if (e.state === "waiting") actions.append(smallButton("Remove", () => removeEntry(e)));
   li.append(actions, msg);
+  if (again) li.append(again.msg, again.panel);
   if (e.lyrics_lost) {   // the review's S-S2: pasted lyrics are never kept, so a restart lost them
     li.append(make("span", "queue-msg small warn-text", "Its pasted lyrics were not kept when songcharter closed: " +
       "add it again with its lyrics, or chart it without."));
@@ -1539,12 +1554,15 @@ function renderQueue() {
   if (key !== state.queueKey) {   // the rows made again only when a song changed (a click is not lost)
     if (state.queueKey != null) refreshCharts();   // a song that ended is a chart in the library (M8-13)
     state.queueKey = key;
+    const held = heldFocus();   // lyrics he is pasting for Try again: its panel goes into the row made again
+    for (const [k, r] of state.retries) if (!list.some((e) => retryKey(e, r.where) === k)) state.retries.delete(k);
     // the finished songs of earlier evenings, folded under this evening's
     const before = list.filter((e) => e.run !== q.run && FINISHED.has(e.state));
     $("queue-list").replaceChildren(...list.filter((e) => !before.includes(e)).map(queueRow));
     $("queue-earlier-list").replaceChildren(...before.map(queueRow));
     $("queue-earlier").hidden = !before.length;
     text($("queue-earlier-title"), `Earlier songs (${before.length})`);
+    giveFocus(held);
   }
   const paused = q && q.paused;
   $("queue-paused").hidden = !paused;
@@ -1561,6 +1579,108 @@ function renderQueue() {
   $("pause").hidden = !(charting && waiting > 0 && !paused);
   text($("queue-note"), state.note).hidden = !state.note;
   lockLyrics();
+  renderRetry();
+}
+
+// Try again (a cancelled song: Chart it again): a song that did not finish, charted again in the row it has, with the
+// options and pictures the server's list keeps. On its row and on its Done screen (`where`), each with its message
+// and, for a song that had lyrics (never kept), a panel that asks for them. "On the CPU" only after a failure that was
+// the GPU's (the entry's `gpu`). The parts stay the same elements while the song stays as it is.
+const RETRIED = new Set(["not_finished", "cancelled"]);
+
+function retryKey(e, where) { return `${where} ${JSON.stringify(e)}`; }
+
+function retryParts(e, where) {
+  const key = retryKey(e, where);
+  let r = state.retries.get(key);
+  if (r) return r;
+  r = { where, name: e.title || e.chart || e.name, busy: false, choices: [], msg: make("span", "queue-msg small"),
+    panel: make("div", "chart-again") };
+  r.msg.hidden = true;
+  const words = e.state === "cancelled" ? "Chart it again" : "Try again", small = where === "row" ? " small-button" : "";
+  r.buttons = [smallButton(words, () => offerRetry(e, r, {}), `retry${small}`)];
+  if (e.gpu) {
+    r.buttons.push(smallButton(`${words} on the CPU (slower)`, () => offerRetry(e, r, { device: "cpu" }),
+      `retry-cpu plain${small}`));
+  }
+  state.retries.set(key, r);
+  return r;
+}
+
+// the Done screen's own: for the song it shows, while the list holds it as not finished or cancelled
+function renderRetry() {
+  const box = $("retry-row");
+  const e = state.shown ? entries().find((x) => x.job === state.shown && RETRIED.has(x.state)) : null;
+  const r = e ? retryParts(e, "done") : null;
+  const told = !r && state.retold && state.retold.job === state.shown ? state.retold.line : null;
+  box.hidden = !r && !told;
+  const holds = r || told;
+  if (box.holds === holds) return;
+  box.holds = holds;
+  if (r) {
+    const row = make("p", "actions");
+    for (const b of r.buttons) row.append(b, " ");
+    box.replaceChildren(row, r.msg, r.panel);
+  } else {
+    box.replaceChildren(...(told ? [make("p", "small", told)] : []));
+  }
+}
+
+function offerRetry(e, r, o) {
+  if (!e.lyrics) return retry(e, r, o);
+  const area = make("textarea"), row = make("p", "actions");
+  area.rows = 6;
+  area.spellcheck = false;
+  if (r.area) area.value = r.area.value;   // the other button pressed since: what he pasted stays
+  r.area = area;
+  r.choices = [smallButton("Chart it", () => retry(e, r, { ...o, lyrics: area.value.trim() ? area.value : null }), "small-button"),
+    smallButton("Without lyrics", () => retry(e, r, o))];
+  row.append(r.choices[0], " ", r.choices[1]);
+  r.panel.replaceChildren(make("p", "small", "This song had lyrics. songcharter does not keep pasted lyrics: " +
+    (queueCharting() ? "paste them again once nothing is charting, or chart it without them." :
+      "paste them again to have them in the chart, or chart it without them.")), area, row);
+  if (typeof area.focus === "function") area.focus();
+  return null;
+}
+
+// one request at a time for a song (a double click makes one); the panel and the lyrics in it stay until the list has
+// taken the song. `o`: `device`, `lyrics`, `upload` (its file, dropped again), `msg` (where to say it: the row's own)
+async function retry(e, r, o) {
+  if (r.busy) return;
+  const msg = o.msg || r.msg, buttons = [...r.buttons, ...r.choices];
+  r.busy = true;
+  for (const b of buttons) b.disabled = true;
+  text(msg, "Adding it to the list…").hidden = false;
+  try {
+    const body = { entry: e.id };
+    for (const k of ["device", "lyrics", "upload"]) if (o[k]) body[k] = o[k];
+    const a = await api("POST", "/api/queue/retry", body);
+    if (a.status === 202) {
+      state.retriedAt = Date.now();
+      const line = "It waits in your songs below: it is charted in its turn.";
+      if (a.data.state === "waiting" && r.where === "done") state.retold = { job: e.job, line };
+      text(msg, a.data.state === "waiting" ? line : "It is charting now.");
+      r.panel.replaceChildren();
+      endAgain();
+      await refreshQueue();
+      if (a.data.job) attach(true);
+    } else if (a.status === 400 && a.data.drop && (adding() || state.up)) {   // what he is adding stays
+      text(msg, `songcharter no longer has the song file of ${a.data.name || r.name} and will ask you for it. First ` +
+        `chart the song you are adding, then press ${r.buttons[0].textContent} on this one.`);
+    } else if (a.status === 400 && a.data.drop) {
+      text(msg, a.data.error);
+      askForFile(e.id, { name: a.data.name || r.name, lyrics: o.lyrics,
+        retry: (upload) => retry(e, r, { ...o, upload, msg: $("drop-error") }) });
+    } else {
+      text(msg, a.data.error || `It could not be charted again (${a.status}).`);
+      if (a.status === 409) await refreshQueue();   // it charts, waits or is gone: the row says which
+    }
+  } catch (x) {
+    text(msg, "songcharter does not answer: is it still running?");
+  } finally {
+    r.busy = false;
+    for (const b of buttons) b.disabled = false;
+  }
 }
 
 async function queueAction(path, body) {
@@ -1570,7 +1690,10 @@ async function queueAction(path, body) {
   return r;
 }
 
-function removeEntry(e) { return queueAction("/api/queue/remove", { entry: e.id }); }
+// (a double click on Try again leaves its second press on whatever button the row has then)
+function removeEntry(e) {
+  return Date.now() < state.retriedAt + 600 ? null : queueAction("/api/queue/remove", { entry: e.id });
+}
 function pauseQueue() { return queueAction("/api/queue/pause"); }
 
 async function carryOn() {   // the form, when it is open, stays (`attach`)
@@ -2521,12 +2644,14 @@ async function chartAgain(ref, o) {
   }
 }
 
-// the drop screen asks for the song file again; the upload then goes to "Chart it differently", not to the options
+// the drop screen asks for the song file again; the upload then goes to "Chart it differently", or to Try again
+// (`o.retry`, called with its id), not to the options
 function askForFile(ref, o) {
   state.again = { ref, name: o.name, lyrics: o.lyrics || null };
   Object.defineProperty(state.again, "panel", { value: o.panel || null, enumerable: false });   // not in its JSON
-  text($("again-drop-text"), `To chart ${o.name} differently, drop its song file again: songcharter keeps a song ` +
-    "file for 7 days, and this chart's options are kept.");
+  Object.defineProperty(state.again, "retry", { value: o.retry || null, enumerable: false });
+  text($("again-drop-text"), `To chart ${o.name} ${o.retry ? "again" : "differently"}, drop its song file again: ` +
+    `songcharter keeps a song file for 7 days, and this ${o.retry ? "song" : "chart"}'s options are kept.`);
   $("again-drop").hidden = false;
   dropError("");
   goTo("drop-screen");
@@ -2541,6 +2666,7 @@ function endAgain() {
 function againDropped(got) {
   const want = state.again;
   if (got.length > 1) { dropError(`Drop only the song file of ${want.name}.`); return; }
+  if (want.retry) { want.retry(got[0].id); return; }
   chartAgain(want.ref, { name: want.name, lyrics: want.lyrics, upload: got[0].id, msg: $("drop-error"),
     panel: want.panel });
 }

@@ -107,6 +107,29 @@ def test_kill_after_the_leader_exited_by_itself_still_stops_what_it_left():
         tree.popen.stdout.close()
 
 
+@pytest.mark.skipif(not os.path.exists("/proc/self/stat"), reason="needs /proc (Linux)")
+def test_end_stops_what_the_leader_left_before_it_gives_the_number_back(monkeypatch):
+    """end() waits for the leader; what its group still runs is signalled while the leader is not reaped, so the
+    group's number cannot have been given to another program. A leader reaped, its group gone: no signal at all."""
+    said = []
+    real = os.killpg
+    monkeypatch.setattr(os, "killpg", lambda pgid, sig: (sig and said.append((sig, os.path.exists(f"/proc/{pgid}"))),
+                                                         real(pgid, sig))[1])
+    script = "import subprocess; p = subprocess.Popen(['sh', '-c', 'trap \"\" TERM; echo $$; sleep 60 & wait; sleep 60'])"
+    tree = proc.start([sys.executable, "-c", script], None, None, subprocess.PIPE, None)
+    try:
+        orphan = int(tree.stdout.readline())
+        assert tree.end(timeout=0.5) == 0 and tree.left and not tree.killed
+        assert not proc.alive(orphan) and said == [(15, True), (9, True)]
+        assert tree.end() == tree.kill() == 0 and tree.left and len(said) == 2
+    finally:
+        tree.popen.stdout.close()
+    done = proc.start(["true"])
+    assert done.wait(10) == 0 and done.kill() == 0 and len(said) == 2
+    clean = proc.start(["false"])
+    assert clean.end() == 1 and not clean.left and len(said) == 2
+
+
 def test_alive_counts_a_zombie_as_gone():
     p = subprocess.Popen([sys.executable, "-c", "pass"])
     deadline = time.monotonic() + 10

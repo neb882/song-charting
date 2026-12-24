@@ -40,15 +40,21 @@
   * **Cancel:** proc.Tree.kill() (SIGTERM to the group, SIGKILL after 5 s), then the state `cancelled`, then the
     `.<name>.*.partial` folders beside the output (assemble's staging) are deleted. The work folder's caches stay, so
     the same song charts faster next time.
+  * **Nothing left behind:** when a chart exits, whatever its group still runs is stopped before the job's end state
+    is set, so before the next song starts (proc.Tree.end, on a thread of its own: an engine that outlives its chart
+    may hold the pipe open, and the reader would wait for that). A chart whose closing event is out has `EXIT_S` to
+    exit; then its tree is killed too, and its outcome stays what the event says.
   * **An orphan** (a second advisor's finding 7): the chart runs in a session of its own, so a server killed outright
     (SIGKILL, a crash: no SIGTERM, SIGHUP or Ctrl+C to clean up) leaves it running under init, and Carry on after the
     restart would start a second chart on the same work folder. <home>/state/chart.pid names the running chart (its
     pid, which is its process group's, and its start time from /proc), its server (pid and start time) and where the
     chart it replaced went, once it has, written when it starts and removed when it ends; `stop_orphan`, at the
-    server's start once its port is bound, kills that group while its leader is still the process it names (a pid used again since is never touched) and its server
-    is gone (one this start did not find keeps its chart: the v0.5.0 re-review's R1). Chosen over a parent-death signal (prctl PR_SET_PDEATHSIG): that signal
-    follows the thread that started the child, and the server starts charts from request and queue threads that end
-    at once, so it would kill every chart within moments.
+    server's start once its port is bound, kills that group while its leader is still the process it names (a pid used
+    again since is never touched) and its server is gone (one this start did not find keeps its chart: the v0.5.0
+    re-review's R1). A leader that died before its engine leaves a group with no leader: that one is killed only when
+    a member carries this chart's job id in the environment it was started with (`JOB_ENV`). Chosen over a parent-death
+    signal (prctl PR_SET_PDEATHSIG): that signal follows the thread that started the child, and the server starts charts
+    from request and queue threads that end at once, so it would kill every chart within moments.
   * **Lyrics** (M4-06, from M4-10): the page's pasted text (`lyrics`, None when the box is empty or blank) goes only
     into the chart. The job writes it into a memory file (memfd, Linux), which the child gets as an open file and
     reads as `--lyrics=/dev/fd/<n>`: nothing on disk, and the command line, the log, the job's options (`lyrics`:
@@ -118,6 +124,8 @@ LIBRARY_NAME_MAX = 80   # the library folder's name: at most this many UTF-16 co
 OPTION_KEYS = (*META_FLAGS, "instruments", "levels", "solos", "takes", "device", "threads", "preview", "lyrics",
                *IMAGE_FLAGS, "stems", "one_audio", "seed", "name")
 TAIL_LINES = 8                     # the log's last lines in an error the job writes itself
+EXIT_S = 30.0                      # and then this long before it is killed: a hang at exit holds the whole list
+JOB_ENV = "SONGCHARTER_JOB"        # the job's id, in the environment of its chart and of all that chart starts
 END_WAIT_S = 10.0                  # how long a new job waits for one whose closing event is out to exit
 # an error the job writes itself (the child sent none) in plain words, for the queue's list (M8-10's review, P-F4;
 # the Done screen keeps the whole message, with the log's last lines)
@@ -191,9 +199,22 @@ def folder_name(raw: Any) -> str | None:
         return None
     if (not isinstance(raw, str) or not raw.strip() or raw != raw.strip() or raw in (".", "..") or raw.startswith(".")
             or any(c in raw for c in '/\\:') or any(ord(c) < 32 or ord(c) == 127 for c in raw)
-            or len(raw.encode("utf-8")) > 255 or VERSION_DIR.match(raw) or raw.endswith(FAILED)):
+            or not _writable(raw) or len(raw.encode("utf-8")) > 255 or VERSION_DIR.match(raw) or raw.endswith(FAILED)):
         raise InputError(f"name is a song folder's name, not {str(raw)[:90]!r}")
     return raw
+
+
+def _writable(value: Any) -> bool:
+    """Whether every text in a request's `value` can go into a file and onto a command line: UTF-8, with no NUL (a
+    half of a surrogate pair comes through JSON)."""
+    if isinstance(value, (list, tuple)):
+        return all(map(_writable, value))
+    if not isinstance(value, str):
+        return True
+    try:
+        return b"\0" not in value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
 
 
 def parse_options(raw: Any) -> ChartOptions:
@@ -207,6 +228,9 @@ def parse_options(raw: Any) -> ChartOptions:
     unknown = sorted(set(raw) - set(OPTION_KEYS))
     if unknown:
         raise InputError(f"unknown option(s): {', '.join(unknown)} (known: {', '.join(OPTION_KEYS)})")
+    for key, value in raw.items():
+        if key != "name" and not _writable(value):   # the option alone, never a lyric's words (`name`: folder_name)
+            raise InputError(f"{key} holds a character that songcharter cannot write down: delete it, or type it again")
     meta = {}
     for key in META_FLAGS:
         value = raw.get(key)
@@ -344,6 +368,27 @@ def proc_start(pid: int) -> str | None:
     return fields[19] if len(fields) > 19 else None
 
 
+def job_members(pgid: int, job: str) -> bool:
+    """Whether the process group `pgid` has a running member that job `job`'s chart started: in the session that chart
+    led (its number the group's own) and with the job's id in its environment (`JOB_ENV`). A group whose number was
+    given out again has none."""
+    mark = f"{JOB_ENV}={job}".encode()
+    try:
+        names = [n for n in os.listdir("/proc") if n.isdigit()]
+    except OSError:
+        return False
+    for name in names:
+        try:
+            stat = Path(f"/proc/{name}/stat").read_text(encoding="ascii", errors="replace")
+            state, _, group, session = stat.rpartition(")")[2].split()[:4]
+            if state != "Z" and group == session == str(pgid) and \
+                    mark in Path(f"/proc/{name}/environ").read_bytes().split(b"\0"):
+                return True
+        except (OSError, ValueError):   # gone meanwhile, or another user's
+            continue
+    return False
+
+
 def put_back(home: Path, event: Mapping[str, str], log: Callable[[str], None], finished: bool = False) -> Path | None:
     """A chart that ended without a result after its build took the earlier chart's place (its `earlier` event,
     `event`): the earlier one back where it was, and the new one away: into replaced/ (returned) when somebody has
@@ -403,14 +448,16 @@ def stop_orphan(home: Path, log: Callable[[str], None] | None = None,
     """At the server's start (server._main, once its port is bound): a chart that chart.pid names and that still
     runs, its leader the very process that was started (its start time the same), whose server (chart.pid's
     `server`, with its start time) is gone, was left by a server killed outright; its whole process group gets
-    SIGTERM, then SIGKILL after `timeout` s (the module docstring: an orphan). A server still running (one this start
+    SIGTERM, then SIGKILL after `timeout` s (the module docstring: an orphan). So does what is left of the group when
+    its leader has gone, once a member proves to be that chart's (`job_members`). A server still running (one this start
     did not find: slow to answer, or on another --port) keeps its chart and chart.pid (the v0.5.0 re-review's R1).
-    Otherwise the chart it was replacing goes back (chart.pid's `earlier`: `put_back`), and chart.pid goes. Returns the
-    pid stopped, else None."""
+    Otherwise the chart it was replacing goes back (chart.pid's `earlier`: `put_back`), and chart.pid goes, unless it
+    names another chart by then. Returns the pid stopped, else None."""
     log = log or (lambda text: None)
-    path = pid_path(home)
+    path, was = pid_path(home), None
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        was = path.read_bytes()
+        record = json.loads(was.decode("utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
@@ -421,8 +468,9 @@ def stop_orphan(home: Path, log: Callable[[str], None] | None = None,
             and proc_start(server) is not None and proc_start(server) == record.get("server_start")):
         return None   # its server is alive: not an orphan
     stopped, runs = None, False
-    if (isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 and isinstance(record.get("start"), str)
-            and proc.alive(pid) and proc_start(pid) == record["start"]):
+    named = isinstance(pid, int) and not isinstance(pid, bool) and pid > 1
+    if named and (isinstance(record.get("start"), str) and proc.alive(pid) and proc_start(pid) == record["start"]
+                  or isinstance(record.get("job"), str) and job_members(pid, record["job"])):
         try:
             os.killpg(pid, signal.SIGTERM)   # its pid is its group's: a session of its own (proc.start)
             deadline = time.monotonic() + timeout
@@ -443,7 +491,8 @@ def stop_orphan(home: Path, log: Callable[[str], None] | None = None,
     if not runs and isinstance(earlier, dict) and all(isinstance(earlier.get(k), str) for k in ("was", "folder")):
         put_back(Path(home), earlier, lambda text: log(f"job {record.get('job')}: {text}"))
     try:
-        path.unlink(missing_ok=True)
+        if was is None or path.read_bytes() == was:
+            path.unlink()
     except OSError:
         pass
     return stopped
@@ -526,16 +575,18 @@ class Job:
 
 class Jobs:
     """The server's one job at a time. `command` builds the child's command line (chart_command; tests stand in a
-    program of their own), `env` is its environment (default: the server's, with PYTHONUTF8=1)."""
+    program of their own), `env` is its environment (default: the server's; PYTHONUTF8=1 and
+    JOB_ENV are added)."""
 
     def __init__(self, home: Path, command: Callable[[Path, Path, ChartOptions, int | None], Sequence[str]] =
                  chart_command, env: Mapping[str, str] | None = None, log: Callable[[str], None] | None = None,
-                 kill_timeout: float = proc.KILL_TIMEOUT_S):
+                 kill_timeout: float = proc.KILL_TIMEOUT_S, exit_timeout: float = EXIT_S):
         self.home = Path(home)
         self.command = command
         self.env = env
         self.log = log or (lambda text: None)
         self.kill_timeout = kill_timeout
+        self.exit_timeout = exit_timeout
         self.current: Job | None = None
         self.on_end: Callable[[Job], None] | None = None   # the queue's (M8-10): called on a thread of its own
         self._lock = threading.Lock()
@@ -582,7 +633,7 @@ class Jobs:
                     cmd.append(f"--lyrics=/dev/fd/{fd}")
                 job_id, log = self._log_path()
                 job = Job(job_id, dict(upload), opts, cmd, out, log, estimate=dict(estimate) if estimate else None)
-                env = {**(os.environ if self.env is None else self.env), "PYTHONUTF8": "1"}
+                env = {**(os.environ if self.env is None else self.env), "PYTHONUTF8": "1", JOB_ENV: job_id}
                 out.parent.mkdir(parents=True, exist_ok=True)
                 with open(log, "w", encoding="utf-8") as f:
                     f.write(f"songcharter ui job {job_id}: {' '.join(cmd)}\n")
@@ -600,6 +651,8 @@ class Jobs:
                                           daemon=True)
             self.current = job
             job.reader.start()
+            threading.Thread(target=job.tree.end, args=(self.kill_timeout,), name=f"songcharter-end-{job_id}",
+                             daemon=True).start()
             self.log(f"job {job_id}: started on {upload.get('name') or song.name} (pid {job.tree.pid}), into {out}; "
                      f"log {log}")
             return job
@@ -608,6 +661,7 @@ class Jobs:
         """The child's lines into the log and the events, to its end; the end state always follows, even when the
         log cannot be written (a full disk: the lines are read on, so the child never blocks on a full pipe)."""
         assert job.tree is not None and job.tree.stdout is not None
+        hung: threading.Timer | None = None
         try:
             log = open(job.log, "a", encoding="utf-8", errors="replace")
         except OSError:
@@ -626,6 +680,10 @@ class Jobs:
                     job.add(event)
                     if event["event"] in ("earlier", "result"):
                         self._mark(job)
+                    if event["event"] in CLOSING and hung is None:
+                        hung = threading.Timer(self.exit_timeout, self._hung, args=(job,))
+                        hung.daemon = True
+                        hung.start()
                 elif line.strip():
                     job.tail = (job.tail + [line])[-TAIL_LINES:]
         finally:
@@ -634,7 +692,21 @@ class Jobs:
                     log.close()
                 except OSError:
                     pass
-            self._finish(job, job.tree.wait())
+            code = job.tree.end(self.kill_timeout)
+            if hung is not None:
+                hung.cancel()
+            if job.tree.left:
+                self.log(f"job {job.id}: the chart had exited ({code}) with a program of its own still running: "
+                         "stopped")
+            self._finish(job, code)
+
+    def _hung(self, job: Job) -> None:
+        """A chart whose closing event is out and that has not exited in `exit_timeout` s: its tree goes, and _read
+        ends the job as the event says."""
+        if job.state == "running" and job.tree is not None:
+            self.log(f"job {job.id}: its {job.events[-1]['event']} is out, but it did not exit in "
+                     f"{self.exit_timeout:g} s: stopped")
+            job.tree.kill(self.kill_timeout)
 
     def _mark(self, job: Job) -> None:
         """<home>/state/chart.pid for the chart that has just started (the module docstring: an orphan), and again
@@ -756,6 +828,11 @@ KEEP_FINISHED = 50        # finished songs kept in the list and queue.json, the 
 FAILURES_PAUSE = 2        # this many songs in a row that do not finish pause the queue (exit 2 is often the machine)
 STATES = ("waiting", "charting", "ready", "check_failed", "not_finished", "cancelled")
 FINISHED = STATES[2:]
+RETRIED = ("not_finished", "cancelled")   # the songs Try again takes (Queue.retry)
+# why it takes no other
+NOT_RETRIED = {"waiting": "This song waits in the list already: it is charted in its turn.",
+               "charting": "This song is charting now.", "ready": "This song is charted already.",
+               "check_failed": "This song is charted already: it did not pass its check."}
 LYRICS_WAIT = ("Lyrics only for a song that starts at once: songcharter keeps pasted lyrics only while it uses them. "
                "Chart this song without them, or add it once nothing is charting.")
 # a song added again while it waits or charts (the same upload and seed; the v0.5.0 review's install-01, M8-14): it
@@ -851,7 +928,11 @@ class Queue:
       * **Pause** ("you"): the charting song finishes and none starts until Carry on.
       * **Two songs in a row that do not finish** (exit 2 or 3, killed, or a song that cannot start) pause the queue
         ("failures"); a failed check (exit 1) is a finished chart, "check_failed".
+        A song file that cannot be charted (the error's kind "song") is not counted: the next song has its own.
       * **The disk** under device.MIN_FREE before a song: paused ("disk", with why).
+      * **A bug** while the next song starts: paused ("problem"), so the page says so and Carry on goes on; never a
+        list that stands still without a word.
+      * **Try again** (`retry`) on a song that did not finish or was cancelled: the same row, with its own options.
     """
 
     def __init__(self, jobs: Jobs, home: Path, prepare: Callable[[dict], tuple[Mapping, ChartOptions, str | None]],
@@ -863,7 +944,7 @@ class Queue:
         self.log = log or (lambda text: None)
         self._lock = threading.RLock()
         self.entries: list[dict] = []
-        self.paused: str | None = None   # restart, you, failures, disk; None: it goes on
+        self.paused: str | None = None   # restart, you, failures, disk, problem; None: it goes on
         self.why: str | None = None      # the disk's message
         self.restarted = 0               # the songs that were waiting when songcharter closed
         self.failures = 0                # songs in a row that did not finish
@@ -872,6 +953,11 @@ class Queue:
         self.dropped: dict[str, str] = {}   # a finished song's job id -> its chart's library id, once out of the list
         jobs.on_end = self._on_end
         self._load()
+
+    def held(self) -> threading.RLock:
+        """`with queue.held():` no song starts and no request changes or reads the list; each waits until it is over
+        (the server's start, while it stops a chart that a killed songcharter left)."""
+        return self._lock
 
     # --- queue.json
     def _load(self) -> None:
@@ -902,7 +988,7 @@ class Queue:
             tmp.write_text(json.dumps({"version": 1, "run": self.run, "entries": self.entries}, indent=1,
                                       ensure_ascii=False, default=str) + "\n", encoding="utf-8")
             os.replace(tmp, self.path)
-        except OSError as e:   # a full disk: the list goes on in memory
+        except (OSError, ValueError) as e:   # a full disk, or a text that cannot be written: it goes on in memory
             try:
                 tmp.unlink(missing_ok=True)
             except OSError:
@@ -975,7 +1061,8 @@ class Queue:
                 "added": e.get("added"),
                 "started": e.get("started"), "ended": e.get("ended"),
                 "error": str(message).split("\n", 1)[0].rstrip(":") if message else None,
-                "lyrics_lost": bool(e.get("lyrics_lost"))}
+                "lyrics": bool(e.get("lyrics")), "lyrics_lost": bool(e.get("lyrics_lost")),
+                "gpu": closing.get("kind") == "gpu" and e["options"].get("device") != "cpu"}
 
     def _left(self) -> dict | None:
         """The whole queue's time left: the waiting songs' ranges summed, with the charting song's time left (its
@@ -1015,27 +1102,13 @@ class Queue:
         one may be charted again; another seed is another version, M8-14); prepare's InputError, or JobRunning, for a
         song that cannot start at once (it is not kept). A chart whose result is out and whose process is still
         exiting is waited for first, as Jobs.start does."""
-        cur = self.jobs.current
-        if cur is not None and cur.state == "running":
-            with cur.cond:
-                closed = cur._closed()
-            if closed:
-                cur.wait_end(END_WAIT_S)
+        self._let_exit()
         with self._lock:
             self._settle()
-            seed = entry_seed(options)
-            same = next((e for e in self.entries if e["state"] in ("waiting", "charting")
-                         and e["upload"].get("id") == upload.get("id") and entry_seed(e["options"]) == seed), None)
-            if same is not None:
-                raise InputError(ALREADY["charting" if same["state"] == "charting" else
-                                         "paused" if self.paused is not None else "waiting"])
+            self._not_listed(upload, options)
             waiting = self._waiting()
             now = self._charting() is None and not waiting
-            if not now and lyrics is not None:
-                raise InputError(LYRICS_WAIT)
-            if len(waiting) >= QUEUE_MAX:
-                raise QueueFull(f"{QUEUE_MAX} song{' is' if QUEUE_MAX == 1 else 's are'} waiting already: add more "
-                                "once some are charted")
+            self._room(now, waiting, lyrics)
             if now:   # a new evening
                 self.run, self.failures, self.paused, self.why, self.restarted = self.run + 1, 0, None, None, 0
             entry = {"id": secrets.token_hex(6), "run": self.run,
@@ -1052,10 +1125,84 @@ class Queue:
                 except BaseException:
                     self.entries.remove(entry)
                     raise
-            self._trim()
-            self._save()
+            try:
+                self._trim()
+                self._save()
+            except BaseException:
+                if job is None:   # refused: it must not wait in the list all the same
+                    self.entries.remove(entry)
+                raise
             self.log(f"queue: {entry['upload'].get('name')} " + (f"started (job {job.id})" if job else
                                                                  f"waits ({len(self._waiting())} waiting)"))
+            return dict(entry), job
+
+    def _let_exit(self) -> None:
+        """A chart whose result is out and whose process is still exiting is waited for."""
+        cur = self.jobs.current
+        if cur is not None and cur.state == "running":
+            with cur.cond:
+                closed = cur._closed()
+            if closed:
+                cur.wait_end(END_WAIT_S)
+
+    def _not_listed(self, upload: Mapping[str, Any], options: Mapping[str, Any]) -> None:
+        """An InputError (ALREADY) when the same upload with the same seed waits or charts already."""
+        seed = entry_seed(options)
+        same = next((e for e in self.entries if e["state"] in ("waiting", "charting")
+                     and e["upload"].get("id") == upload.get("id") and entry_seed(e["options"]) == seed), None)
+        if same is not None:
+            raise InputError(ALREADY["charting" if same["state"] == "charting" else
+                                     "paused" if self.paused is not None else "waiting"])
+
+    @staticmethod
+    def _room(now: bool, waiting: Sequence[dict], lyrics: str | None) -> None:
+        """What a song that cannot start at once (`now` false) is refused for: lyrics, or a full list."""
+        if not now and lyrics is not None:
+            raise InputError(LYRICS_WAIT)
+        if not now and len(waiting) >= QUEUE_MAX:
+            raise QueueFull(f"{QUEUE_MAX} song{' is' if QUEUE_MAX == 1 else 's are'} waiting already: add more "
+                            "once some are charted")
+
+    def retry(self, entry_id: Any, options: Mapping[str, Any], estimate: Mapping[str, Any] | None = None,
+              lyrics: str | None = None) -> tuple[dict, Job | None]:
+        """Try again: a song of the list that did not finish or was cancelled (else NotInQueue) charted again with
+        `options` (its own: server.py's Handler._retry), in the row it has: (its entry, its job when it starts at once,
+        which it does with nothing charting, whatever the list is paused for). A list that failures or the disk had
+        paused goes on after it; one he paused, or a restart did, stays paused. While another song charts it waits in
+        its place, without `lyrics`, as in `add`. A second press finds the song charting or waiting, so it is
+        refused; a song that cannot start keeps its row as it was."""
+        self._let_exit()
+        with self._lock:
+            self._settle()
+            entry = self._find(entry_id)
+            if entry is None:
+                raise NotInQueue("That song is not in the list any more: drop it again.")
+            if entry["state"] not in RETRIED:
+                raise NotInQueue(NOT_RETRIED[entry["state"]])
+            self._not_listed(entry["upload"], options)
+            now = self._charting() is None
+            self._room(now, self._waiting(), lyrics)
+            low = self._low() if now and self.paused == "disk" else None
+            if low:
+                raise InputError(low)
+            before = dict(entry)
+            entry.update(state="waiting", run=self.run, options={k: v for k, v in options.items() if k != "lyrics"},
+                         estimate=dict(estimate) if estimate else None, lyrics=lyrics is not None, job=None,
+                         job_state=None, started=None, ended=None, closing=None)
+            entry.pop("lyrics_lost", None)
+            job = None
+            if now:
+                try:
+                    job = self._start(entry, lyrics)
+                except BaseException:
+                    entry.clear()
+                    entry.update(before)
+                    raise
+                self.failures = 0
+                if self.paused in ("failures", "disk", "problem"):
+                    self.paused, self.why = None, None
+            self._save()
+            self.log(f"queue: {entry['upload'].get('name')} again: " + (f"started (job {job.id})" if job else "waits"))
             return dict(entry), job
 
     def _start(self, entry: dict, lyrics: str | None = None) -> Job:
@@ -1097,6 +1244,7 @@ class Queue:
             self._drop([entry])
             if not self._waiting():
                 self.paused, self.why, self.restarted = None, None, 0
+            self._advance()   # a list that stands still for no reason goes on
             self._save()
 
     def clear(self) -> None:
@@ -1141,8 +1289,10 @@ class Queue:
             try:
                 self._settle()
                 self._advance()
-            except Exception as e:  # noqa: BLE001  a bug here must not stop the evening's log
+            except Exception as e:  # noqa: BLE001  a bug here must not leave a list that stands still
                 self.log(f"queue: internal error after job {job.id}: {type(e).__name__}: {e}")
+                if self._charting() is None and self._waiting() and self.paused is None:
+                    self.paused = "problem"
 
     def _settle(self) -> None:
         """The charting song's end recorded, once its job has ended (idempotent: the end's own thread or any request,
@@ -1174,10 +1324,18 @@ class Queue:
             self.failures = 0
         else:
             entry["state"] = "not_finished"
-            self.failures += 1
+            if (closing or {}).get("kind") != "song":   # an unreadable file says nothing about the next one
+                self.failures += 1
         self.log(f"queue: {entry['upload'].get('name')}: {entry['state']}")
         self._pause_on_failures()
         self._save()
+
+    def _low(self) -> str | None:
+        """`disk_low`, or None when the disk could not be measured: no pause for that."""
+        try:
+            return self.disk_low()
+        except Exception:  # noqa: BLE001
+            return None
 
     def _pause_on_failures(self) -> None:
         if self.failures >= FAILURES_PAUSE and self._waiting() and self.paused is None:
@@ -1193,10 +1351,7 @@ class Queue:
                 return
             if self.paused is not None:
                 return
-            try:
-                low = self.disk_low()
-            except Exception:  # noqa: BLE001  the disk not measured: no pause for it
-                low = None
+            low = self._low()
             if low:
                 self.paused, self.why = "disk", low
                 self.log(f"queue: paused: {low}")

@@ -3512,15 +3512,68 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     has replaced a chart, where that one went, from its start to its end, and the next start, once its port is bound,
     stops that group only while its leader is the process named (a pid used again is never touched) and its server is
     gone: a start that missed a live songcharter (slow to answer its hello, or on another --port) and cannot bind never
-    touches that one's chart (the re-review's R1). A parent-death signal (PR_SET_PDEATHSIG) was not used: it follows the
+    touches that one's chart (the re-review's R1). A chart
+    killed before its engine leaves a group without its leader, which that start check missed: it is stopped too, when
+    a member is in the session the chart led and has the chart's job id in its environment (`SONGCHARTER_JOB`), so a
+    number given out again is never signalled. A tab left open can ask for Carry on as soon as the port answers, while
+    that chart takes up to 5 s to die: every request that touches the list waits until it is gone (`Queue.held`), or a
+    second chart of the song would start beside it. A parent-death signal (PR_SET_PDEATHSIG) was not used: it follows the
     thread that started the child, and charts start from request and queue threads that end at once.
   - **Cancel** ends the charting song only, and the next starts; **Pause after this song** lets it finish and starts
     none; a waiting song has **Remove**; no reordering. **Two songs in a row that do not finish** (exit 2 or 3,
     killed, or one whose file is gone) pause the list, as exit 2 is often the machine; a failed check is a finished
-    chart. **The disk** is measured before each song the queue starts itself (`device.refresh_disk`), and under
+    chart, and a song file that cannot be read (below) says nothing about the machine: neither counts.
+    **The disk** is measured before each song the queue starts itself (`device.refresh_disk`), and under
     doctor's 6 GB the list pauses with "C: is nearly full ...": the cache keeps every work folder used in the last
     24 hours whatever its 5 GB budget, so an evening of 10 songs keeps about 7-12 GB (the rule for a queue's own
     finished songs is `cache.py`'s, a follow-up).
+  - **Nothing left behind** [code, tests]: a chart that the system killed (the memory killer takes one process, not the
+    group) left its engine running with its gigabytes, and the next song started beside it. Now what is left of the
+    group is stopped as the chart exits, before its end state is set, and before the chart itself is reaped, while its
+    number, the group's, cannot be another program's (`proc.Tree.end`). A chart whose result or error is out and that
+    never exits held the list for good: it gets 30 s, then its tree is killed, and the song keeps its result.
+  - **One server a home** [code, tests]: two starts at one moment (a double click on the shortcut), or one with another
+    --port, made two servers on one `queue.json`, two charts at once, and each lost the other's list. A server holds an
+    flock on `<home>/state/server.lock` until its process ends. A start that does not get it asks the address in the
+    file, for up to 10 s, and opens that page; one that is stopping is waited for; one that never answers is said:
+    "songcharter is running but does not answer: close its window, then start it again". The lock is the kernel's, so
+    a killed server leaves none, and nothing else looks at it, so uninstall and an update go on. The price: a server
+    that hangs now stops a second start until its window is closed. /api/hello no longer goes through a proxy that the
+    PC has set, which hid the running server.
+  - **A paused window** [code, a terminal of the test's own]: Ctrl+S, or text selected in the window, stopped the
+    server's next line, and with it the log's lock, every page request and the list. The lines go to the terminal by a
+    handle of its own that does not wait, and one the window does not take is left out (the log file has it); stdout
+    itself is shared with the launcher and stays as it was. Ctrl+S is also switched off while songcharter runs. Not
+    tried in Windows Terminal itself.
+  - **Try again** [code, tests]: a song that did not finish has it on its row and on its Done screen ("Chart it again"
+    after a Cancel). Before it, the only way was to drop the file again, with the title and every option typed again,
+    at the end of the list. `POST /api/queue/retry` takes the entry's id alone and reads its options and its uploads
+    from the queue's own record, so it works after a restart too, and the entry keeps its id and place: a second press
+    (a double click) finds it waiting or charting and is refused, so one retry is made. With nothing charting it
+    starts at once, whatever the pause, as he asked for this song. It lifts a pause that failures or a full disk made
+    (the disk measured again first), and the rest of the list follows; a pause of his own or a restart's stays. While
+    another song charts, it waits in its place. A pasted song text is deleted once its chart has read it, so a song
+    that had one asks for it again, or goes on without. "Try again on the CPU" is offered only when the closing event
+    says the graphics card failed (`kind: "gpu"`), never after a kill for memory, which the CPU would meet too. With
+    the song file gone (7 days, or deleted), the page asks for it and charts it with the old options; while the
+    form for another song is open, or its upload runs, that stays, and the row says to chart it first. A chart that
+    failed its check has no Try again: the same song and options make the same chart.
+  - **A song file that cannot be read** [here, ffmpeg 6.1.1, made-up files; code, tests] is refused at the drop, in
+    plain words ("... it may be damaged or copy-protected. Try another copy of it."): the server decodes the first 10 s
+    and measures the sound that comes out. An exit code does not tell: ffmpeg ends 0 on a FLAC whose sound is noise,
+    with nothing decoded, and ffmpeg 9 (the one a PC without its own gets) ends 69 on an M4A whose first 8 s are gone and
+    whose rest plays. MP3, FLAC, OGG and M4A files with a few damaged spots still gave 5 s or more of the 10, and
+    pass. A file damaged further in fails in the decode stage, whose errors carry `kind: "song"`; that song does not
+    count towards the pause, so two bad files no longer stop the three good ones behind them for the night. What
+    ffmpeg says of the PC itself (a disk error, no memory left, no permission, too many open files: `audio.pc_failed`)
+    is not the song's: the drop takes the file, and in the decode stage it keeps its own kind, and counts. Some files
+    with a damaged header read so too (of about 1,200 made for it, in two runs: 3 to 8 "no memory left", and with
+    ffmpeg 6.1.1 up to 14 "a disk error", all FLAC or AIFF): they are taken at the drop and fail in the chart. One
+    under 4 KB is never the PC's.
+  - **A disk that fails, and a bug** [code, tests]: a song that cannot start because the disk is full (507) or cannot be
+    written (500) says so in plain words, with what to do, instead of "internal error". A bug while the next song starts
+    pauses the list with "songcharter had a problem starting the next song", so Carry on is there to press; before, the
+    list stood still with nothing said. A title with half a character in it is refused when the song is added.
   - **Lyrics only for a song that starts at once** (refused beside the box, and by the server, for a song that would
     wait): they stay a memory file for the seconds before the child reads them, never hours. The lyrics rule
     (`docs/work-orders/M4-10-lyrics.md`) would let the app keep a waiting song's pasted text in `<home>/state/` until
