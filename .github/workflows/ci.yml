@@ -115,7 +115,7 @@ jobs:
       - name: Suite
         if: matrix.part == 'suite' && steps.scope.outputs.short != 'yes'
         run: |
-          "$CI_PY" -m pytest -q -p no:cacheprovider --basetemp="$RUNNER_TEMP/pt" -rs
+          "$CI_PY" -m pytest -q -p no:cacheprovider --basetemp="$RUNNER_TEMP/pt" -rs --durations=20
 
       - name: Hooks
         if: matrix.part == 'hooks' && steps.scope.outputs.short != 'yes'
