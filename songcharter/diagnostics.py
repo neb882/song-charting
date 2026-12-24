@@ -67,6 +67,10 @@ HEAD = 512
 AUDIO_EXTENSIONS = {".wav", ".mp3", ".ogg", ".flac", ".m4a", ".opus", ".aac", ".wma", ".aif", ".aiff"}
 MAGIC = {b"RIFF": "a RIFF header (WAV)", b"OggS": "an Ogg header", b"ID3": "an ID3 tag (MP3)",
          b"fLaC": "a FLAC header", b"\x1a\x45\xdf\xa3": "a Matroska header (WebM, MKA)"}
+# what the zip holds, for the person who sends it: the same sentence in the page's footer, the guide and the README, and
+# printed by `songcharter diagnostics` (tests/test_docs.py checks that the four agree)
+HOLDS = ("This file holds logs and settings, the names of the songs you charted lately or rated, your ratings and notes, "
+         "and the guitar notes around each spot you marked; no audio, no lyrics and no pictures.")
 NEVER_SUFFIXES = {".png": "a picture (PNG)", ".jpg": "a picture (JPEG)", ".jpeg": "a picture (JPEG)",
                   ".webp": "a picture (WebP)", ".chart": "a chart (notes.chart holds the lyrics)",
                   ".mid": "a chart (MIDI)"}
