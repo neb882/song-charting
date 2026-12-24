@@ -17,8 +17,8 @@
     built folder's report.json (pipeline.json's assemble.folder: the song folder or its .failed);
   * feedback.json (M8-14): every chart's rating and marked spots from the page (ui/feedback.py,
     <home>/state/feedback), each with its chart as it is now, its report.json's `pipeline` among it (the seeds,
-    takes, devices, fallbacks and engines), and with each spot the chart's Expert guitar notes from 10 s before it to
-    10 s after (`around`: numbers only, with the chart's resolution and tempo markers there; capped a spot and a
+    takes, devices, fallbacks and engines), and with each spot its instrument's Expert notes from 10 s before it to
+    10 s after (`around`: numbers and a drum's name only, with the chart's resolution and tempo markers there; capped a spot and a
     file), read from its notes.chart here, so a bad spot can be looked at where the chart cannot be made again (the
     gate advisor's 3: another GPU need not give the same takes); the chart named by its library id, no path. A
     spot's note is the player's own words, as he wrote them. Left out when no chart has a rating or a spot (the
@@ -73,7 +73,7 @@ MAGIC = {b"RIFF": "a RIFF header (WAV)", b"OggS": "an Ogg header", b"ID3": "an I
 # what the zip holds, for the person who sends it: the same sentence in the page's footer, the guide and the README, and
 # printed by `songcharter diagnostics` (tests/test_docs.py checks that the four agree)
 HOLDS = ("This file holds logs and settings, the names of the songs you charted lately or rated, your ratings and notes, "
-         "and the guitar notes around each spot you marked; no audio, no lyrics and no pictures.")
+         "and the chart's notes around each spot you marked; no audio, no lyrics and no pictures.")
 NEVER_SUFFIXES = {".png": "a picture (PNG)", ".jpg": "a picture (JPEG)", ".jpeg": "a picture (JPEG)",
                   ".webp": "a picture (WebP)", ".chart": "a chart (notes.chart holds the lyrics)",
                   ".mid": "a chart (MIDI)"}
@@ -332,9 +332,9 @@ def _feedback(home: Path) -> dict:
 
 # the manifest's closing line, by whether feedback.json went in (bundle's `fed`)
 FED_LINES = {
-    "whole": "feedback.json holds each chart's rating and marked spots, with the guitar's notes around each spot as "
-             "numbers (no word of the chart); a spot's note is the player's own words, as he wrote them.",
-    "short": "feedback.json holds each chart's rating and marked spots, without the guitar's notes around them: with "
+    "whole": "feedback.json holds each chart's rating and marked spots, with its instrument's notes around each spot, "
+             "never a word of the chart; a spot's note is the player's own words, as he wrote them.",
+    "short": "feedback.json holds each chart's rating and marked spots, without the notes around them: with "
              "them it would be over {mb}; a spot's note is the player's own words, as he wrote them.",
     "none": "The ratings and marked spots are not in this zip: feedback.json would be over {mb} even without the "
             "notes around the spots. They are kept in the state/feedback folder of songcharter's home (above).",
@@ -342,7 +342,7 @@ FED_LINES = {
 
 
 def without_notes(rated: dict) -> dict:
-    """feedback.json without the guitar's notes: each spot's `around` only says why (a file over MAX_BYTES)."""
+    """feedback.json without the notes around the spots: each spot's `around` only says why (a file over MAX_BYTES)."""
     why = {"why": f"left out: the file would be over {MAX_BYTES / 10 ** 6:g} MB"}
     return {**rated, "charts": [{**c, "spots": [{**x, "around": why} for x in c.get("spots") or []]}
                                 for c in rated.get("charts") or []]}

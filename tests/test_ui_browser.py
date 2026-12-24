@@ -23,6 +23,7 @@ import chrome
 import songcharter
 from songcharter import wsl
 from songcharter.audio import ffmpeg_exe
+from songcharter.ui import feedback, remembered
 from songcharter.ui import jobs as J
 from songcharter.ui import server as S
 
@@ -689,6 +690,187 @@ def test_a_spot_typed_in_your_charts_stays_when_the_last_song_ends(page):
     b.click("#mark")
     b.wait("document.querySelector('#mine .spots li')")
     assert b.js("state.drafts.size") == 0 and b.js("document.querySelector('#mine .spot-at').value") == ""
+
+
+def library(page, name, parts, old_spots=()):
+    """A finished chart of these instruments in Your charts, from another day: its row's box, as a selector."""
+    key = f"{len(list((page.home / 'library').glob('*'))) + 1:016x}"
+    folder = page.home / "library" / key / f"The Placeholders - {name}"
+    shutil.copytree(page.made.control / "Song", folder)
+    (folder / "song.ini").write_text(f"[song]\nname = {name}\nartist = The Placeholders\ncharter = songcharter\n",
+                                     encoding="utf-8")
+    (folder / "report.json").write_text(json.dumps({
+        "gate": {"ok": True}, "audio": {"duration": 24.0}, "config": {"parts": [{"instrument": p} for p in parts]}}))
+    if old_spots:   # as songcharter 0.5 saved them: no instrument
+        path = feedback.path_for(page.home, f"{key}:{folder.name}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"version": 1, "chart": f"{key}:{folder.name}", "rating": 2, "spots": [
+            {"id": f"{k:08x}", "at": at, "reasons": reasons, "note": note}
+            for k, (at, reasons, note) in enumerate(old_spots)], "notes_sha": feedback.notes_id(folder),
+            "updated": 1.0, "earlier": []}), encoding="utf-8")
+    return key
+
+
+def spot_box(b, name, as_id):
+    """The "How did it play?" of a chart in Your charts, opened, its element named `as_id`."""
+    b.js(f"""void ([...document.querySelectorAll("#charts-list > li")].find((li) => li.innerText.includes(
+         {json.dumps(name)})).querySelector(".feedback").id = {json.dumps(as_id)})""")
+    b.click(f"#{as_id} summary")
+    b.wait(f"document.querySelector('#{as_id} .spot-at')")
+
+
+def ticks(b, box, of):
+    """The words by the ticks of a spot form that can be seen, and those ticked."""
+    return b.js(f"""(() => {{ const l = [...document.querySelectorAll("{box} .spot-{of} label")]
+      .filter((x) => x.checkVisibility()); return [l.map((x) => x.innerText.trim()),
+      l.filter((x) => x.firstChild.checked).map((x) => x.innerText.trim())]; }})()""")
+
+
+def tick(b, box, words):
+    b.js("document.querySelectorAll('#ticked').forEach((x) => x.removeAttribute('id'))")
+    b.js(f"""void ([...document.querySelectorAll("{box} .spot-form label")].find((x) =>
+         x.innerText.trim() === {json.dumps(words)}).firstChild.id = "ticked")""")
+    b.click("#ticked")
+
+
+def mark(b, box):
+    b.js("document.querySelectorAll('#mark').forEach((x) => x.removeAttribute('id'))")
+    b.js(f"void ([...document.querySelectorAll('{box} button')].find((x) => x.innerText === 'Mark it').id = 'mark')")
+    b.click("#mark")
+
+
+COMMON = ["Missing notes", "Extra notes", "Off the beat", "Hard to read", "Great part"]
+DRUMS = ["Wrong drum or cymbal", "Missing notes", "Extra notes", "The pattern changes from bar to bar", "Off the beat",
+         "Hard to read", "Great part"]
+
+
+def test_a_spot_says_which_instrument(page):
+    """A chart of three instruments: the form asks which, says so when none is chosen, offers the drums their own
+    reasons and no chords, and lists the spot with its instrument; a reason that goes with the change of instrument
+    is not sent; a rating saved keeps the instrument chosen, whatever the last spot's was; the next chart's form
+    starts with the last one chosen. A chart of one instrument asks nothing. An older songcharter's spots read
+    "Instrument not said" (breaks: the radios missing; a hidden reason still ticked; the old spot called the
+    guitar's; the last spot's instrument taken over the one chosen, which sends a drum complaint as the guitar's)."""
+    for name, parts, old in (("Three Kites", ("guitar", "bass", "drums"), [(8, ["too_many_chords"], None)]),
+                             ("Two Kites", ("guitar", "drums"), ()), ("One Kite", ("drums",), [(5, ["great"], None)])):
+        library(page, name, parts, old)
+    b = page.open()
+    b.wait("state.charts && state.charts.length === 3")
+    spot_box(b, "Three Kites", "three")
+    assert b.text("#three .spots").startswith("0:08 Instrument not said: Too many chords")
+    assert ticks(b, "#three", "parts") == [["Guitar", "Bass", "Drums"], []]
+    assert ticks(b, "#three", "reasons") == [COMMON, []]   # until one is chosen: what can be said of all three
+    b.click("#three .spot-at")
+    b.type("0:12")
+    tick(b, "#three", "Great part")
+    mark(b, "#three")
+    assert b.text("#three .feedback-msg") == "Choose the instrument."
+    tick(b, "#three", "Guitar")
+    assert ticks(b, "#three", "reasons") == [["Too many chords", *COMMON], ["Great part"]]
+    tick(b, "#three", "Too many chords")
+    tick(b, "#three", "Drums")
+    assert ticks(b, "#three", "reasons") == [DRUMS, ["Great part"]]
+    tick(b, "#three", "Great part")   # taken back: the chords, hidden now, are not a reason any more
+    mark(b, "#three")
+    assert b.text("#three .feedback-msg") == "Tick at least one reason."
+    tick(b, "#three", "Wrong drum or cymbal")
+    remembered.keep_spot_part(page.home, "guitar")   # as a spot marked in another window: the rating's answer has it
+    b.js("void ([...document.querySelectorAll('#three button.rate')][3].id = 'four')")
+    b.click("#four")
+    b.wait("document.querySelector('#three summary').innerText.includes('4 of 5')")
+    assert ticks(b, "#three", "parts")[1] == ["Drums"]   # the form made again, what is typed in it kept
+    assert ticks(b, "#three", "reasons") == [DRUMS, ["Wrong drum or cymbal"]]
+    mark(b, "#three")
+    b.wait("document.querySelectorAll('#three .spots li').length === 2")
+    assert "0:12 Drums: Wrong drum or cymbal" in b.text("#three .spots")
+    assert ticks(b, "#three", "parts")[1] == ["Drums"] and ticks(b, "#three", "reasons") == [DRUMS, []]
+    spot_box(b, "Two Kites", "two")
+    assert ticks(b, "#two", "parts") == [["Guitar", "Drums"], ["Drums"]]
+    assert ticks(b, "#two", "reasons") == [DRUMS, []]
+    spot_box(b, "One Kite", "one")
+    assert ticks(b, "#one", "parts") == [[], []] and ticks(b, "#one", "reasons") == [DRUMS, []]
+    assert b.text("#one .spots").startswith("0:05 Great part")   # one instrument: nothing to say of which
+    assert "which instrument" in b.text("#three .spot-form") and "which instrument" not in b.text("#one .spot-form")
+    b.click("#one .spot-at")
+    b.type("0:20")
+    tick(b, "#one", "The pattern changes from bar to bar")
+    mark(b, "#one")
+    b.wait("document.querySelectorAll('#one .spots li').length === 2")
+    spots = [x for r in feedback.all_records(page.home) for x in r["spots"]]
+    assert sorted((x["at"], x["part"], x["reasons"]) for x in spots) == [
+        (5, None, ["great"]), (8, None, ["too_many_chords"]), (12, "drums", ["wrong_drum"]),
+        (20, "drums", ["pattern_changes"])]
+
+
+def ticked(b):
+    """The options form's habits, as they stand."""
+    return b.js("""(() => { const f = document.getElementById("options"), on = (n) => [...f.querySelectorAll(
+      `[name=${n}]`)].filter((x) => x.checked).map((x) => x.value);
+      return { instruments: on("instruments"), levels: on("levels"), how: on("how"), takes: f.elements.takes.value,
+        one_audio: f.elements.one_audio.checked, stems: f.elements.stems.checked }; })()""")
+
+
+FIRST_TIME = {"instruments": ["guitar", "bass", "drums"], "levels": ["expert"], "how": ["quick"], "takes": "",
+              "one_audio": False, "stems": False}
+
+
+def test_a_second_song_starts_as_last_time_and_says_so(page):
+    """Order 10's third "done when", in the browser: the first song's form has the defaults and no line; charted with
+    other options, the next song's form starts with them and says "As last time: ..." by the top "Chart it"; a change
+    makes it "Last time: ...", in its place; "Back to the defaults" puts every option back, leaves the song's title,
+    lyrics and picture, takes the line away and never lands on "Chart it"; charted so, the next form says nothing;
+    the device is not remembered (breaks: the form not filled in; the line missing, or said of a form he has
+    changed; the title or the picture lost; Best ticked with the takes left empty, which charts Quick)."""
+    b = page.open()
+    b.drag([page.song("Glass Harbour")])
+    b.wait("!document.getElementById('options-screen').hidden && state.up === null")
+    assert not b.shown("#last-time") and ticked(b) == FIRST_TIME
+    for css in ("[name=instruments][value=bass]", "[name=levels][value=hard]", "[name=one_audio]",
+                "[name=how][value=best]"):
+        b.click(f"#options {css}")
+    b.js("void (document.getElementById('options').elements.device.value = 'cpu')")
+    b.click("#chart-top")
+    page.charting()
+    b.drag([page.song("Moth Parade"), page.song("Slow Comet")])   # two together: one form
+    b.wait("!document.getElementById('options-screen').hidden && state.up === null")
+    line = "Guitar and Drums, Expert and Hard, one audio file, Best chart. Back to the defaults"
+    assert b.text("#last-time") == f"As last time: {line}"
+    last = {"instruments": ["guitar", "drums"], "levels": ["expert", "hard"], "how": ["best"], "takes": "4",
+            "one_audio": True, "stems": False}
+    assert ticked(b) == last and b.js("document.getElementById('options').elements.device.value") == "auto"
+    assert b.js("document.getElementById('last-time').getBoundingClientRect().bottom <= "
+                "document.getElementById('chart-top').getBoundingClientRect().top")
+    top = b.js("document.getElementById('song-box').getBoundingClientRect().top")
+    b.click("#options [name=instruments][value=bass]")
+    assert b.text("#last-time") == f"Last time: {line}"
+    assert b.js("document.getElementById('song-box').getBoundingClientRect().top") == top
+    b.click("#options [name=instruments][value=bass]")
+    assert b.text("#last-time") == f"As last time: {line}"
+    b.click("#other-song")
+    b.drag([page.song("Moth Parade")])
+    b.wait("!document.getElementById('options-screen').hidden && state.up === null && state.uploads.length === 1")
+    assert b.text("#last-time") == f"As last time: {line}"
+    b.js("""void ((f) => { f.title.value = "My Own Title"; f.lyrics.value = "zib zab"; f.device.value = "cpu"; })(
+         document.getElementById("options").elements)""")
+    b.js("""void document.createElement("canvas").toBlob((png) => { const d = new DataTransfer();
+         d.items.add(new File([png], "Made-Up Cover.png", { type: "image/png" }));
+         const file = document.getElementById("album_art-file");
+         file.files = d.files; file.dispatchEvent(new Event("change")); })""")
+    b.wait("state.images.album_art")
+    cover = b.js("state.images.album_art")
+    b.click("#to-defaults")
+    assert b.js("readOptions().album_art") == cover   # his picture is the song's, not a habit
+    assert ticked(b) == FIRST_TIME and not b.shown("#last-time")
+    assert b.js("((f) => [f.title.value, f.artist.value, f.lyrics.value, f.device.value])("
+                "document.getElementById('options').elements)") == ["My Own Title", "The Placeholders", "zib zab", "auto"]
+    assert b.js("document.activeElement.id") == "options-title"
+    assert b.text("#said") == "The options are back to the defaults."
+    b.js("void (document.getElementById('options').elements.lyrics.value = '')")
+    b.click("#chart-top")
+    page.charting()
+    b.drag([page.song("Tin Lanterns")])
+    b.wait("!document.getElementById('options-screen').hidden && state.up === null")
+    assert not b.shown("#last-time") and ticked(b) == FIRST_TIME
 
 
 def test_carry_on_keeps_the_form_he_is_filling(page):

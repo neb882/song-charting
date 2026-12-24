@@ -3748,14 +3748,42 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     Clone Hero already, from an earlier chart. Replace the older chart?" and replaced it; Look showed the chart's
     Done screen with its preview, flags, Listen and stems; no horizontal scroll at 700 px. The one console line was
     Chromium's own for the 409 the replace question rests on; no script error.
+- **The page remembers your choices** (audit order 10) [code]: every song's form began again from the defaults, so who
+  charts only drums, say, ticked the same boxes for each song.
+  - **What** (`ui/remembered.py`): `CHOICES`, one line each: the instruments, the levels, one audio file, the stems,
+    Quick or Best. One more habit is one more line there and a field of that name in the form (a test compares the
+    two). Only habits: never the device (a CPU tried once after a failure would make every later song slow, with no
+    sign why), nor what is one song's: its title, lyrics, pictures, the names of its solo sections.
+  - **Where:** `<home>/state/choices.json`, on the server: the page's port can change from one start to the next, and a
+    browser keeps its storage by the address. It holds the last spot's instrument too. Written once the queue has
+    taken a song; read with each upload, whose answer carries `last` (the values, the defaults and the line's words).
+  - **On the page:** by the top "Chart it", "As last time: Guitar and Drums, Best chart. Back to the defaults", only
+    when last time's choices are not the defaults; once one is changed it reads "Last time: ...". "Back to the
+    defaults" puts every option back and leaves the song's title, lyrics and pictures. Songs dropped together share
+    one form, as before.
+  - **What is no longer offered** falls back to the default, never an error: a value this version does not know, a
+    damaged file, Best on a PC whose guitar charts on the CPU (which leaves the Best kept, for when the card is back).
+    Best with instruments that leave the guitar out starts as Quick too: it is more guitar takes, and is refused there.
+  - **A song file charted before** gets the title and artist of its last chart in the library back in the form, when
+    they are not what songcharter makes of the file by itself (`server.corrected`): a title you corrected once.
+    Renaming the file corrects it too: upload.json keeps every name the file was dropped under (`names`), and a title
+    that came from one of them is not a correction. An upload no song has used for 7 days is pruned, its names with it.
 - **How it played, and Chart it differently** (M8-14, the owner's approval of 2026-11-09 after two advisors found the
   project's success measure, whether the friend enjoys playing the charts, resting on one sentence of his) [code]:
   - **How did it play?** On the Done screen of a chart that passed and under each such chart in Your charts, one
     folded line ("How did it play?", with the rating and the spots once there are some) that opens to 1 to 5 (the one
     pressed, pressed again, takes it back) and "Mark a spot": a time as Clone Hero shows it (m:ss, the song with its
-    lead-in), one or more reasons (too many chords, missing notes, extra notes, off the beat, hard to read, great
-    part: praise is data too) and a short note (at most 300 characters), as many spots as he likes (50 a chart).
+    lead-in), the instrument, one or more reasons (too many chords, missing notes, extra notes, off the beat, hard to
+    read, great part: praise is data too) and a short note (at most 300 characters), as many spots as he likes (50 a chart).
     Each change is saved at once.
+  - **A spot says which instrument** (audit order 10) [code]: the form asked for none, so a drummer's spot was a time
+    with no instrument, sent with the guitar's notes around it. Now each spot has a `part`, one of the instruments that have notes in the chart (`feedback.chart_parts`, from report.json): the only
+    one is taken without asking; of several he must choose (the last one chosen is ticked, `remembered.spot_part`). A
+    part missing where the chart has several, or one it has not, is a 400, never dropped. Drums have two reasons of
+    their own ("Wrong drum or cymbal", "The pattern changes from bar to bar") and no "Too many chords"
+    (`feedback.ONLY`); the page shows those of the instrument chosen, and the server refuses the others. A spot saved
+    before this reads part null, "Instrument not said" on the page of a chart with several and "not said" in the zip:
+    it is never taken for the guitar's.
   - **Where it is kept** (`ui/feedback.py`): `<home>/state/feedback/<24 hex>.json`, the hex the SHA-256 of the
     chart's library id (no song's name in a file's name), with the id inside; never in the song folder, which Install
     copies into Clone Hero. Written whole through a temporary file; a restart reads it; a new version is a new chart
@@ -3775,9 +3803,9 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     review's F1: None made the record no chart's, and the next chart took its rating as its own).
   - **The routes** (behind `/api/jobs`' guards: Host; Origin and `X-Songcharter` on the POST): `GET` and
     `POST /api/jobs/<id>/feedback`, the id a job's, "current" or a chart's (the chart its result names, found in the
-    library: never a path). One change a POST: `{"rating": 1-5 or null}`, `{"add": {"at", "reasons", "note"}}` or
-    `{"remove": <spot id>}`; each checked (the rating 1 to 5; a time m:ss and not after the song's end, from
-    report.json's audio and lead-in; reasons from the list, at least one; the note text of at most 300 characters,
+    library: never a path). One change a POST: `{"rating": 1-5 or null}`, `{"add": {"at", "part", "reasons", "note"}}`
+    or `{"remove": <spot id>}`; each checked (the rating 1 to 5; a time m:ss and not after the song's end, from
+    report.json's audio and lead-in; the part one of the chart's; reasons from the list and said of that part, at least one; the note text of at most 300 characters,
     kept as written), else 400 with why in plain words. `GET /api/library` carries each chart's `rating` and `spots`.
     A change that cannot be saved is said plainly, with no path, and logged (v0.5.0 gate's advisor, finding 7: a full
     disk showed "internal error: OSError ..." with the state folder's path): 507 "This was not saved: C: (or WSL's
@@ -3792,8 +3820,10 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
   - **The notes around a spot** (v0.5.0 gate's advisor, finding 3): the zip refuses notes.chart (it holds the
     lyrics), and the owner's GPU need not chart the friend's chart again (M8-02: 8 of 23 takes identical across
     devices), so a spot alone was a time with nothing to look at. Each spot of the chart rated (its notes_sha the one
-    there now) carries `around`: the Expert guitar's notes from 10 s before it to 10 s after, as numbers only
-    (`{"s", "tick", "frets", "open", "kind": "strum" | "hopo" | "tap", "sustain"}` in ticks), read from the folder's
+    there now) carries `around`: its instrument's Expert notes from 10 s before it to 10 s after, as numbers
+    (guitar and bass `{"s", "tick", "frets", "open", "kind": "strum" | "hopo" | "tap", "sustain"}` in ticks; a drum hit
+    `{"s", "tick", "pad": "kick" | "red" | "yellow" | "blue" | "green", "cymbal", "double_kick"}`), with whose they are
+    (`part`: for a spot that did not say, the guitar's as before, or the chart's only instrument's), read from the folder's
     notes.chart with the project's importer as Clone Hero plays it (`importers.read_chart` with the song.ini's
     settings; ticks from its tempo map), with the chart's resolution and the tempo markers there (the one in force at
     the window's start first). The seconds are the chart's from tick 0, which are song.ogg's with the lead-in in it
@@ -3801,7 +3831,7 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     word of the chart (not its [Events]: lyrics, sections; not its names). At most 400 notes a spot (the nearest) and
     10,000 in the file [judgement: 20 notes a second for 20 s; about 200 bytes a note as written, so about 2 MB of
     the zip's 5 MB a file], `left_out` and `why` saying what was left out; a chart that does not read, one with no
-    Expert guitar, or spots of another notes.chart than the one there: `why` alone. A feedback.json still over the
+    Expert notes of that instrument, or spots of another notes.chart than the one there: `why` alone. A feedback.json still over the
     zip's 5 MB (many charts with long notes and earlier charts' spots) goes in without the notes, each `around`
     saying why, and the manifest says so; still over, it stays out, and the manifest says the ratings are kept in
     songcharter's state/feedback folder (the gate review's F2: the whole file, every rating, was left out, and the

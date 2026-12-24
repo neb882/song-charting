@@ -496,7 +496,7 @@ def test_uploads(served, monkeypatch):
     status, body = upload(ctx, data, "C:\\Music\\Jörg's Söng: 1/2.WAV")
     key = hashlib.sha256(data).hexdigest()
     assert status == 200, body
-    assert set(body) == {"id", "name", "bytes", "tags", "origin", "seconds", "choices", "edited"}
+    assert set(body) == {"id", "name", "bytes", "tags", "origin", "seconds", "choices", "last", "edited"}
     assert body["id"] == key[:16] and body["edited"] is False
     assert body["bytes"] == len(data) and body["name"] == "2.WAV"   # a path in the name: only its last part
     folder = ctx.home / "uploads" / key[:16]

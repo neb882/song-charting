@@ -204,6 +204,8 @@ a.button { color: var(--on-accent); text-decoration: none; }
 #choice-box .actions { margin-top: 0.25rem; }
 #choice label.check { display: block; margin: 0.3rem 0; }
 #choice-cpu { margin: 0 0 0.25rem; }
+#last-time { margin: 0 0 0.25rem; }
+#last-time button { margin-left: 0.3rem; }
 details.fold { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 0.75rem; padding: 0.4rem 0.9rem; }
 details.fold > summary { cursor: pointer; font-weight: 600; }
 details.fold > fieldset { border: 0; padding: 0; margin: 0.4rem 0 0.2rem; }
@@ -285,8 +287,8 @@ button.rate { min-width: 2.2rem; }
 }
 .spot-form .spot-at { width: 5.5rem; }
 .spot-form .spot-note-input { width: 100%; max-width: 28rem; display: block; }
-.spot-reasons { display: block; margin: 0.1rem 0 0.2rem; }
-.spot-reasons label.check { margin-right: 0.9rem; }
+.spot-parts, .spot-reasons { display: block; margin: 0.1rem 0 0.2rem; }
+.spot-parts label.check, .spot-reasons label.check { margin-right: 0.9rem; }
 #retry-row { margin: 0.5rem 0 1rem; }
 #retry-row .actions { margin: 0; }
 .chart-again:empty { display: none; }
