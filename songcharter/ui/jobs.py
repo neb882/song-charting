@@ -23,6 +23,11 @@
     folder's 40 (cache.NAME_MAX, for autochart's deep cache paths). Installed, its deepest path on the Windows side
     is clonehero.py's copy, C:\\Users\\<profile>\\Documents\\Clone Hero\\Songs\\.<name>.songcharter-<8 hex>.tmp\\
     background.jpg: 178 characters with a 20-character profile, 187 with OneDrive's Documents, under Windows' 259.
+  * **The chart that was there** (`--keep-earlier=<home>/replaced`): a plain chart again goes into the first one's
+    folder, and the build moves the earlier chart, whole, to <home>/replaced/<stamp>/<its name> when the new one
+    takes its place (assemble._swap), never before, unless nobody touched it (assemble.as_built) and its files are
+    the same. A chart that ends without a result after that (a cancel during the preview, a crash) puts it back
+    (`put_back`), and so does the next start of a songcharter killed then (`stop_orphan`).
   * **Reading the child:** its stderr, with its stdout merged in (one ordered stream, and no pipe left unread), line
     by line (UTF-8, errors="replace"). Every line goes to <home>/logs/job-<yyyyMMdd-HHmmss>.log; each
     `@@songcharter <json>` line is an event, kept with "at" (the server's clock when it was read: the page's ticking
@@ -38,9 +43,9 @@
   * **An orphan** (a second advisor's finding 7): the chart runs in a session of its own, so a server killed outright
     (SIGKILL, a crash: no SIGTERM, SIGHUP or Ctrl+C to clean up) leaves it running under init, and Carry on after the
     restart would start a second chart on the same work folder. <home>/state/chart.pid names the running chart (its
-    pid, which is its process group's, and its start time from /proc) and its server (pid and start time), written
-    when it starts and removed when it ends; `stop_orphan`, at the server's start once its port is bound, kills that
-    group while its leader is still the process it names (a pid used again since is never touched) and its server
+    pid, which is its process group's, and its start time from /proc), its server (pid and start time) and where the
+    chart it replaced went, once it has, written when it starts and removed when it ends; `stop_orphan`, at the
+    server's start once its port is bound, kills that group while its leader is still the process it names (a pid used again since is never touched) and its server
     is gone (one this start did not find keeps its chart: the v0.5.0 re-review's R1). Chosen over a parent-death signal (prctl PR_SET_PDEATHSIG): that signal
     follows the thread that started the child, and the server starts charts from request and queue threads that end
     at once, so it would kill every chart within moments.
@@ -100,6 +105,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from .. import cache, device, proc
+from ..clonehero import REPLACED
 from ..errors import InputError
 from . import estimate as estimates
 from ..timed import DIFFICULTIES, INSTRUMENTS
@@ -118,6 +124,9 @@ END_WAIT_S = 10.0                  # how long a new job waits for one whose clos
 PLAIN_MEMORY = "Stopped: the PC ran short of memory, perhaps (Look shows the details)"
 PLAIN_STOPPED = "Stopped by the system (Look shows the details)"
 PLAIN_SILENT = "It stopped without saying why (Look shows the details)"
+# after a crash once the new chart was in place (put_back)
+KEPT_NEW = ("The new chart was already made: it is kept in songcharter's replaced folder, and the chart you had is back "
+            "in its place.")
 
 
 class JobRunning(Exception):
@@ -312,6 +321,14 @@ def _stamp() -> str:
     return time.strftime("%Y%m%d-%H%M%S")
 
 
+def _rmdir(folder: Path) -> None:
+    """Delete `folder` when it is empty."""
+    try:
+        folder.rmdir()
+    except OSError:
+        pass
+
+
 def pid_path(home: Path) -> Path:
     return Path(home) / "state" / "chart.pid"
 
@@ -327,6 +344,60 @@ def proc_start(pid: int) -> str | None:
     return fields[19] if len(fields) > 19 else None
 
 
+def put_back(home: Path, event: Mapping[str, str], log: Callable[[str], None], finished: bool = False) -> Path | None:
+    """A chart that ended without a result after its build took the earlier chart's place (its `earlier` event,
+    `event`): the earlier one back where it was, and the new one away: into replaced/ (returned) when somebody has
+    touched it since (assemble.as_built) or when it is to be kept (`finished`), else deleted. When a rename fails, both
+    stay as they are. The song's work folder then holds the new chart's preview, so it stops claiming a chart."""
+    from ..assemble import as_built, keep_folder   # numpy loads with it
+    was, kept = Path(event["was"]), Path(event["folder"])
+    aside, delete = was.with_name(f".{was.name}.{secrets.token_hex(4)}.partial"), not finished and as_built(was)
+    try:
+        if not delete:
+            aside = keep_folder(home / REPLACED, was.name)
+        os.rename(was, aside)
+        try:
+            os.rename(kept, was)
+        except OSError:
+            os.rename(aside, was)
+            raise
+    except OSError as e:
+        log(f"the earlier chart stays in {kept}: it could not be put back ({e})")
+        if aside.parent != was.parent:
+            _rmdir(aside.parent)
+        return None
+    if delete:
+        shutil.rmtree(aside, ignore_errors=True)
+    _rmdir(kept.parent)
+    _forget_look(was)
+    log(f"the earlier chart is back in {was}" + ("" if delete else f"; the new one is kept in {aside}"))
+    return None if delete else aside
+
+
+def _forget_look(folder: Path) -> None:
+    """The preview in the work folder of `folder`'s song deleted, and its pipeline.json made to name no chart
+    (last_chart_is), so Look shows no other chart's pictures."""
+    try:
+        work = cache.by_key(cache.cache_root().expanduser(), upload_of(folder))
+        if work is None:
+            return
+        shutil.rmtree(work / "preview", ignore_errors=True)
+        path = work / "pipeline.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record.pop("assemble", None)
+        record["preview"] = {}
+        _write(path, json.dumps(record, indent=1, ensure_ascii=False) + "\n")
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+
+
+def _write(path: Path, text: str) -> None:
+    """`path` written whole, through a temporary file beside it."""
+    tmp = path.with_name(path.name + ".part")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def stop_orphan(home: Path, log: Callable[[str], None] | None = None,
                 timeout: float = proc.KILL_TIMEOUT_S) -> int | None:
     """At the server's start (server._main, once its port is bound): a chart that chart.pid names and that still
@@ -334,7 +405,9 @@ def stop_orphan(home: Path, log: Callable[[str], None] | None = None,
     `server`, with its start time) is gone, was left by a server killed outright; its whole process group gets
     SIGTERM, then SIGKILL after `timeout` s (the module docstring: an orphan). A server still running (one this start
     did not find: slow to answer, or on another --port) keeps its chart and chart.pid (the v0.5.0 re-review's R1).
-    Otherwise chart.pid goes. Returns the pid stopped, else None."""
+    Otherwise the chart it was replacing goes back (chart.pid's `earlier`: `put_back`), and chart.pid goes. Returns the
+    pid stopped, else None."""
+    log = log or (lambda text: None)
     path = pid_path(home)
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
@@ -347,7 +420,7 @@ def stop_orphan(home: Path, log: Callable[[str], None] | None = None,
     if (isinstance(server, int) and not isinstance(server, bool) and server > 1 and proc.alive(server)
             and proc_start(server) is not None and proc_start(server) == record.get("server_start")):
         return None   # its server is alive: not an orphan
-    stopped = None
+    stopped, runs = None, False
     if (isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 and isinstance(record.get("start"), str)
             and proc.alive(pid) and proc_start(pid) == record["start"]):
         try:
@@ -361,10 +434,14 @@ def stop_orphan(home: Path, log: Callable[[str], None] | None = None,
         except ProcessLookupError:
             stopped = pid
         except OSError as e:
-            (log or (lambda text: None))(f"a chart left running (pid {pid}) could not be stopped: {e}")
+            runs = True
+            log(f"a chart left running (pid {pid}) could not be stopped: {e}")
         if stopped is not None:
-            (log or (lambda text: None))(f"a chart left running by a songcharter that was stopped outright (job "
-                                         f"{record.get('job')}, pid {pid}) was stopped; its song waits for Carry on")
+            log(f"a chart left running by a songcharter that was stopped outright (job {record.get('job')}, pid {pid}) "
+                "was stopped; its song waits for Carry on")
+    earlier = record.get("earlier") if isinstance(record, dict) else None
+    if not runs and isinstance(earlier, dict) and all(isinstance(earlier.get(k), str) for k in ("was", "folder")):
+        put_back(Path(home), earlier, lambda text: log(f"job {record.get('job')}: {text}"))
     try:
         path.unlink(missing_ok=True)
     except OSError:
@@ -434,6 +511,11 @@ class Job:
         with self.cond:
             return next((e for e in reversed(self.events) if e["event"] == "result"), None)
 
+    def earlier(self) -> dict | None:
+        """The `earlier` event (where the chart this one replaced went), None without one."""
+        with self.cond:
+            return next((e for e in reversed(self.events) if e["event"] == "earlier"), None)
+
     def _closed(self) -> bool:
         return any(e["event"] in CLOSING for e in self.events)
 
@@ -493,6 +575,7 @@ class Jobs:
             out = output_folder(self.home, upload, opts)
             cmd = [str(c) for c in self.command(song, out, opts, threads_for(opts, auto_device))]
             fd = lyrics_file(opts.lyrics) if opts.lyrics is not None else None
+            cmd.append(f"--keep-earlier={self.home / REPLACED}")
             try:
                 if fd is not None:
                     cmd.append(f"--lyrics=/dev/fd/{fd}")
@@ -540,6 +623,8 @@ class Jobs:
                 event = parse_line(line)
                 if event is not None:
                     job.add(event)
+                    if event["event"] in ("earlier", "result"):
+                        self._mark(job)
                 elif line.strip():
                     job.tail = (job.tail + [line])[-TAIL_LINES:]
         finally:
@@ -551,15 +636,16 @@ class Jobs:
             self._finish(job, job.tree.wait())
 
     def _mark(self, job: Job) -> None:
-        """<home>/state/chart.pid for the chart that has just started (the module docstring: an orphan); a disk that
-        cannot take it is logged, and the chart goes on."""
+        """<home>/state/chart.pid for the chart that has just started (the module docstring: an orphan), and again
+        with its `earlier` event once it has one, until its result; a disk that cannot take it is logged, and the
+        chart goes on."""
         assert job.tree is not None
         path = pid_path(self.home)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"pid": job.tree.pid, "start": proc_start(job.tree.pid), "job": job.id,
-                                        "server": os.getpid(), "server_start": proc_start(os.getpid())}) + "\n",
-                            encoding="utf-8")
+            _write(path, json.dumps({"pid": job.tree.pid, "start": proc_start(job.tree.pid), "job": job.id,
+                                     "server": os.getpid(), "server_start": proc_start(os.getpid()),
+                                     "earlier": None if job.result() else job.earlier()}) + "\n")
         except OSError as e:
             self.log(f"job {job.id}: {path} could not be written ({e})")
 
@@ -583,6 +669,7 @@ class Jobs:
             if job._has("result"):
                 job.state = "done"
             else:
+                kept = self._put_back(job, crashed=True)
                 job.state = "failed"
                 if not job._closed():
                     if code < 0:
@@ -600,10 +687,22 @@ class Jobs:
                     message = why + (":\n" + "\n".join(job.tail) if job.tail else "")
                     job.events.append({"event": "error", "kind": kind, "message": message, "plain": plain,
                                        "at": round(time.time(), 3)})
+                if kept is not None:
+                    i = max(i for i, e in enumerate(job.events) if e["event"] in CLOSING)
+                    job.events[i] = {**job.events[i], "message": f"{job.events[i].get('message')}\n{KEPT_NEW}"}
             job.ended = time.time()
             job.cond.notify_all()
         self.log(f"job {job.id}: {job.state} (exit {code})")
         self._ended(job)
+
+    def _put_back(self, job: Job, crashed: bool = False) -> Path | None:
+        """`put_back` for a job that ended without a result, when it had replaced a chart. After a crash (not his own
+        cancel) a new chart that passed its check is kept too."""
+        event = job.earlier()
+        if event is None:
+            return None
+        return put_back(self.home, event, lambda text: self.log(f"job {job.id}: {text}"),
+                        finished=crashed and Path(event["was"]).name == job.out.name)
 
     def cancel(self, job_id: str | None = None) -> Job:
         """Kill the running job's whole tree (only when it is `job_id`'s, when one is given: a Cancel the page sent
@@ -626,6 +725,8 @@ class Jobs:
             self._unmark(job)
             with job.cond:
                 job.returncode = code
+                if not job._has("result"):
+                    self._put_back(job)
                 if job._has("result"):
                     job.state = "done"      # it finished before the kill reached it (or while it was exiting)
                 elif job._has("error"):
@@ -1168,6 +1269,13 @@ def chart_folders(home: Path) -> list[Path]:
         for v in versions:
             found += _charts_in(v)
     return found
+
+
+def edited_by_hand(home: Path, upload: str) -> bool:
+    """Whether somebody changed, added or removed a file in a chart of this song file that a plain chart again would
+    replace (version 1's), as assemble.as_built tells; a chart it cannot tell of (an older version's) does not count."""
+    from ..assemble import as_built   # numpy loads with it
+    return any(as_built(f) is False for f in _charts_in(home / LIBRARY / upload))
 
 
 def version_of(folder: Path) -> int:

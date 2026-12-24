@@ -988,7 +988,7 @@ def test_a_jobs_pid_file_lives_while_its_chart_runs(queued):
     job = queued.queue.jobs.current
     record = json.loads(J.pid_path(queued.home).read_text(encoding="utf-8"))
     assert record == {"pid": job.tree.pid, "start": J.proc_start(job.tree.pid), "job": job.id, "server": os.getpid(),
-                      "server_start": J.proc_start(os.getpid())}
+                      "server_start": J.proc_start(os.getpid()), "earlier": None}   # no chart replaced yet
     queued.queue.jobs.cancel()
     assert not J.pid_path(queued.home).exists()
     queued.add("ok")

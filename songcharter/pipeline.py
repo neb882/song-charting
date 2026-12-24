@@ -136,8 +136,9 @@
     as the log's [k/n]); `take` {"index", "count", "seed"} before each guitar take that runs (not one its cache
     answers; index from 1 among the stage's takes, so 4 takes count 1 to 4 of 4), and again
     with "device": "cpu" and the same index before a take's run again on the CPU; `fallback` {"stage", "from", "to", "reason"} for every record in `fallbacks`, also those only
-    recorded; `warning` {"text"} for every warning; `stage_end` {"stage", "seconds", "cached", "detail"}. A stage
-    that stops (an error, or the preview failing) sends no `stage_end`.
+    recorded; `warning` {"text"} for every warning; `earlier` {"folder", "was"} once the build is in place, when the
+    folder that was there was kept (`keep_earlier`): where it is now, and where it was; `stage_end` {"stage",
+    "seconds", "cached", "detail"}. A stage that stops (an error, or the preview failing) sends no `stage_end`.
 
 The heavy stages are the methods of `Engines`, so tests stand in for them; importing this module loads no model.
 """
@@ -241,6 +242,8 @@ class Options:
     one_audio: bool = False                      # one song.ogg instead of Clone Hero's multitrack audio (step 4)
     seed: int = 0                                # moves each guitar take's seed on by this (take_seeds; M8-14):
                                                  # 0 to MAX_SEED, 0 the seeds of every earlier version
+    keep_earlier: Path | None = None             # where the folder a build replaces moves to (assemble's
+                                                 # keep_earlier); None: replaced, and refused with other files in it
 
     def check(self) -> None:
         if not self.instruments:
@@ -1156,8 +1159,12 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
         work, scratch = cache.work_folder(root, audio.stem, key), cache.scratch_folder(root, key)
     if work == out or out in work.parents or work in out.parents:
         raise InputError(f"the work folder {work} and the output {out} must be apart, neither inside the other")
-    check_output(out)
-    check_output(failed_folder(out))
+    keep = Path(options.keep_earlier).expanduser().resolve() if options.keep_earlier is not None else None
+    if keep is not None and (keep == out or out in keep.parents or keep in out.parents):
+        raise InputError(f"the folder for the earlier charts {keep} and the output {out} must be apart, neither "
+                         "inside the other")
+    check_output(out, keep)
+    check_output(failed_folder(out), keep)
     if options.stems:
         check_stems_folder(stems_folder(out))
     problems = engines.missing(options)
@@ -1179,7 +1186,8 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
     fallbacks: list[dict] = []
     report: dict[str, Any] = {"songcharter": __version__, "input": str(audio), "output": str(out), "work": str(work),
                               "scratch": None if scratch is None else str(scratch), "cache_key": key,
-                              "options": {**{k: v for k, v in options.__dict__.items() if k not in ("work", "lyrics")},
+                              "options": {**{k: v for k, v in options.__dict__.items()
+                                             if k not in ("work", "lyrics", "keep_earlier")},
                                           "instruments": instruments, "metadata": dict(options.metadata),
                                           "lyrics": options.lyrics is not None,    # whether given; never the text
                                           "album_art": options.album_art is not None,   # whether given; no path
@@ -1267,7 +1275,13 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
         config = work / "assemble.json"
         config.write_text(json.dumps(cfg, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         t0 = begin("assemble", "grid, parts, tiers, phrases, sections, gate")
-        result = assemble(load_config(config, out), lyrics=timed, art=pictures.record, pipeline=folder_record(report))
+        result = assemble(load_config(config, out), lyrics=timed, art=pictures.record, pipeline=folder_record(report),
+                          keep_earlier=keep)
+        if result.earlier is not None:
+            log(f"songcharter: the chart that was in {result.folder} is kept in {result.earlier}")
+            emit({"event": "earlier", "folder": str(result.earlier), "was": str(result.folder)})
+        if result.stale is not None:
+            log(f"songcharter: an older chart of it that did not pass its check is kept in {result.stale}")
         g = result.report["gate"]
         if timed is not None:
             report["lyrics"]["chart"] = result.report.get("lyrics")

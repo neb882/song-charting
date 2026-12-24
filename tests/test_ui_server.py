@@ -496,7 +496,8 @@ def test_uploads(served, monkeypatch):
     status, body = upload(ctx, data, "C:\\Music\\Jörg's Söng: 1/2.WAV")
     key = hashlib.sha256(data).hexdigest()
     assert status == 200, body
-    assert set(body) == {"id", "name", "bytes", "tags", "origin", "seconds", "choices"} and body["id"] == key[:16]
+    assert set(body) == {"id", "name", "bytes", "tags", "origin", "seconds", "choices", "edited"}
+    assert body["id"] == key[:16] and body["edited"] is False
     assert body["bytes"] == len(data) and body["name"] == "2.WAV"   # a path in the name: only its last part
     folder = ctx.home / "uploads" / key[:16]
     assert sorted(p.name for p in folder.iterdir()) == ["2.wav", "upload.json"]
@@ -3161,7 +3162,7 @@ def test_open_folder_built_opens_the_results_own_folder_only(finished, tmp_path,
     assert json.loads(get(ctx, "/api/jobs/current/results")[2])["windows_path"] == windows
     for what in (str(job.out), str(tmp_path), "../built", "Built", None, ["built"]):
         status, answer = post(ctx, "/api/open", {"what": what})
-        assert status == 400 and answer["error"] == "what is one of song, exports, built", what
+        assert status == 400 and answer["error"] == "what is one of song, exports, built, earlier", what
     assert opened == [windows]
     ctx.mode = "fail"
     job = ctx.run()

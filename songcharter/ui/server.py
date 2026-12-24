@@ -56,12 +56,13 @@ Nothing is downloaded or installed; charting never waits for it.
     a newer release (`line` null when its SHA256SUMS could not be read), else null (before the check has run too).
   * POST /api/upload: the raw file as the body, X-Filename its name (percent-encoded). An extension not in AUDIO: 415;
     over 1 GB: 413; no Content-Length: 411. Streamed to uploads/<16 hex of its SHA-256>/<cache.safe_name(stem)><ext>,
-    with upload.json beside it; answers {"id", "name", "bytes", "tags", "origin", "seconds", "choices"}: the song.ini
-    values the chart would take from the tags or the file's name (pipeline.read_tags and song_metadata), where each
-    came from, the song's length as ffmpeg's header gives it (estimate.duration; null when it cannot say), and the
-    options screen's Quick or Best (M8-04, `App.choices`): {"gpu", "best", "quick"}, `gpu` when the doctor summary
+    with upload.json beside it; answers {"id", "name", "bytes", "tags", "origin", "seconds", "choices", "edited"}: the
+    song.ini values the chart would take from the tags or the file's name (pipeline.read_tags and song_metadata),
+    where each came from, the song's length as ffmpeg's header gives it (estimate.duration; null when it cannot say),
+    the options screen's Quick or Best (M8-04, `App.choices`): {"gpu", "best", "quick"}, `gpu` when the doctor summary
     charts the guitar on the GPU, `quick` estimate.for_job's range with every option at its default (1 take),
-    `best` with 4 takes (null off the GPU).
+    `best` with 4 takes (null off the GPU); `edited`: whether somebody changed files in the folder of the chart it
+    would replace (jobs.edited_by_hand).
   * POST /api/upload/image (M4-11): a picture for the album art or the background, as the song is uploaded (the same
     guards, folder and pruning; upload.json's kind "image"). An extension not in art.EXTENSIONS: 415; over
     art.MAX_BYTES (20 MB): 413. It must decode as art.py's checks say (a JPEG, PNG or WebP within its pixel limit),
@@ -144,9 +145,10 @@ install need one that passed its gate (else 400): a .failed folder is for a look
 is still exiting (a second or more, with its state still `running`): the page asks for the results the moment it
 reads that event (the release gate's finding: the Done screen once hid "Install into Clone Hero" after a normal chart).
   * GET /api/jobs/current/results: {"job", "state", "ok", "folder", "name", "windows_path", "installable",
-    "preview", "lyrics", "art", "listen", "stems"} (`windows_path`: the folder's, Open folder's hover text): the preview's
-    overview and pages as URLs with its flags and remarks, `page_s` (PAGE_S, the seconds a page shows) and `at`, for
-    each flag {"part", "start", "page"} (`flag_at`: its start read from its text, its page floor(start / page_s) + 1
+    "preview", "lyrics", "art", "listen", "stems", "earlier"} (`earlier`: whether the chart this one replaced was
+    kept, in $SONGCHARTER_HOME/replaced/, and is there; `windows_path`: the folder's, Open folder's hover text): the
+    preview's overview and pages as URLs with its flags and remarks, `page_s` (PAGE_S, the seconds a page shows) and
+    `at`, for each flag {"part", "start", "page"} (`flag_at`: its start read from its text, its page floor(start / page_s) + 1
     within the pages there are) or null, or {"why"} there is none (LATER_CHART when the work folder's pipeline.json
     names another folder as its last chart, later_chart: a later chart of the song, a version of M8-14's, has the
     work folder and its preview now, as jobs.library's `look` reads it; the lyrics, the art's `album_from` and the
@@ -182,10 +184,10 @@ reads that event (the release gate's finding: the Done screen once hid "Install 
     folder, M8-14); 403 {"blocked", "why", "zip_url", "under_onedrive", "older"}, after making the
     zip, when Windows did not let it finish (`older`: where the older chart stays when it could not be put back,
     also named in `why`). One install at a time.
-  * POST /api/open {"what": "song" | "exports" | "built"}: explorer.exe (wsl.open_url with its Windows path) on the
-    last installed song's folder, the exports folder, or the current result's folder (M8-04: "Open folder" before an
-    install, and for a build that failed its check, which is for a look), only those three: no path is read from the
-    request; {"opened", "path", "windows_path"}.
+  * POST /api/open {"what": "song" | "exports" | "built" | "earlier"}: explorer.exe (wsl.open_url with its Windows
+    path) on the last installed song's folder, the exports folder, the current result's folder (M8-04: "Open folder"
+    before an install, and for a build that failed its check, which is for a look), or the chart it replaced, only
+    those four: no path is read from the request; {"opened", "path", "windows_path"}.
   * GET /api/diagnostics: the diagnostics bundle (diagnostics.py) as a download, songcharter-diagnostics-<stamp>.zip.
   * POST /api/jobs/current/listen {"part", "level"} (M6-09): listen.cached renders that part and level of the
     result's chart (a gate that failed too: it is for a look) over the song, into the work folder's listen/ (a few
@@ -233,8 +235,8 @@ from ..timed import DIFFICULTIES, INSTRUMENTS
 from . import estimate, feedback
 from . import home as default_home
 from .jobs import (CLOSING, LIBRARY_ID, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue, NotRunning, Queue,
-                   QueueFull, chart_folders, chart_id, chart_seed, entry_seed, find_chart, last_chart_is, library,
-                   parse_options,
+                   QueueFull, chart_folders, chart_id, chart_seed, edited_by_hand, entry_seed, find_chart,
+                   last_chart_is, library, parse_options,
                    queued_uploads, read_chart, read_report, rechart, stop_orphan, upload_of, version_of)
 
 APP = "songcharter"
@@ -264,7 +266,7 @@ PREVIEW_NAME = re.compile(r"^(?:overview|page_\d{2,3})\.png$")   # preview.py's 
 # screen says "No preview: " and this
 LATER_CHART = "it went with a later chart of this song (Look at that one in Your charts)"
 PREVIEW_PAGE = re.compile(r"^page_\d{2,3}\.png$")
-OPEN = ("song", "exports", "built")
+OPEN = ("song", "exports", "built", "earlier")
 QUEUE_POSTS = ("/api/queue/pause", "/api/queue/carry-on", "/api/queue/clear", "/api/queue/remove")   # POST /api/open's only folders: no path comes from the page
 # preview.render_pages' page_s, which pipeline's preview stage leaves at its default: the seconds of song a page shows
 PAGE_S = 60.0
@@ -791,7 +793,8 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         if path == "/api/upload":
             answer = self._upload()
-            return self._json(200, {**answer, "choices": app.choices(answer.get("seconds"))})
+            return self._json(200, {**answer, "choices": app.choices(answer.get("seconds")),
+                                    "edited": edited_by_hand(app.home, answer["id"])})
         if path == "/api/upload/image":
             return self._json(200, self._upload_image())
         if path == "/api/jobs":
@@ -1229,7 +1232,8 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         if what not in OPEN:
             raise Refused(400, f"what is one of {', '.join(OPEN)}")
-        if what == "built":   # the job's result folder, a .failed one too (it is for a look): no path from the page
+        if what in ("built", "earlier"):   # the job's result folder, a .failed one too (it is for a look), or the
+            # chart it replaced: no path from the page
             if ref is None:
                 ref = "current"
             elif not isinstance(ref, str) or not (JOB_REF.match(ref) or LIBRARY_ID.match(ref)):
@@ -1238,7 +1242,9 @@ class Handler(BaseHTTPRequestHandler):
             result = job.result() if job is not None else None
             if result is None:
                 raise Refused(400, "no finished chart yet")
-            folder = Path(str(result.get("folder")))
+            if what == "earlier" and not result.get("earlier"):
+                raise Refused(400, "no earlier chart was kept")
+            folder = Path(str(result.get("folder" if what == "built" else "earlier")))
             if not folder.is_dir():   # the song by its folder's name: the page shows no Linux path (M8-04)
                 name = folder.name[:-len(".failed")] if folder.name.endswith(".failed") else folder.name
                 raise Refused(400, f"{name}'s folder is not there any more: it was moved or deleted")
@@ -1475,13 +1481,14 @@ def results(job, ref: str = "current") -> dict:
     result = job.result()
     out: dict[str, Any] = {"job": job.id, "state": job.state, "ok": None, "folder": None, "name": None,
                            "windows_path": None, "installable": False, "preview": None, "lyrics": None, "art": None,
-                           "listen": None, "stems": None}
+                           "listen": None, "stems": None, "earlier": False}
     if result is None:
         return out
     folder = Path(str(result.get("folder")))
     out.update(ok=bool(result.get("ok")), folder=str(folder), name=folder.name,
                windows_path=clonehero.windows_path(folder),   # Open folder's hover text
-               installable=bool(result.get("ok")) and folder.is_dir())   # its state may still be running: exiting
+               installable=bool(result.get("ok")) and folder.is_dir(),   # its state may still be running: exiting
+               earlier=bool(result.get("earlier")) and Path(str(result["earlier"])).is_dir())
     pipeline = record_of(result)
     later = later_chart(result, pipeline)   # its work folder's record is a later chart's (M8-14's versions)
     if later:   # read as if there were none, as the library does: not that chart's preview, lyrics, art or stems
