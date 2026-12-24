@@ -134,7 +134,7 @@
         "install-repair: an install closed or damaged is whole after the next paste, one at a time, with a log; docs/reports/install-repair.md",
         "queue: the night's list outlives a bad file, a killed chart and a second start, and a song that did not finish has Try again; docs/reports/queue.md"
       ],
-      "golden": "v0.5.1 against 729beaf, and against shuffle-swing with allin1-memory (sections rerun on both sides): the six references' notes.chart byte-identical"
+      "golden": "v0.5.1 against 729beaf, and against shuffle-swing with allin1-memory (sections rerun on both sides): the six references' notes.chart byte-identical; main with the queue (98a598c) against f1b5934, drums and sections charted fresh: byte-identical too"
     }
   ],
   "golden": {
