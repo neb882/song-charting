@@ -524,7 +524,8 @@ def test_the_runner_on_a_fake_package(tmp_path, fake_package):
     assert res["segments"] == [[0.0, 0.02, "start"], [0.02, 0.1, "verse"]] and res["bpm"] == 120.0
     assert res["device"] == "cpu" and res["frames"] == 10 and "fallback" not in res
     assert res["decoder"] == probe["decoder"]
-    assert res["peak_rss_mb"] == R.peak_rss_mb() and (res["peak_rss_mb"] is None or res["peak_rss_mb"] > 0)
+    now = R.peak_rss_mb()   # this process's: it can have grown a little since the run read it
+    assert res["peak_rss_mb"] is None if now is None else res["peak_rss_mb"] == pytest.approx(now, abs=5)
     with pytest.raises(ValueError, match="int16 samples on stdin"):
         R.run(tmp_path / "job.json", io.BytesIO(b"\0" * 10))
     (tmp_path / "job.json").write_text(json.dumps({**job, "stems": job["stems"][::-1]}), encoding="utf-8")
