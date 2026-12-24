@@ -16,8 +16,8 @@
 #      and only install.sh fetched (M5-13); then, that page stopped (SIGTERM, as its window closing does), the new
 #      line pasted over it: "songcharter <new>: in .../app/<new>", app/0.1.0 gone, and only install.sh and
 #      the tarball fetched from the server for it (SHA256SUMS too may be), each once; nothing else downloaded (no line
-#      of runtime.py's fetch, uv's downloads, install.sh's own but the app's tarball, or uv's Python install: the
-#      runtime is kept); `songcharter doctor` exits 0 with "doctor: OK" and HEAD's __version__, which must be newer
+#      of runtime.py's fetch but the new engine's, uv's downloads, install.sh's own but the app's tarball, or uv's
+#      Python install: the runtime is kept, and the new engine, which 0.1.0 has not, is in its place and whole); `songcharter doctor` exits 0 with "doctor: OK" and HEAD's __version__, which must be newer
 #      than 0.1.0 (M5-12: build.sh builds only HEAD's; the new code is also proven by runtime.json's app and by the
 #      install's Python importing songcharter.updates, which 0.1.0 has not); the clip charted again into the same work
 #      folder (v0.1.0's name, found by the key in its marker, not today's), with separate, drums, sections and guitar
@@ -191,10 +191,11 @@ line() {   # LOG URL LINE: the guide line LINE, with $SONGCHARTER_RELEASE_URL=UR
   tail -n 6 "$log"
   grep -qx "install.sh: OK" "$log" || die "no \"install.sh: OK\" in $log"
 }
-no_download() {   # LOG: the install downloaded nothing but the app'"'"'s tarball, from the server (e2e.sh'"'"'s
-  # no_download, and uv'"'"'s Python install)
-  local found=0 app="downloading $NEW_URL/songcharter-$NEW.tar.gz"
-  if grep -nE "^fetch " "$1"; then echo "75-update: runtime.py fetched (above)"; found=1; fi
+no_download() {   # LOG [new]: the install downloaded nothing but the app'"'"'s tarball, from the server (e2e.sh'"'"'s
+  # no_download, and uv'"'"'s Python install), and with `new` what the step "the new engine" fetched
+  local found=0 app="downloading $NEW_URL/songcharter-$NEW.tar.gz" steps=/^$/d
+  if [ "${2:-}" = new ]; then steps="/^-- the new engine\$/,/^doctor: /d"; fi
+  if sed "$steps" "$1" | grep -E "^fetch "; then echo "75-update: runtime.py fetched (above)"; found=1; fi
   if grep -nE "Download(ing|ed) " "$1"; then echo "75-update: uv downloaded (above)"; found=1; fi
   if grep -E "^downloading " "$1" | grep -vxF "$app"; then
     echo "75-update: install.sh downloaded more than the app (above)"; found=1
@@ -351,7 +352,9 @@ cmp -s "$home/runtime/scan-chart/package-lock.json" "$home/app/$NEW/tools/scan-c
   die "the scan-chart folder has not the new lock"
 grep -q "^$(sha256sum "$home/runtime/scan-chart/package-lock.json" | cut -d" " -f1) " "$home/runtime/scan-chart/.songcharter-npm" ||
   die "the scan-chart packages are not the new lock'"'"'s"
-no_download /tmp/update.log'
+no_download /tmp/update.log new
+"$py" -P -c "import json, sys; got = json.load(open(sys.argv[1]))[\"fretformer3\"]; print(\"the new engine:\", got); sys.exit(not got[\"ready\"])" \
+  "$home/runtime/runtime.json"'
 keep /tmp/update.log
 only "$before" "$base/v$new/install.sh" "$base/v$new/songcharter-$new.tar.gz" "$base/v$new/SHA256SUMS"
 [ "$(asked "$before" "$base/v$new/install.sh")" -eq 1 ] && [ "$(asked "$before" "$base/v$new/songcharter-$new.tar.gz")" -eq 1 ] ||
