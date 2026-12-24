@@ -172,8 +172,8 @@ Steps, each printing a header:
 
 Each step checks first and returns at once when its result is there and verified.
 
-**`fetch(url, dest, sha256, size=None)`:**
-- downloads through `dest.part`, resuming with `Range` (3 retries, 60 s socket timeout);
+**`fetch(urls, dest, sha256, size=None)`** (its addresses, tries and last line since order 9: DESIGN.md 4.3):
+- downloads through `dest.part`, resuming with `Range` (3 retries that bring nothing new, 60 s socket timeout);
 - prints a line every 50 MB with the total and the rate;
 - checks size and SHA-256, then `os.replace`s;
 - honours `SONGCHARTER_OFFLINE=1`;
@@ -194,7 +194,8 @@ Steps:
      matches a `git archive` of the commit [here, planning job];
    - rename it to `src/`.
    - Copy the driver and its package files from `A/eval/tools/autochart/`. Then `npm ci --omit=dev --ignore-scripts`.
-   - **On a GPU lane:** `node node_modules/onnxruntime-node/script/install.js --onnxruntime-node-install=cuda12` (the
+   - **On a GPU lane** (since order 9 the package comes through `fetch`, not this installer: DESIGN.md 4.3):
+     `node node_modules/onnxruntime-node/script/install.js --onnxruntime-node-install=cuda12` (the
      manifest's name; it fetches NuGet's `Microsoft.ML.OnnxRuntime.Gpu.Linux` 1.27.0, 212 MB). Then check:
      - `libonnxruntime_providers_cuda.so` SHA-256 `0d3171e422fc7b554cb05af69009b519beec03d6084ebe924782307b29338f39`
        (251,623,184 bytes);

@@ -3103,6 +3103,29 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
   and still fail the step; npm's debug log in its cache still has every line. CI's `30-install.sh` fails on an install
   log with "npm warn", "WARN", "Warning:", "unauthenticated", a carriage return or a bar character [CI].
 - **Not covered:** curl's meter for uv's tarball (step 6, `download`) and uv's own bars on a terminal (step 7).
+
+**A line that drops, and a file that is gone** (order 9, part A; `runtime.fetch`, install.sh's `download`) [code]:
+- **Several addresses, one hash.** Each file of songcharter's own has a list of addresses (`runtime.py`'s `_URLS`,
+  `UV_URLS` in install.sh), tried in order; adding one is one line. Only the publishers' own are there, each seen to
+  serve the pinned bytes on 2026-12-24: two for the CUDA provider's package (api.nuget.org, www.nuget.org) and for uv
+  (github.com, releases.astral.sh). The engine's archive, Fretformer 2, htdemucs_6s, allin1's folds, ADTOF's and the
+  lyrics aligner's weights still have one source each; a copy of our own is the owner's decision.
+- **A line that drops** no longer uses up the tries: `download_part` gives up after 4 tries in a row that each bring
+  under 100 KB, so any size comes over a line cut every 3 MB. install.sh tries 8 times at each address, keeps the
+  `.part` between them, and ends a connection under 1,000 bytes/s for a minute. The exception is the engine's archive
+  (6.8 MB): GitHub's archives ignore Range, so each try begins at zero.
+- **Gone.** HTTP 401, 403, 404, 410 or 451 at every address, or another file than the pinned one after a second, clean
+  download, ends at once with "this version of songcharter can no longer be installed ... Look for a newer version at"
+  the releases page. A timeout, a cut, 408, 429 or 5xx keeps "Run the same command again to continue". The hub's
+  downloads follow the same rule (`runtime.said_downloads`). npm's and uv's own downloads do not: a package gone from
+  npm's or PyPI's registry still says to run the command again.
+- **allin1's folds** are the one part an install can do without: gone, they are a warning that names what is lost (the
+  section names become librosa's rough guesses, 2.5's fallback), in the closing summary; the install ends well.
+- **The CUDA provider** (212 MB, GPU lanes) came through onnxruntime-node's installer, which neither resumes nor
+  retries and exits 0 when the line drops. It is now a pinned download as the others. Its two libraries are kept in
+  `runtime/cuda-provider/` and hard-linked into node_modules, so `npm ci` can empty that without a second download.
+- **Checked** by `packaging/ci/linux.d/35-downloads.sh` on every push (the real NuGet package; ubuntu:26.04's curl over
+  a dropping line) and each week by install-canary.yml, on the cpu and the cu132 lane; a red weekly run opens an issue.
 - **The closing summary** prints doctor.json as step 8 wrote it, before step 9 set WSL's memory, which applies once
   WSL restarts. When step 9 wrote `.wslconfig` (its restart flag), the restart follows, so the summary leaves out
   what doctor said of WSL's memory (the problem under 8 GB, the note under 11 GB, ".wslconfig asks for": the findings
