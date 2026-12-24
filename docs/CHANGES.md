@@ -12,8 +12,8 @@ newest entry at the top of the release's guide as "What's new", and refuses to b
 - Good charts are no longer refused over matters of style, such as a short song with no star power.
 - Chart a song again and your earlier chart is kept, hand changes too. Install says what is in Clone Hero already, and can keep both.
 - Shuffled songs keep their swing: notes land where the band plays them, not on straight lines.
-- Finding a song's sections takes less than half the memory, so long songs fit on a 16 GB PC.
-- One bad file no longer stops the songs after it, "Try again" is one click, and the page stays on your song and takes drops anywhere.
+- Long songs fit on a 16 GB PC: finding the sections takes less than half the memory. A bad spot you mark now says which instrument.
+- One bad file no longer stops the list, "Try again" is one click, and the page stays on your song, takes drops anywhere and remembers your choices.
 - An install that lost its connection or was closed halfway goes on, and is put right, when you paste the line again.
 
 ## 0.5.1

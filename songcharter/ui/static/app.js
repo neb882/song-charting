@@ -43,7 +43,7 @@ const state = { status: null, upload: null, job: null, stages: {}, offset: 0, ti
   listen: { parts: {}, job: null }, running: false, wake: null, remaining: null, asking: false,
   box: { items: [], at: 0 }, queue: null, queueKey: null, uploads: [], shown: null, note: "",
   charts: null, chartsKey: null, chartsAsk: 0, chartsOwn: false, again: null, feedbackRows: new Map(),
-  feedbackDone: null,
+  feedbackDone: null, last: null, forms: 0,   // what the options form started with (fillLast); the spot forms made
   queueRows: new Map(),   // by a listed song's id: its row's message, its "In Clone Hero" and its chart's id
   chartRows: new Map(), retries: new Map(), retold: null, retriedAt: 0,   // Try again's buttons, the line once it waits
   up: null, left: "", form: null, ready: null, said: null,   // the upload under way, the form's song, the foot's lines
@@ -597,14 +597,61 @@ function typedTakes() {
   for (const r of $("options").querySelectorAll("input[name=how]")) r.checked = r.value === want;
 }
 
+// What the page remembers from the song before (ui/remembered.py): the upload's `last`, {"values", "defaults",
+// "words"}, its values by the names of the form's fields. A field added there needs nothing here.
+function formFields(name) { return [...$("options").querySelectorAll(`[name=${name}]`)]; }
+
+function setChoices(values) {
+  for (const [name, v] of Object.entries(values)) {
+    for (const el of formFields(name).filter((x) => !x.disabled)) {   // Expert stays ticked
+      if (el.type === "radio") el.checked = el.value === v;
+      else if (el.type === "checkbox") el.checked = Array.isArray(v) ? v.includes(el.value) : v;
+      else el.value = v;
+    }
+  }
+  choose();
+}
+
+function sameChoices(values) {
+  return Object.entries(values).every(([name, v]) => formFields(name).every((el) => el.disabled ||
+    (el.type === "radio" ? el.checked === (el.value === v) :
+      el.type === "checkbox" ? el.checked === (Array.isArray(v) ? v.includes(el.value) : v) : el.value === v)));
+}
+
+// "As last time: Drums only", by the top "Chart it", when last time's choices are not the defaults; once he changes
+// one it says only what they were ("Last time: ..."), in its place, so nothing under it moves
+function lastTime() {
+  if (!state.last || $("last-time").hidden) return;
+  text($("last-time-how"), sameChoices(state.last.values) ? "As last time:" : "Last time:");
+}
+
+function fillLast(last) {
+  state.last = last || null;
+  $("last-time").hidden = !last || !last.words;
+  if (!last) return;
+  setChoices(last.values);
+  text($("last-time-words"), last.words);
+  lastTime();
+}
+
+// every option as a first song has it; the song's own fields, lyrics and pictures stay
+function toDefaults() {
+  const form = $("options");
+  const own = [...Object.keys(META), "lyrics"].map((k) => [form.elements[k], form.elements[k].value]);
+  form.reset();
+  for (const [el, value] of own) el.value = value;
+  setChoices(state.last.defaults);
+  soloNames();
+  $("last-time").hidden = true;
+  $("options-title").focus({ preventScroll: true });   // the button has gone: never on to "Chart it"
+  tell("The options are back to the defaults.");
+}
+
 function fillOptions(up, many) {
   const form = $("options");
   form.reset();
   for (const id of ["more", "lyrics-box", "pictures-box"]) $(id).open = false;
-  const d = (state.status && state.status.defaults) || {};
-  for (const box of form.querySelectorAll("input[name=instruments]")) {
-    box.checked = !d.instruments || d.instruments.includes(box.value);
-  }
+  fillLast(up.last);
   soloNames();
   fillSong(up);
   songsOf([up], many);
@@ -2790,6 +2837,8 @@ async function start() {
   setupPictures();
   setupBox();
   $("options").addEventListener("submit", chartIt);
+  $("options").addEventListener("input", lastTime);
+  $("to-defaults").addEventListener("click", toDefaults);
   for (const r of $("options").querySelectorAll("input[name=how]")) r.addEventListener("change", choose);
   $("options").elements.takes.addEventListener("input", typedTakes);
   $("open-built").addEventListener("click", () => openFolder("built", $("built-msg")));

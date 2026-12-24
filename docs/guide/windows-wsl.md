@@ -103,6 +103,9 @@ page.
 - Drop the song file anywhere on the page (or use "Choose files"), then press "Chart it". It has to be the file
   itself, from a folder on your PC: a link dragged from a website is not a song, and the page says so. The options you
   rarely need (the number of takes, the device, the preview) are under "More options".
+- **The page remembers your choices:** the next song starts with the instruments, difficulties, audio and Quick or Best
+  you chose for the last one, and a line at the top says so: "As last time: ...". Press "Back to the defaults" there to
+  start afresh. A song you charted before gets the title and artist you gave it back too.
 - **Several songs for an evening:** drop several song files at once, or a folder of them (or choose several); up to 20
   songs can wait, and folders inside the folder are not looked in. Then pick Best or Quick once for all of them, and
   press "Chart them": songcharter charts them one after the other, by itself, while you are away. The list under the

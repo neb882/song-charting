@@ -66,13 +66,15 @@ Nothing is downloaded or installed; charting never waits for it.
     `unfinished`: this version's release page when its install was stopped before the end (App.unfinished), else null.
   * POST /api/upload: the raw file as the body, X-Filename its name (percent-encoded). An extension not in AUDIO: 415;
     over 1 GB: 413; no Content-Length: 411. Streamed to uploads/<16 hex of its SHA-256>/<cache.safe_name(stem)><ext>,
-    with upload.json beside it; answers {"id", "name", "bytes", "tags", "origin", "seconds", "choices", "edited"}: the
-    song.ini values the chart would take from the tags or the file's name (pipeline.read_tags and song_metadata),
-    where each came from, the song's length as ffmpeg's header gives it (estimate.duration; null when it cannot say),
+    with upload.json beside it; answers {"id", "name", "bytes", "tags", "origin", "seconds", "choices", "last",
+    "edited"}: the song.ini values the chart would take from the tags or the file's name (pipeline.read_tags and
+    song_metadata), but the title and artist he gave this file's last chart (`corrected`), where each came from, the
+    song's length as ffmpeg's header gives it (estimate.duration; null when it cannot say),
     the options screen's Quick or Best (M8-04, `App.choices`): {"gpu", "best", "quick"}, `gpu` when the doctor summary
     charts the guitar on the GPU, `quick` estimate.for_job's range with every option at its default (1 take),
-    `best` with 4 takes (null off the GPU); `edited`: whether somebody changed files in the folder of the chart it
-    would replace (jobs.edited_by_hand).
+    `best` with 4 takes (null off the GPU); `last` what the form starts with: remembered.form's {"values", "defaults",
+    "words"}, last time's instruments, levels, audio, stems and Quick or Best; `edited`: whether somebody changed files
+    in the folder of the chart it would replace (jobs.edited_by_hand).
     A file whose first 10 s do not decode (audio.head_seconds: damaged, or copy-protected) is a 415 in plain words, and
     nothing of it is kept.
   * POST /api/upload/image (M4-11): a picture for the album art or the background, as the song is uploaded (the same
@@ -271,7 +273,7 @@ from .. import __version__, cache, clonehero, device, diagnostics, listen, updat
 from .. import art as ART
 from ..errors import InputError, ToolError
 from ..timed import DIFFICULTIES, INSTRUMENTS
-from . import estimate, feedback
+from . import estimate, feedback, remembered
 from . import home as default_home
 from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
                    NotRunning, Queue, QueueFull, chart_folders, chart_id, chart_seed, edited_by_hand, entry_seed,
@@ -534,7 +536,7 @@ class App:
         doctor = self.doctor()
         auto = (doctor.get("device") or {}).get("chosen")
         guitar = doctor.get("guitar_device")
-        gpu = auto == "cuda" and guitar != "cpu"
+        gpu = self.gpu()
         try:
             quick = estimate.for_job(seconds, ChartOptions(), auto, guitar)
             best = estimate.for_job(seconds, ChartOptions(takes=estimate.BEST_TAKES), auto, guitar) if gpu else None
@@ -542,6 +544,28 @@ class App:
             self.log(f"estimate: internal error:\n{traceback.format_exc()}", console=False)
             best = quick = None
         return {"gpu": gpu, "best": best, "quick": quick}
+
+    def gpu(self) -> bool:
+        """Whether the doctor summary charts the guitar on the GPU."""
+        doctor = self.doctor()
+        return (doctor.get("device") or {}).get("chosen") == "cuda" and doctor.get("guitar_device") != "cpu"
+
+    def offered(self) -> dict:
+        """The remembered choices that not every PC has: the values this one offers, by the choice's key. Best is
+        offered where the guitar charts on the GPU (`choices`)."""
+        return {} if self.gpu() else {"how": ("quick",)}
+
+    def last(self) -> dict:
+        """What the options form starts with (remembered.form): last time's choices, those this PC offers."""
+        return remembered.form(self.home, self.offered())
+
+    def remember(self, options: Any) -> None:
+        """The options of a song the queue has just taken, for the next song's form; a file that cannot be written is
+        logged, and the song charts all the same."""
+        try:
+            remembered.keep(self.home, options, self.offered())
+        except OSError as e:
+            self.log(f"the options could not be remembered ({e})")
 
     # --- the guards' lists
     def allow(self, host: str, port: int) -> None:
@@ -916,7 +940,7 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         if path == "/api/upload":
             answer = self._upload()
-            return self._json(200, {**answer, "choices": app.choices(answer.get("seconds")),
+            return self._json(200, {**answer, "choices": app.choices(answer.get("seconds")), "last": app.last(),
                                     "edited": edited_by_hand(app.home, answer["id"])})
         if path == "/api/upload/image":
             return self._json(200, self._upload_image())
@@ -926,6 +950,7 @@ class Handler(BaseHTTPRequestHandler):
             if upload is None:
                 raise Refused(400, f"no such upload: {body.get('upload')!r} (upload the song file again)")
             entry, job = self._add(upload, body.get("options"))
+            app.remember(body.get("options"))
             return self._json(202, {"job": job.id if job is not None else None, "entry": entry["id"],
                                     "state": "charting" if job is not None else "waiting"})
         if path in QUEUE_POSTS:
@@ -1553,6 +1578,9 @@ class Handler(BaseHTTPRequestHandler):
         self._keep(target, dest, {"id": target.name, "name": name, "file": dest.name, "bytes": n, "sha256": key,
                                   "metadata": meta, "origin": origin, "seconds": seconds, "uploaded": time.time()})
         self.app.log(f"upload {target.name}: {name} ({n} bytes" + (f", {seconds} s)" if seconds else ")"))
+        # what songcharter itself would call it, whoever named the file: the pipeline sees its safe, shorter name
+        made = [meta, pipeline.song_metadata(dest, tags, {})[0], {"name": Path(name).stem}, pipeline.DEFAULTS]
+        meta, origin = pipeline.song_metadata(Path(name), tags, corrected(self.app.home, target.name, made))
         return {"id": target.name, "name": name, "bytes": n, "tags": meta, "origin": origin, "seconds": seconds}
 
     def _upload_image(self) -> dict:
@@ -1609,6 +1637,20 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             if ended and not new:
                 return
+
+
+def corrected(home: Path, upload: str, made: Iterable[dict]) -> dict[str, str]:
+    """The title and artist ("name", "artist") that this song file's last chart in the library was given, where they
+    are not what songcharter makes of the file by itself (`made`): a title somebody corrected, for the form."""
+    charts = [(f, read_report(f)) for f in chart_folders(home) if upload_of(f) == upload]
+    charts = [(f, r["config"]["metadata"]) for f, r in charts if r is not None and isinstance(r.get("config"), dict)
+              and isinstance(r["config"].get("metadata"), dict)]
+    try:
+        last = max(charts, key=lambda c: (c[0] / "report.json").stat().st_mtime)[1]
+    except (OSError, ValueError):   # deleted in Windows just now, or none
+        return {}
+    return {key: last[key] for key in ("name", "artist") if isinstance(last.get(key), str) and last[key].strip()
+            and last[key] not in [m.get(key) for m in made]}
 
 
 def export_url(name: str) -> str:

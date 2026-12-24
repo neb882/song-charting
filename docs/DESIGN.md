@@ -3696,6 +3696,23 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     Clone Hero already, from an earlier chart. Replace the older chart?" and replaced it; Look showed the chart's
     Done screen with its preview, flags, Listen and stems; no horizontal scroll at 700 px. The one console line was
     Chromium's own for the 409 the replace question rests on; no script error.
+- **The page remembers your choices** (audit order 10) [code]: every song's form began again from the defaults, so who
+  charts only drums, say, ticked the same boxes for each song.
+  - **What** (`ui/remembered.py`): `CHOICES`, one line each: the instruments, the levels, one audio file, the stems,
+    Quick or Best. One more habit is one more line there and a field of that name in the form (a test compares the
+    two). Only habits: never the device (a CPU tried once after a failure would make every later song slow, with no
+    sign why), nor what is one song's: its title, lyrics, pictures, the names of its solo sections.
+  - **Where:** `<home>/state/choices.json`, on the server: the page's port can change from one start to the next, and a
+    browser keeps its storage by the address. It holds the last spot's instrument too. Written once the queue has
+    taken a song; read with each upload, whose answer carries `last` (the values, the defaults and the line's words).
+  - **On the page:** by the top "Chart it", "As last time: Guitar and Drums, Best chart. Back to the defaults", only
+    when last time's choices are not the defaults; once one is changed it reads "Last time: ...". "Back to the
+    defaults" puts every option back and leaves the song's title, lyrics and pictures. Songs dropped together share
+    one form, as before.
+  - **What is no longer offered** falls back to the default, never an error: a value this version does not know, a
+    damaged file, Best on a PC whose guitar charts on the CPU (which leaves the Best kept, for when the card is back).
+  - **A song file charted before** gets the title and artist of its last chart in the library back in the form, when
+    they are not what songcharter makes of the file by itself (`server.corrected`): a title you corrected once.
 - **How it played, and Chart it differently** (M8-14, the owner's approval of 2026-11-09 after two advisors found the
   project's success measure, whether the friend enjoys playing the charts, resting on one sentence of his) [code]:
   - **How did it play?** On the Done screen of a chart that passed and under each such chart in Your charts, one
