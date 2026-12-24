@@ -3487,10 +3487,30 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
   - **Cancel** ends the charting song only, and the next starts; **Pause after this song** lets it finish and starts
     none; a waiting song has **Remove**; no reordering. **Two songs in a row that do not finish** (exit 2 or 3,
     killed, or one whose file is gone) pause the list, as exit 2 is often the machine; a failed check is a finished
-    chart. **The disk** is measured before each song the queue starts itself (`device.refresh_disk`), and under
+    chart, and a song file that cannot be read (below) says nothing about the machine: neither counts.
+    **The disk** is measured before each song the queue starts itself (`device.refresh_disk`), and under
     doctor's 6 GB the list pauses with "C: is nearly full ...": the cache keeps every work folder used in the last
     24 hours whatever its 5 GB budget, so an evening of 10 songs keeps about 7-12 GB (the rule for a queue's own
     finished songs is `cache.py`'s, a follow-up).
+  - **Try again** [code, tests]: a song that did not finish has it on its row and on its Done screen ("Chart it again"
+    after a Cancel). Before it, the only way was to drop the file again, with the title and every option typed again,
+    at the end of the list. `POST /api/queue/retry` takes the entry's id alone and reads its options and its uploads
+    from the queue's own record, so it works after a restart too, and the entry keeps its id and place: a second press
+    (a double click) finds it waiting or charting and is refused, so one retry is made. With nothing charting it
+    starts at once, whatever the pause, as he asked for this song. It lifts a pause that failures or a full disk made
+    (the disk measured again first), and the rest of the list follows; a pause of his own or a restart's stays. While
+    another song charts, it waits in its place. A pasted song text is deleted once its chart has read it, so a song
+    that had one asks for it again, or goes on without. "Try again on the CPU" is offered only when the closing event
+    says the graphics card failed (`kind: "gpu"`), never after a kill for memory, which the CPU would meet too. With
+    the song file gone (7 days, or deleted), the page asks for it and fills the form with the old options. A chart that
+    failed its check has no Try again: the same song and options make the same chart.
+  - **A song file that cannot be read** [here, ffmpeg 6.1.1, made-up files; code, tests] is refused at the drop, in
+    plain words ("... it may be damaged or copy-protected. Try another copy of it."): the server decodes the first 10 s
+    and measures the sound that comes out. An exit code does not tell: ffmpeg ends 0 on a FLAC whose sound is noise,
+    with nothing decoded. MP3, FLAC, OGG and M4A files with a few damaged spots still gave 5 s or more of the 10, and
+    pass. A file damaged further in fails in the decode stage, whose errors carry `kind: "song"`; that song does not
+    count towards the pause, so two bad files no longer stop the three good ones behind them for the night. A disk
+    error in that stage keeps its own kind, and counts.
   - **Lyrics only for a song that starts at once** (refused beside the box, and by the server, for a song that would
     wait): they stay a memory file for the seconds before the child reads them, never hours. The lyrics rule
     (`docs/work-orders/M4-10-lyrics.md`) would let the app keep a waiting song's pasted text in `<home>/state/` until

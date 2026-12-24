@@ -533,8 +533,8 @@ def test_uploads(served, monkeypatch):
             answer += chunk
     assert answer.startswith(b"HTTP/1.0 400") and b"stopped after 3 of 9 bytes" in answer
     assert not list((ctx.home / "uploads").glob(".incoming-*"))
-    status, body = upload(ctx, b"x", "x.mp3")
-    assert status == 200 and body["origin"]["name"] == "file name"   # ffmpeg cannot read it: its chart says so
+    status, body = upload(ctx, b"x", "x.mp3")   # ffmpeg cannot read it (tests/test_ui_queue.py)
+    assert status == 415 and body["error"].startswith("songcharter cannot read x.mp3: it may be damaged")
     status, _, body = call(port, "POST", "/api/upload", b"x", {**guarded(port), "X-Filename": "%FF.mp3"})
     assert status == 400 and "percent-encoded UTF-8" in json.loads(body)["error"]
 
@@ -2636,7 +2636,7 @@ def test_the_done_screen_puts_the_install_first_and_folds_the_rest():
     order = ['id="done-title"', 'id="export-box"', 'id="install"', 'id="look"', 'id="art"', 'id="lyrics-line"',
              'id="preview"', 'id="listen-box"', 'id="summary-box"', 'id="again"']
     assert [html.index(x) for x in order] == sorted(html.index(x) for x in order)
-    assert '<details id="summary-box" hidden>\n      <summary>What the build reported</summary>\n      <pre id="summary">' \
+    assert '<details id="summary-box" hidden>\n      <summary id="summary-title">What the build reported</summary>\n      <pre id="summary">' \
            '</pre>\n    </details>' in html
     assert ('<details id="stages-box" open>\n      <summary id="stages-line" hidden></summary>\n      <ol id="stages">'
             '</ol>\n    </details>') in html
@@ -3773,13 +3773,14 @@ def test_the_page_queues_several_songs_and_follows_them_one_after_the_other(tmp_
     assert out["back"] == {"done": True, "progress": False}
     assert out["end"]["title"] == "1 ready, 1 did not finish - songcharter" and out["end"]["released"] is True
     assert out["end"]["done"] is False and out["end"]["keep"] is True and out["end"]["actions"] is False
-    assert out["end"]["rows"][1]["state"] == "Did not finish: it broke" and out["end"]["rows"][1]["buttons"] == ["Look"]
+    assert out["end"]["rows"][1]["state"] == "Did not finish: it broke"
+    assert out["end"]["rows"][1]["buttons"] == ["Try again", "Look"]
     assert out["restart"] == {"text": "3 songs were waiting when songcharter closed. Carry on charts them; Clear the "
                               "list lets them go.", "banner": False, "clear": False, "actions": True,
                               "left": "All 3 songs: about 10 min to 25 min more", "update": True, "running": False}
     assert out["queuePosts"] == ["/api/queue/carry-on", "/api/queue/clear"]
-    assert out["failures"] == ("Two songs in a row did not finish, so the queue is paused: see why with Look. Carry "
-                               "on tries the rest.")
+    assert out["failures"] == ("Two songs in a row did not finish, so the queue is paused: see why with Look. Try "
+                               "again charts that song now, then the rest; Carry on charts the rest without it.")
     assert out["disk"].startswith("C: is nearly full")
     assert out["lyrics"] == {"wait": False, "disabled": True, "song": False, "button": "Chart it"}
     assert out["hours"] == ["5 min", "59 min", "1 h", "1 h 10 min", "3 h 20 min"]
@@ -3793,7 +3794,7 @@ def test_the_page_queues_several_songs_and_follows_them_one_after_the_other(tmp_
     assert out["note"] == {"text": "1 song was not added (1 is waiting already): J.mp3. Drop it again once some are "
                            "charted.", "hidden": False, "progress": False}
     assert out["cancel"] == ["/api/jobs/j3/cancel"] and out["noteAfter"] is True
-    assert out["uploadRefused"] == {"text": "Bad.mp3: That is not a song file songcharter takes. not audio",
+    assert out["uploadRefused"] == {"text": "Bad.mp3: not audio",
                                     "hidden": False, "shown": True}
     assert out["kept"] == {"options": False, "progress": True, "followed": "j4", "locked": True}
     assert out["ended"] == {"options": False, "done": True, "locked": False, "wait": True}

@@ -756,6 +756,11 @@ KEEP_FINISHED = 50        # finished songs kept in the list and queue.json, the 
 FAILURES_PAUSE = 2        # this many songs in a row that do not finish pause the queue (exit 2 is often the machine)
 STATES = ("waiting", "charting", "ready", "check_failed", "not_finished", "cancelled")
 FINISHED = STATES[2:]
+RETRIED = ("not_finished", "cancelled")   # the songs Try again takes (Queue.retry)
+# why it takes no other
+NOT_RETRIED = {"waiting": "This song waits in the list already: it is charted in its turn.",
+               "charting": "This song is charting now.", "ready": "This song is charted already.",
+               "check_failed": "This song is charted already: it did not pass its check."}
 LYRICS_WAIT = ("Lyrics only for a song that starts at once: songcharter keeps pasted lyrics only while it uses them. "
                "Chart this song without them, or add it once nothing is charting.")
 # a song added again while it waits or charts (the same upload and seed; the v0.5.0 review's install-01, M8-14): it
@@ -851,7 +856,9 @@ class Queue:
       * **Pause** ("you"): the charting song finishes and none starts until Carry on.
       * **Two songs in a row that do not finish** (exit 2 or 3, killed, or a song that cannot start) pause the queue
         ("failures"); a failed check (exit 1) is a finished chart, "check_failed".
+        A song file that cannot be charted (the error's kind "song") is not counted: the next song has its own.
       * **The disk** under device.MIN_FREE before a song: paused ("disk", with why).
+      * **Try again** (`retry`) on a song that did not finish or was cancelled: the same row, with its own options.
     """
 
     def __init__(self, jobs: Jobs, home: Path, prepare: Callable[[dict], tuple[Mapping, ChartOptions, str | None]],
@@ -975,7 +982,8 @@ class Queue:
                 "added": e.get("added"),
                 "started": e.get("started"), "ended": e.get("ended"),
                 "error": str(message).split("\n", 1)[0].rstrip(":") if message else None,
-                "lyrics_lost": bool(e.get("lyrics_lost"))}
+                "lyrics": bool(e.get("lyrics")), "lyrics_lost": bool(e.get("lyrics_lost")),
+                "gpu": closing.get("kind") == "gpu" and e["options"].get("device") != "cpu"}
 
     def _left(self) -> dict | None:
         """The whole queue's time left: the waiting songs' ranges summed, with the charting song's time left (its
@@ -1015,27 +1023,13 @@ class Queue:
         one may be charted again; another seed is another version, M8-14); prepare's InputError, or JobRunning, for a
         song that cannot start at once (it is not kept). A chart whose result is out and whose process is still
         exiting is waited for first, as Jobs.start does."""
-        cur = self.jobs.current
-        if cur is not None and cur.state == "running":
-            with cur.cond:
-                closed = cur._closed()
-            if closed:
-                cur.wait_end(END_WAIT_S)
+        self._let_exit()
         with self._lock:
             self._settle()
-            seed = entry_seed(options)
-            same = next((e for e in self.entries if e["state"] in ("waiting", "charting")
-                         and e["upload"].get("id") == upload.get("id") and entry_seed(e["options"]) == seed), None)
-            if same is not None:
-                raise InputError(ALREADY["charting" if same["state"] == "charting" else
-                                         "paused" if self.paused is not None else "waiting"])
+            self._not_listed(upload, options)
             waiting = self._waiting()
             now = self._charting() is None and not waiting
-            if not now and lyrics is not None:
-                raise InputError(LYRICS_WAIT)
-            if len(waiting) >= QUEUE_MAX:
-                raise QueueFull(f"{QUEUE_MAX} song{' is' if QUEUE_MAX == 1 else 's are'} waiting already: add more "
-                                "once some are charted")
+            self._room(now, waiting, lyrics)
             if now:   # a new evening
                 self.run, self.failures, self.paused, self.why, self.restarted = self.run + 1, 0, None, None, 0
             entry = {"id": secrets.token_hex(6), "run": self.run,
@@ -1056,6 +1050,75 @@ class Queue:
             self._save()
             self.log(f"queue: {entry['upload'].get('name')} " + (f"started (job {job.id})" if job else
                                                                  f"waits ({len(self._waiting())} waiting)"))
+            return dict(entry), job
+
+    def _let_exit(self) -> None:
+        """A chart whose result is out and whose process is still exiting is waited for."""
+        cur = self.jobs.current
+        if cur is not None and cur.state == "running":
+            with cur.cond:
+                closed = cur._closed()
+            if closed:
+                cur.wait_end(END_WAIT_S)
+
+    def _not_listed(self, upload: Mapping[str, Any], options: Mapping[str, Any]) -> None:
+        """An InputError (ALREADY) when the same upload with the same seed waits or charts already."""
+        seed = entry_seed(options)
+        same = next((e for e in self.entries if e["state"] in ("waiting", "charting")
+                     and e["upload"].get("id") == upload.get("id") and entry_seed(e["options"]) == seed), None)
+        if same is not None:
+            raise InputError(ALREADY["charting" if same["state"] == "charting" else
+                                     "paused" if self.paused is not None else "waiting"])
+
+    @staticmethod
+    def _room(now: bool, waiting: Sequence[dict], lyrics: str | None) -> None:
+        """What a song that cannot start at once (`now` false) is refused for: lyrics, or a full list."""
+        if not now and lyrics is not None:
+            raise InputError(LYRICS_WAIT)
+        if not now and len(waiting) >= QUEUE_MAX:
+            raise QueueFull(f"{QUEUE_MAX} song{' is' if QUEUE_MAX == 1 else 's are'} waiting already: add more "
+                            "once some are charted")
+
+    def retry(self, entry_id: Any, options: Mapping[str, Any], estimate: Mapping[str, Any] | None = None,
+              lyrics: str | None = None) -> tuple[dict, Job | None]:
+        """Try again: a song of the list that did not finish or was cancelled (else NotInQueue) charted again with
+        `options` (its own: server.py's Handler._retry), in the row it has: (its entry, its job when it starts at once,
+        which it does with nothing charting, whatever the list is paused for). A list that failures or the disk had
+        paused goes on after it; one he paused, or a restart did, stays paused. While another song charts it waits in
+        its place, without `lyrics`, as in `add`. A second press finds the song charting or waiting, so it is
+        refused; a song that cannot start keeps its row as it was."""
+        self._let_exit()
+        with self._lock:
+            self._settle()
+            entry = self._find(entry_id)
+            if entry is None:
+                raise NotInQueue("That song is not in the list any more: drop it again.")
+            if entry["state"] not in RETRIED:
+                raise NotInQueue(NOT_RETRIED[entry["state"]])
+            self._not_listed(entry["upload"], options)
+            now = self._charting() is None
+            self._room(now, self._waiting(), lyrics)
+            low = self._low() if now and self.paused == "disk" else None
+            if low:
+                raise InputError(low)
+            before = dict(entry)
+            entry.update(state="waiting", run=self.run, options={k: v for k, v in options.items() if k != "lyrics"},
+                         estimate=dict(estimate) if estimate else None, lyrics=lyrics is not None, job=None,
+                         job_state=None, started=None, ended=None, closing=None)
+            entry.pop("lyrics_lost", None)
+            job = None
+            if now:
+                try:
+                    job = self._start(entry, lyrics)
+                except BaseException:
+                    entry.clear()
+                    entry.update(before)
+                    raise
+                self.failures = 0
+                if self.paused in ("failures", "disk"):
+                    self.paused, self.why = None, None
+            self._save()
+            self.log(f"queue: {entry['upload'].get('name')} again: " + (f"started (job {job.id})" if job else "waits"))
             return dict(entry), job
 
     def _start(self, entry: dict, lyrics: str | None = None) -> Job:
@@ -1174,10 +1237,18 @@ class Queue:
             self.failures = 0
         else:
             entry["state"] = "not_finished"
-            self.failures += 1
+            if (closing or {}).get("kind") != "song":   # an unreadable file says nothing about the next one
+                self.failures += 1
         self.log(f"queue: {entry['upload'].get('name')}: {entry['state']}")
         self._pause_on_failures()
         self._save()
+
+    def _low(self) -> str | None:
+        """`disk_low`, or None when the disk could not be measured: no pause for that."""
+        try:
+            return self.disk_low()
+        except Exception:  # noqa: BLE001
+            return None
 
     def _pause_on_failures(self) -> None:
         if self.failures >= FAILURES_PAUSE and self._waiting() and self.paused is None:
@@ -1193,10 +1264,7 @@ class Queue:
                 return
             if self.paused is not None:
                 return
-            try:
-                low = self.disk_low()
-            except Exception:  # noqa: BLE001  the disk not measured: no pause for it
-                low = None
+            low = self._low()
             if low:
                 self.paused, self.why = "disk", low
                 self.log(f"queue: paused: {low}")

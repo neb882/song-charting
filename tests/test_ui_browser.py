@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -29,7 +30,7 @@ DOCTOR = {"device": {"chosen": "cuda", "reason": None}, "gpu": {"name": "Made-Up
           "guitar_device": "cuda", "guitar_reason": None, "notes": [], "ok": True,
           "cpu": {"logical": 4, "threads_default": 3}, "problems": [], "components": {}}
 # argv: the control folder, the song file, the chart's folder, the work folder. <control>/<title>.end holds how that
-# song ends ("ok", "fail", "stop"): the chart waits for the file, but for "ok" when <control>/run is there
+# song ends ("ok", "fail", "stop", "gpu"): the chart waits for the file, but for "ok" when <control>/run is there
 CHART = r'''
 import json, shutil, sys, time
 from pathlib import Path
@@ -51,7 +52,11 @@ for k, stage in enumerate(("decode", "guitar"), 1):
         how = end.read_text() if end.exists() else "ok"
     ev(event="stage_end", stage=stage, seconds=1.0, cached=False, detail="done")
 if how == "stop":
-    ev(event="error", exit=2, message="The guitar's GPU run failed. Close programs that use the GPU and chart it again.")
+    ev(event="error", kind="tool", exit=2, message="The guitar's run was stopped. Close other programs and chart it again.")
+    sys.exit(2)
+if how == "gpu":
+    ev(event="error", kind="gpu", exit=2, message="The guitar's GPU run failed. Close programs that use the GPU and chart "
+       "it again. If it fails again, set Device to CPU.\n\nautochart seed 1 failed (exit 1):\nengine line one")
     sys.exit(2)
 ok = how == "ok"
 if not ok:
@@ -186,6 +191,20 @@ class Page:
         part = self.control / f"{name}.part"   # put there whole: the chart reads it as soon as it is there
         part.write_text(how)
         os.replace(part, self.control / f"{name}.end")
+
+    def not_ended(self, name):
+        """The song's next chart waits for its end again."""
+        (self.control / f"{name}.end").unlink()
+
+    def press(self, name, button):
+        """A button of a song's row in Your songs, clicked."""
+        find = f"""[...document.querySelectorAll("#queue-box li")].filter((li) => li.checkVisibility() &&
+          li.innerText.includes({json.dumps(name)})).flatMap((li) => [...li.querySelectorAll("button")])
+          .find((b) => b.innerText === {json.dumps(button)})"""
+        self.b.wait(find)
+        self.b.js("document.querySelectorAll('#pressed').forEach((b) => b.removeAttribute('id'))")
+        self.b.js(f"void ({find}.id = 'pressed')")
+        self.b.click("#pressed")
 
     def entry(self, name):
         return next(e for e in self.app.queue.snapshot()["entries"] if name in e["name"])
@@ -1034,6 +1053,101 @@ def test_a_drop_elsewhere_is_not_the_song_file_asked_for(page):
     b.js("""takeDrop({ files: [new File([], "Shut")], items: [{ kind: "file", webkitGetAsEntry: () => ({ name: "Shut",
       isDirectory: true, createReader: () => ({ readEntries: (ok, no) => no(new Error("no")) }) }) }] })""")
     assert b.text("#note-text").startswith("Your browser could not read that folder")
+
+
+def test_try_again_on_the_done_screen(page):
+    """A song that did not finish: its Done screen has what to do, the engine's lines in a fold, Try again, and after a
+    failure of the GPU's Try again on the CPU. Pressed, the same song charts in the row it had, with its options, and
+    he follows it; a second failure offers it again, no CPU any more. A cancelled song: Chart it again. A chart that is
+    ready offers neither."""
+    b = page.open()
+    b.drag([page.song("Glass Harbour")])
+    b.wait("adding() && !state.up")
+    b.js("document.querySelector('#options').elements.title.value = ''")
+    b.click("#options input[name=title]")
+    b.type("Glass Harbour")
+    page.end("Glass Harbour", "gpu")
+    b.click("#chart-top")
+    b.wait("document.getElementById('done-title').innerText === 'It did not finish'")
+    b.wait("!document.getElementById('retry-row').hidden")
+    buttons = "[...document.querySelectorAll('#retry-row button')].map((x) => x.innerText)"
+    assert b.js(buttons) == ["Try again", "Try again on the CPU (slower)"]
+    assert "engine line one" not in b.text("#done-text") and b.text("#done-text").endswith("set Device to CPU.")
+    assert b.shown("#summary-box") and b.text("#summary-title") == "What the engine said" and not b.shown("#summary")
+    first = page.app.jobs.current
+    page.not_ended("Glass Harbour")
+    b.js("window.posts = 0, void (() => { const real = window.fetch; window.fetch = (p, i) => { "
+         "if (String(p).endsWith('/retry')) posts += 1; return real(p, i); }; })()")
+    b.js("void (() => { const x = document.querySelector('#retry-row .retry-cpu'); x.click(); x.click(); })()")
+    page.charting()
+    b.wait("state.job.job !== " + json.dumps(first.id))
+    again = page.app.jobs.current
+    assert b.js("posts") == 1 and len(page.app.queue.entries) == 1 and b.js(SCREENS) == ["progress-screen"]
+    assert again.options.as_dict() == {**first.options.as_dict(), "device": "cpu"}
+    page.end("Glass Harbour", "gpu")
+    b.wait("document.getElementById('done-title').innerText === 'It did not finish' && state.shown === state.job.job && "
+           "!document.getElementById('retry-row').hidden")
+    assert b.js(buttons) == ["Try again"]   # it failed on the CPU too
+    page.not_ended("Glass Harbour")
+    b.click("#retry-row .retry")
+    page.charting()
+    b.click("#cancel")
+    b.wait("document.getElementById('done-title').innerText === 'Cancelled' && !document.getElementById('retry-row').hidden")
+    assert b.js(buttons) == ["Chart it again"]
+    page.end("Glass Harbour")
+    b.click("#retry-row .retry")
+    b.wait("document.getElementById('done-title').innerText === 'Ready'")
+    assert not b.shown("#retry-row") and len(page.app.queue.entries) == 1 and page.entry("Glass Harbour")["state"] == "ready"
+
+
+def test_try_again_in_the_list(page):
+    """In Your songs: a song that failed while others wait goes back to waiting in its place on Try again, once for a
+    double click, and is charted before the songs under it. One that had lyrics asks for them first; what he pastes
+    stays, with the focus, while a song ends. One whose file songcharter no longer has asks for the file."""
+    b = page.open()
+    page.end("Glass Harbour", "stop")
+    page.chart("Glass Harbour", "Moth Parade", "Tin Lanterns")
+    page.ended("Glass Harbour", "not_finished")
+    page.not_ended("Glass Harbour")
+    b.wait("entries()[0].state === 'not_finished' && entries()[1].state === 'charting'")
+    # a double click, its second press on the button the row has by then
+    b.js("""(async () => {
+      const press = (label) => { const x = [...document.querySelectorAll("#queue-list li:first-child button")]
+        .find((b) => b.innerText === label); if (x) x.click(); return !!x; };
+      if (!press("Try again") || !press("Try again")) throw new Error("no Try again");
+      while (!press("Remove")) await new Promise((ok) => setTimeout(ok, 5)); })()""")
+    time.sleep(0.3)
+    assert [e["state"] for e in page.app.queue.snapshot()["entries"]] == ["waiting", "charting", "waiting"]
+    page.end("Moth Parade", "stop")   # the second in a row: the list pauses
+    b.wait("state.queue.paused === 'failures' && !state.running")
+    b.click("#carry-on")
+    b.wait("state.running && state.job.upload.name.includes('Glass')")
+    # its lyrics: the server's entry says it had some, as a chart that started at once with them would
+    with page.app.queue._lock:
+        page.app.queue._find(page.entry("Moth Parade")["id"])["lyrics"] = True
+    b.wait("entries().some((e) => e.name.includes('Moth') && e.lyrics)")
+    page.press("Moth Parade", "Try again")
+    b.wait("document.activeElement.tagName === 'TEXTAREA'")
+    assert "paste them again once nothing is charting" in b.text("#queue-list .chart-again")
+    b.type("zorp quiv")
+    page.end("Glass Harbour")
+    page.end("Tin Lanterns")
+    page.ended("Tin Lanterns")
+    b.wait("entries().every((e) => e.state !== 'charting') && !state.running")
+    assert b.js("[document.activeElement.tagName, document.activeElement.value]") == ["TEXTAREA", "zorp quiv"]
+    shutil.rmtree(S.uploads_folder(page.home) / page.app.queue._find(page.entry("Moth Parade")["id"])["upload"]["id"])
+    page.press("Moth Parade", "Chart it")
+    b.wait("!document.getElementById('again-drop').hidden")
+    assert "drop its song file again" in b.text("#again-drop-text") and on_top(b, "drop-title")
+    b.drag([page.song("Slow Comet")])
+    b.wait("document.getElementById('drop-error').innerText.startsWith('That is not the song file of')")
+    page.not_ended("Moth Parade")
+    b.drag([page.song("Moth Parade")])
+    page.charting()
+    assert page.app.jobs.current.options.lyrics == "zorp quiv" and not b.shown("#again-drop")
+    page.end("Moth Parade")
+    b.wait("document.getElementById('done-title').innerText === 'Ready'")
+    assert [e["state"] for e in page.app.queue.snapshot()["entries"]] == ["ready"] * 3
 
 
 def test_the_keyboard_reaches_the_file_choosers(page):

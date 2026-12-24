@@ -64,6 +64,8 @@ Nothing is downloaded or installed; charting never waits for it.
     charts the guitar on the GPU, `quick` estimate.for_job's range with every option at its default (1 take),
     `best` with 4 takes (null off the GPU); `edited`: whether somebody changed files in the folder of the chart it
     would replace (jobs.edited_by_hand).
+    A file whose first 10 s do not decode (audio.head_seconds: damaged, or copy-protected) is a 415 in plain words, and
+    nothing of it is kept.
   * POST /api/upload/image (M4-11): a picture for the album art or the background, as the song is uploaded (the same
     guards, folder and pruning; upload.json's kind "image"). An extension not in art.EXTENSIONS: 415; over
     art.MAX_BYTES (20 MB): 413. It must decode as art.py's checks say (a JPEG, PNG or WebP within its pixel limit),
@@ -93,11 +95,20 @@ Nothing is downloaded or installed; charting never waits for it.
     waiting when songcharter closed), "run", "max", "entries" ({"id", "run", "name", "chart", "title",
     "artist" (the finished chart's own, from its result event; null for one an earlier build made), "state" (waiting,
     charting, ready, check_failed, not_finished, cancelled), "job", "estimate", "added", "started", "ended",
-    "error"}), "left" ({"low_s", "high_s", "songs"}: the whole queue's time left, or null), "version" (this
+    "error", "lyrics", "lyrics_lost", "gpu"}), "left" ({"low_s", "high_s", "songs"}: the whole queue's time left, or
+    null), "version" (this
     songcharter's: a page that a different version answers loads itself again)}. POST /api/queue/pause
     (after this song; 409 when none waits), /api/queue/carry-on, /api/queue/clear (every song but the charting
     one), /api/queue/remove {"entry"} (409 for the charting one or none): each answers the queue. A cancel ends the
     charting song only, and the next starts.
+  * **Try again**: POST /api/queue/retry {"entry", "device"?, "lyrics"?, "upload"?}: a song of the list that did not
+    finish or was cancelled, charted again in the row it has, with the options and the pictures the list keeps (a
+    job's snapshot does not say which pictures: jobs.Queue.retry); `device` "cpu" puts it on the CPU; `lyrics` as the
+    page's form gives them (the entry's `lyrics` says whether it had some: they are never kept). 202 {"job", "entry",
+    "state"} as POST /api/jobs, 409 for a song that charts, waits or is charted already (a double click makes one).
+    400 {"error", "drop": true, "name"} when the song file is no longer among the uploads: the page asks for it, and
+    sends its id as `upload`, which must be the same file's. An entry's `gpu` is true when its error was the GPU's
+    and the CPU is still to try.
   * **By job id** (M8-10): every route below on "current" also takes a job's id (/api/jobs/<yyyyMMdd-HHmmss[-n]>/...,
     JOB_PATH), for a finished song's Done screen once the next has started: the current job, or the queue's record
     of a finished one (jobs.Kept, from queue.json after a restart too), or, once the list has dropped it (Clear the
@@ -239,10 +250,9 @@ from ..errors import InputError, ToolError
 from ..timed import DIFFICULTIES, INSTRUMENTS
 from . import estimate, feedback
 from . import home as default_home
-from .jobs import (CLOSING, LIBRARY_ID, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue, NotRunning, Queue,
-                   QueueFull, chart_folders, chart_id, chart_seed, edited_by_hand, entry_seed, find_chart,
-                   last_chart_is, library, parse_options,
-                   queued_uploads, read_chart, read_report, rechart, song_named, stop_orphan, upload_of, version_of)
+from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
+                   NotRunning, Queue, QueueFull, chart_folders, chart_id, chart_seed, edited_by_hand, entry_seed,
+                   find_chart, last_chart_is, library, parse_options, queued_uploads, read_chart, read_report, rechart, song_named, stop_orphan, upload_of, version_of)
 
 APP = "songcharter"
 PORTS = range(8765, 8785)          # 8765-8784
@@ -813,6 +823,8 @@ class Handler(BaseHTTPRequestHandler):
                                     "state": "charting" if job is not None else "waiting"})
         if path in QUEUE_POSTS:
             return self._queue(path)
+        if path == "/api/queue/retry":
+            return self._retry(self._read_json())
         m = JOB_PATH.match(path)
         if m and m[2] == "/cancel":   # by id (M8-10's review S-S1): only while that job is the running one
             self._drain()
@@ -859,11 +871,13 @@ class Handler(BaseHTTPRequestHandler):
         raise Refused(404, "not found")
 
     # --- the queue (M8-10)
-    def _add(self, upload: dict, options: Any, lyrics: Any = None, cached: bool = False) -> tuple[dict, Job | None]:
-        """A song into the queue (POST /api/jobs, and "Chart it differently"): the page's `options` checked, its
-        pictures' upload ids made into their paths for the check (the queue keeps the ids: none comes from the page),
-        its estimate (`cached`: its stages but the guitar's takes come from the cache, estimate.for_job), and the
-        lyrics (the options', else `lyrics`); Refused 400 or 409 as the module docstring says."""
+    def _add(self, upload: dict, options: Any, lyrics: Any = None, cached: bool = False,
+             retry: str | None = None) -> tuple[dict, Job | None]:
+        """A song into the queue (POST /api/jobs, and "Chart it differently"), or, with the list's entry `retry`, that
+        song again in its row (Try again): the page's `options` checked, its pictures' upload ids made into their paths
+        for the check (the queue keeps the ids: none comes from the page), its estimate (`cached`: its stages but the
+        guitar's takes come from the cache, estimate.for_job), and the lyrics (the options', else `lyrics`); Refused
+        400 or 409 as the module docstring says."""
         app = self.app
         given = dict(options) if isinstance(options, dict) else options   # the queue keeps the pictures' ids
         if isinstance(options, dict):   # the images' upload ids become their paths: none comes from the page
@@ -889,7 +903,11 @@ class Handler(BaseHTTPRequestHandler):
             app.log(f"estimate: internal error:\n{traceback.format_exc()}", console=False)
             est = None
         try:
+            if retry is not None:
+                return app.queue.retry(retry, given or {}, estimate=est, lyrics=opts.lyrics)
             return app.queue.add(upload, given or {}, estimate=est, lyrics=opts.lyrics)
+        except NotInQueue as e:
+            raise Refused(409, str(e)) from None
         except (JobRunning, QueueFull) as e:
             raise Refused(409, str(e) if isinstance(e, QueueFull) else f"a chart is running already (job {e})"
                           ) from None
@@ -1050,6 +1068,36 @@ class Handler(BaseHTTPRequestHandler):
             name = m[2][:-len(".failed")] if m[2].endswith(".failed") else m[2]
             raise Refused(400, f"{name}'s folder is not there any more: it was moved or deleted")
         return chart
+
+    def _retry(self, body: dict) -> None:
+        """POST /api/queue/retry (the module docstring): a song that did not finish, or was cancelled, again."""
+        app = self.app
+        ref, given, on, lyrics = (body.get(k) for k in ("entry", "upload", "device", "lyrics"))
+        entry = next((e for e in app.queue.snapshot_entries() if e["id"] == ref), None)
+        if entry is None:
+            raise Refused(409, "That song is not in the list any more: drop it again.")
+        if entry["state"] in NOT_RETRIED:   # before its file is looked for: a second press, from another tab
+            raise Refused(409, NOT_RETRIED[entry["state"]])
+        if on not in (None, "cpu"):
+            raise Refused(400, f"device is cpu or not given, not {on!r}")
+        if lyrics is not None and not isinstance(lyrics, str):
+            raise Refused(400, "lyrics is text")
+        name, song = entry["upload"].get("name") or "the song", entry["upload"].get("id")
+        if given is not None and given != song:
+            raise Refused(400, f"That is not the song file of {name} (its sound is not the same): drop that file, or "
+                               "press Not now to chart this one as a new song.")
+        upload = read_upload(app.home, song)
+        if upload is None:   # the uploads go after 7 days: the page asks for the file again
+            return self._json(400, {"error": f"songcharter no longer has the song file of {name}: drop it again.",
+                                    "drop": True, "name": name})
+        options = {**entry["options"], **({"device": "cpu"} if on else {})}
+        for key, what in IMAGE_OPTIONS.items():   # it was there when the song was added
+            if options.get(key) is not None and read_upload(app.home, options[key], kind="image") is None:
+                raise Refused(400, f"songcharter no longer has the {what} you chose for {name}: drop the song again, "
+                                   "and choose the picture again.")
+        entry, job = self._add(upload, options, lyrics if lyrics and lyrics.strip() else None, retry=ref)
+        return self._json(202, {"job": job.id if job is not None else None, "entry": entry["id"],
+                                "state": "charting" if job is not None else "waiting"})
 
     def _queue(self, path: str) -> None:
         queue = self.app.queue
@@ -1350,10 +1398,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def _upload(self) -> dict:
         name, target, dest, n, key = self._receive(AUDIO, MAX_UPLOAD, "a song file songcharter takes")
-        from .. import pipeline   # numpy loads with it
+        from .. import audio, pipeline   # numpy loads with them
+        seconds = estimate.duration(dest)   # the progress screen's estimate (M7-10)
+        head = audio.head_seconds(dest)
+        if head is not None and (head == 0 or (head < 1 and (seconds or 0) > audio.HEAD_S)):   # [judgement: 1 s]
+            dest.unlink(missing_ok=True)
+            if not (target / "upload.json").is_file():
+                shutil.rmtree(target, ignore_errors=True)
+            self.app.log(f"upload refused: {name} ({n} bytes, {head:g} s of its first {audio.HEAD_S:g} decode)")
+            raise Refused(415, audio.unreadable(name))
         tags = pipeline.read_tags(dest)
         meta, origin = pipeline.song_metadata(Path(name), tags, {})   # the name as dropped, not its safe form
-        seconds = estimate.duration(dest)   # the progress screen's estimate (M7-10)
         self._keep(target, dest, {"id": target.name, "name": name, "file": dest.name, "bytes": n, "sha256": key,
                                   "metadata": meta, "origin": origin, "seconds": seconds, "uploaded": time.time()})
         self.app.log(f"upload {target.name}: {name} ({n} bytes" + (f", {seconds} s)" if seconds else ")"))
