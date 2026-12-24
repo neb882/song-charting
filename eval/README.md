@@ -37,8 +37,8 @@ How to read them:
 
 - **The metronome** (`metronome`) is the F1 of a chart that plays every line of the human's own tempo map from the
   part's first note to its last: 8ths or 16ths, whichever does better. It hears nothing of the song, so an F1 near it
-  says nothing: a bass of 0.76 where the metronome has 0.92 is a bad bass, a guitar of 0.77 where it has 0.40 is a good
-  guitar. It has the human's exact tempo, which our chart must find, so it can also beat a chart that is right.
+  says nothing: a bass of 0.74 where the metronome has 0.92 is a bad bass, one of 0.76 where it has 0.30 is a good
+  one. It has the human's exact tempo, which our chart must find, so it can also beat a chart that is right.
 - **The constant offset** (`timing.offset_ms`, plus: the chart is late) is the one shift, up to 120 ms, that puts the
   most notes within 25 ms of the human's. F1 and the pads leave it on, for the player hears it. The lanes, the
   strum/HOPO/tap agreement, the cymbals and the fast runs take it off first and compare each note with its nearest
