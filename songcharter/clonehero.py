@@ -24,11 +24,12 @@ the programs that hold a new folder for a moment (OneDrive's sync, antivirus).
   * **Installing** (`install`): into songs/<the song folder's name>.
       - **What is there already** (`_place`), our own by its marks (song.ini says charter = songcharter, and it holds
         report.json): songs/<name> and our charts of the same song under other names (below). This very chart, every
-        file but report.json byte for byte (`holds`): `already`, and nothing is written. A chart of the same song file
-        (`song_id`): Exists "same", and replace=True replaces it in its own folder. A chart of another file of the
-        same song: Exists "file", and replace=True replaces that one, or keep_both=True keeps it. Another song in
-        songs/<name>, or a folder songcharter did not make: Exists ("other", or `ours` False), never replaced, and
-        keep_both=True goes beside it. Keep both is songs/<name> (2), or the next number free.
+        file but report.json byte for byte (`holds`): `already`, and nothing is written (our leftovers for its name go,
+        below). A chart of the same song file (`song_id`): Exists "same", and replace=True replaces it in its own
+        folder. A chart of another file of the same song: Exists "file", and replace=True replaces that one, or
+        keep_both=True keeps it. Another song in songs/<name>, or a folder songcharter did not make: Exists ("other",
+        or `ours` False), never replaced, and keep_both=True goes beside it. Keep both is songs/<name> (2), or the
+        next number free.
       - A chart in Songs somebody **changed by hand** (`changed_by_hand`) is replaced only when the request says that
         the person was told (edited=True); else Exists says it, `edited`.
       - **Our charts of the same song under another name** (`older_charts`, M5-13): each folder at the top of
@@ -38,11 +39,12 @@ the programs that hold a new folder for a moment (OneDrive's sync, antivirus).
         40 characters and M5-06 at 80, so a song charted under v0.1.0 whose "Artist - Title" ran longer is in songs
         under v0.1.0's cut, and Clone Hero would list the song twice; a folder of ours the person renamed is one
         too, as is one put beside another by Keep both. Of the same song file they count as the existing chart: Exists
-        (ours) names the first when replace is false; with
-        replace=True each goes to replaced/ as a same-name one does, after the new chart is in place (renamed aside
-        to .<the new name>.songcharter-<8 hex>.old, so a move that fails is a leftover the next install clears). A
-        folder without our marks, or one of ours with another song in it (a v0.1.0 cut two songs share), is never
-        touched. The cost: one look at each folder in songs (report.json), and song.ini read in our own.
+        (ours) names the first (songs/<name> itself when it is one) and says whether that one was changed by hand; with
+        replace=True it goes to replaced/, and with it each other one that is unchanged for certain, as a same-name one
+        does, after the new chart is in place (renamed aside to .<the new name>.songcharter-<8 hex>.old, so a move that
+        fails is a leftover the next install clears). One the question did not name that was, or may have been, changed
+        by hand stays in songs, and `note` says so. A folder without our marks, or one of ours with another song in it
+        (a v0.1.0 cut two songs share), is never touched. The cost: one look at each folder in songs (report.json), and song.ini read in our own.
       - The copy goes to songs/.<name>.songcharter-<8 hex>.tmp, contents only (shutil.copyfile, never copystat: not
         shutil.copytree, which copies each folder's timestamps and modes, what drvfs refuses). Its report.json is
         written without the account's name (`shareable`), as in the zip.
@@ -58,11 +60,12 @@ the programs that hold a new folder for a moment (OneDrive's sync, antivirus).
         older chart cannot be put back either, Blocked names its .old folder (`old`).
       - **Our own leftovers** for this name (`leftovers`: .<name>.songcharter-<8 hex>.tmp or .old, each a real
         folder that is_ours), from a blocked replace, a temporary folder Windows would not let go, or a run that
-        stopped halfway, are dealt with on the next install of that name that goes ahead: a .old goes to
+        stopped halfway, are dealt with on the next install of that name that goes ahead or is `already`: a .old goes to
         $SONGCHARTER_HOME/replaced/ as a replaced chart would, a .tmp is deleted. Anything else is never touched.
   * **What was put where** (`installs`): $SONGCHARTER_HOME/state/installed.json, each folder in Songs with its chart's
     id, song file, files' SHA-256 and notes.chart's time and size. The page's lists read "In Clone Hero" from it
-    (`in_clone_hero`), with one look at each folder recorded, so one deleted in Windows is no longer in.
+    (`in_clone_hero`), with one look at each folder recorded, so one deleted in Windows, or half deleted, is no
+    longer in.
   * **Under OneDrive** (`under_onedrive`): whether a path lies under one of wsl.onedrive_roots() (compared without
     case, as drvfs and Windows do). The page says so when a write is blocked; the diagnostics record it.
   * **Windows' name for a path** (`windows_path`, in WSL): X:\\... for /mnt/x/..., \\\\wsl.localhost\\<distro>\\...
@@ -420,15 +423,19 @@ def _stat(folder: Path) -> list[int] | None:
 
 def record_install(home: Path | str, target: Path, src: Path, chart: str | None) -> None:
     """`target`, which holds the chart in `src`, into the record (`installs`), and the folders out of it that are gone
-    from a Songs folder that is there. A record that cannot be written costs a mark in the lists, not the install."""
+    from a Songs folder that is there; nothing is written when the record says just that already. A record that cannot
+    be written costs a mark in the lists, not the install."""
     path = Path(home).joinpath(*INSTALLED)
     kept = {k: v for k, v in installs(home).items() if _is_dir(Path(k)) or not _is_dir(Path(k).parent)}
     part = path.with_name(path.name + ".part")
     try:
         files = {p.name: file_sha256(p) for p in _chart_files(src)}
-        kept[str(target)] = {"chart": chart, "song": (chart or "").partition(":")[0] or song_id(src),
-                             "notes": files.get("notes.chart"), "stat": _stat(target), "files": files,
-                             "time": round(time.time(), 1)}
+        row = {"chart": chart, "song": (chart or "").partition(":")[0] or song_id(src),
+               "notes": files.get("notes.chart"), "stat": _stat(target), "files": files}
+        was = kept.get(str(target), {})
+        if {k: was.get(k) for k in row} == row:
+            return
+        kept[str(target)] = {**row, "time": round(time.time(), 1)}
         path.parent.mkdir(parents=True, exist_ok=True)
         part.write_text(json.dumps(kept, indent=1) + "\n", encoding="utf-8")
         os.replace(part, path)
@@ -456,15 +463,18 @@ def changed_by_hand(home: Path | str, folder: Path) -> bool | None:
 def in_clone_hero(home: Path | str, songs: Path | None) -> Callable[[str | None, str | None], str | None]:
     """A look-up for the page's lists: (song, notes) -> "in" when the chart of that song file whose notes.chart has
     that SHA-256 (or its start) is in the Songs folder, "changed" when it was put there and its notes.chart has been
-    changed since, else None. From the record (`installs`), with one look at each recorded folder and never a walk
-    through Songs: reading it is slow from WSL. A notes.chart whose time or size moved is read again."""
+    changed since, else None, as when a file of the chart's is gone from there. From the record (`installs`), with one
+    look at each recorded folder and never a walk through Songs: reading it is slow from WSL. A notes.chart whose time
+    or size moved is read again."""
     found: list[tuple[str | None, str, str]] = []
     for name, row in installs(home).items() if songs is not None else ():
-        folder, notes = Path(name), row.get("notes")
+        folder, notes, files = Path(name), row.get("notes"), row.get("files")
         if folder.parent != songs or not isinstance(notes, str):
             continue
-        stat = _stat(folder)
         try:
+            if not set(files if isinstance(files, dict) else ()) <= set(os.listdir(folder)):
+                continue
+            stat = _stat(folder)
             same = stat == row.get("stat") or file_sha256(folder / "notes.chart") == notes
         except OSError:   # deleted in Windows, or by Clone Hero
             continue
@@ -559,8 +569,8 @@ def _to_replaced(old: Path, home: Path | str, name: str, stamp: str) -> Path:
 
 def _tidy(songs: Path, name: str, home: Path | str, stamp: str, sleep: Callable[[float], None]
           ) -> tuple[list[Path], list[str]]:
-    """Deal with our leftovers for `name` (the module docstring): where each .old went, and a note for each that
-    stays."""
+    """Deal with our leftovers for `name` (the module docstring): where each .old went, and a note for each, the ones
+    that stay last."""
     moved, notes = [], []
     for kind, p in leftovers(songs, name):
         if kind == "tmp":
@@ -573,7 +583,7 @@ def _tidy(songs: Path, name: str, home: Path | str, stamp: str, sleep: Callable[
         except OSError as e:
             notes.append(f"an older chart stays in {p}: moving it into {Path(home) / REPLACED} failed "
                          f"({e.strerror or type(e).__name__})")
-    return moved, notes
+    return moved, [f"an older chart left in Songs went to {p}" for p in moved] + notes
 
 
 def _free(songs: Path, name: str) -> Path:
@@ -586,9 +596,10 @@ def _free(songs: Path, name: str) -> Path:
 
 
 def _place(src: Path, songs: Path, home: Path | str, replace: bool, keep_both: bool, edited: bool
-           ) -> tuple[Path, list[Path]]:
-    """Where `src` goes in Songs, and the charts there it replaces; Exists when that is for the person to say (the
-    module docstring, "What is there already")."""
+           ) -> tuple[Path, list[Path], list[str]]:
+    """Where `src` goes in Songs, the charts there it replaces, and a note for each other chart of the song file that
+    stays as the person may have changed it; Exists when that is for the person to say (the module docstring, "What is
+    there already")."""
     target = songs / src.name
     there = target.exists() or target.is_symlink()
     ours = there and target.is_dir() and not target.is_symlink() and is_ours(target)
@@ -597,15 +608,19 @@ def _place(src: Path, songs: Path, home: Path | str, replace: bool, keep_both: b
         found = [f for f, k in kind.items() if k == how]
         if not found or (how == "file" and keep_both):
             continue
-        if how == "file":   # each file of the song he kept is a chart of its own: only the one he was asked about
-            found = found[:1]
-        changed = [changed_by_hand(home, f) for f in found]
-        if not replace or (True in changed and not edited):
-            raise Exists(found[0], True, how, True if True in changed else changed[0])
-        return (found[0] if there and target not in found else target), found
+        named = found[0]   # the one the question names, and Replace is for
+        changed = changed_by_hand(home, named)
+        if not replace or (changed and not edited):
+            raise Exists(named, True, how, changed)
+        # each other file of the song he kept is a chart of its own; of this file, only what nobody changed goes too
+        rest = {f: changed_by_hand(home, f) for f in found[1:]} if how == "same" else {}
+        stay = [f"another chart of this song, {f.name}, stays in Clone Hero: it "
+                f"{'was' if c else 'may have been'} changed by hand" for f, c in rest.items() if c is not False]
+        return (named if there and target not in found else target,
+                [named, *(f for f, c in rest.items() if c is False)], stay)
     if there and not keep_both:
         raise Exists(target, ours, kind.get(target), changed_by_hand(home, target) if ours else None)
-    return _free(songs, src.name), []
+    return _free(songs, src.name), [], []
 
 
 def install(song_folder: Path | str, songs: Path | str, home: Path | str, replace: bool = False, *,
@@ -617,26 +632,25 @@ def install(song_folder: Path | str, songs: Path | str, home: Path | str, replac
     replace was changed by hand and `edited` does not say the person knows; Blocked (403, or 507 when the drive is
     full) when it does not finish. `chart`: the library's id of this chart, for the record (`record_install`).
     `rename` and `sleep` are os.rename's and time.sleep's stand-ins for tests. Our leftovers for the name go first
-    (_tidy), the older charts under other names last (_replace_older); `note` says what of them stays, or where an
-    older chart went."""
+    (_tidy), also when the chart is there `already`, the older charts under other names last (_replace_older); `note`
+    says what of them stays, or where an older chart went."""
     src, songs = Path(song_folder), Path(songs)
     if not src.is_dir():
         raise InputError(f"the song folder {src} does not exist")
     if not _is_dir(songs):
         raise InputError(f"the Songs folder {songs} does not exist")
     named = songs / src.name
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(time.time() if now is None else now))
     ours = [named] if named.is_dir() and not named.is_symlink() and is_ours(named) else []
     for folder in ours + older_charts(songs, src):
         if holds(folder, src):
-            if installs(home).get(str(folder), {}).get("chart") != chart:
-                record_install(home, folder, src, chart)
-            return Installed(folder, already=True)
-    target, older = _place(src, songs, home, replace, keep_both, edited)
+            record_install(home, folder, src, chart)
+            moved, notes = _tidy(songs, folder.name, home, stamp, sleep)
+            return Installed(folder, moved[0] if moved else None, "; ".join(notes) or None, already=True)
+    target, older, stay = _place(src, songs, home, replace, keep_both, edited)
     name, existed = target.name, target in older
     older = [f for f in older if f != target]
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(time.time() if now is None else now))
     moved, notes = _tidy(songs, name, home, stamp, sleep)
-    notes = [f"an older chart left in Songs went to {p}" for p in moved] + notes
     tag = secrets.token_hex(4)
     tmp = songs / f".{name}.songcharter-{tag}.tmp"
     try:
@@ -681,6 +695,7 @@ def install(song_folder: Path | str, songs: Path | str, home: Path | str, replac
             first = went
         else:
             notes.append(f"another older chart of this song, {folder.name}, went to {went}")
+    notes += stay
     record_install(home, target, src, chart)
     return Installed(target, first if first is not None else (moved[0] if moved else None), "; ".join(notes) or None)
 

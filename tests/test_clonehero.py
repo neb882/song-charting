@@ -575,13 +575,13 @@ def test_another_song_of_ours_is_never_touched(tmp_path, song, artist, folder):
 
 def test_the_same_names_chart_and_older_ones_under_other_names_all_go(tmp_path):
     """songs/LONG of ours, v0.1.0's V01 and a copy of ours the person renamed (its song.ini in other case and
-    spacing), all the same song: the 409 names LONG; the replace moves all three to replaced/, LONG's first (the
-    answer's `replaced`), the others named in the note."""
+    spacing), all the same song and as built: the 409 names LONG; the replace moves all three to replaced/, LONG's
+    first (the answer's `replaced`), the others named in the note."""
     home, songs = tmp_path / "home", tmp_path / "Songs"
     songs.mkdir()
-    olds = {LONG: contents(long_song(songs, body="v1")), V01: contents(long_song(songs, name=V01, body="v0")),
-            "My copy": contents(built(songs, name="My copy", body="v-1", song=TITLE.lower(),
-                                      artist=" imaginary  BAND name "))}
+    olds = {n: contents(chart(songs, None, name=n, body=body, song=song, artist=artist)) for n, body, song, artist in (
+        (LONG, "v1", TITLE, BAND), (V01, "v0", TITLE, BAND),
+        ("My copy", "v-1", TITLE.lower(), " imaginary  BAND name "))}
     new = long_song(tmp_path / "library", body="v2")
     with pytest.raises(C.Exists) as e:
         C.install(new, songs, home)
@@ -706,6 +706,27 @@ def test_the_same_chart_again_asks_nothing_and_writes_nothing(tmp_path):
     assert asked(src, songs, home)[:3] == ("Renamed", True, "same")
 
 
+def test_the_same_chart_again_moves_out_an_older_one_left_hidden(tmp_path, monkeypatch):
+    """An older chart left hidden in Songs, as its move to replaced/ found no room: the same chart installed again is
+    `already`, and moves it out and says where; with still no room it says that it stays (break: no _tidy there)."""
+    home, songs = tmp_path / "home", tmp_path / "Songs"
+    songs.mkdir()
+    v1, new = contents(C.install(chart(tmp_path / "l1", A), songs, home).target), chart(tmp_path / "l2", A, body="v2")
+
+    def full(src, dst):
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(shutil, "move", full)
+    C.install(new, songs, home, replace=True)
+    [old] = dot_folders(songs)
+    done = C.install(new, songs, home)
+    assert done.already and done.replaced is None and done.note.startswith(f"an older chart stays in {songs / old}: ")
+    monkeypatch.undo()
+    done = C.install(new, songs, home)
+    assert done.already and names(songs) == [NAME] and contents(done.replaced) == v1
+    assert done.note == f"an older chart left in Songs went to {done.replaced}"
+
+
 def test_another_file_of_the_song_and_another_song_can_be_kept_beside(tmp_path):
     """Two files of one song, and two songs whose folders have one name: each is asked about for what it is, Keep both
     puts it beside as "<name> (2)", and a later version of either replaces its own folder alone. Another song is never
@@ -776,6 +797,40 @@ def test_a_chart_changed_by_hand_is_not_replaced_without_the_word(tmp_path):
     assert C.install(new, songs, home, replace=True).replaced is not None
 
 
+MINE = "My easy version"
+
+
+@pytest.mark.parametrize("mine, first, stays", [
+    ("changed", "as built", "was"), ("not known", "as built", "may have been"), ("as built", "as built", None),
+    ("changed", "changed", "was"), ("as built", "changed", None)])
+def test_replace_takes_out_what_the_question_names_and_no_other_changed_chart(tmp_path, mine, first, stays):
+    """Two charts of one song file in Songs, the plain-named one and the person's copy under a name of his own: the
+    question is about the plain-named one, `edited` too; Replace takes his copy out with it only when nobody changed
+    it, else it stays as it is and the note says so (breaks: every chart of the song replaced; `edited` True for the
+    chart named when only the other one was changed; the note left out)."""
+    home, songs = tmp_path / "home", tmp_path / "Songs"
+    songs.mkdir()
+    named = C.install(chart(tmp_path / "v1", A), songs, home).target
+    shutil.copytree(named, songs / MINE)
+    if mine == "not known":   # as v0.5.1 wrote it: no list of the files
+        (songs / MINE / "report.json").write_text(json.dumps({"pipeline": {"song": A}}), encoding="utf-8")
+    for state, folder in ((mine, songs / MINE), (first, named)):
+        if state != "as built":
+            (folder / "notes.chart").write_text("his notes", encoding="utf-8")
+    his, new = contents(songs / MINE), chart(tmp_path / "v2", A, body="v2")
+    assert asked(new, songs, home) == (NAME, True, "same", first == "changed")
+    if first == "changed":
+        assert asked(new, songs, home, replace=True) == (NAME, True, "same", True)
+    done = C.install(new, songs, home, replace=True, edited=first == "changed")
+    assert done.target == named and C.holds(named, new) and done.replaced.name == NAME
+    if stays:
+        assert contents(songs / MINE) == his and names(songs) == [MINE, NAME]
+        assert done.note == f"another chart of this song, {MINE}, stays in Clone Hero: it {stays} changed by hand"
+    else:
+        assert names(songs) == [NAME] and contents(done.replaced.with_name(MINE)) == his and MINE in done.note
+    assert C.install(new, songs, home).already
+
+
 def test_the_song_file_of_a_chart(tmp_path):
     """song_id: the plain field, or the end of the work folder's name in the config's path (a chart from before the
     field, whichever separator); relation falls back to the name and the artist when either chart has none."""
@@ -818,6 +873,9 @@ def test_in_clone_hero_is_what_is_really_there(tmp_path):
     assert C.in_clone_hero(home, songs)(A, notes[one]) == "in"
     there.write_bytes(text + b"\n")
     assert C.in_clone_hero(home, songs)(A, notes[one]) == "changed"
+    # a delete that stopped half way: the chart without its sound is not in the game (break: notes.chart alone asked)
+    (songs / "Two" / "song.ogg").unlink()
+    assert C.in_clone_hero(home, songs)(B, notes[two]) is None
     shutil.rmtree(songs / "Two")
     assert C.in_clone_hero(home, songs)(B, notes[two]) is None
     # the next install takes the deleted folder out of the record; one on a drive that is not there today stays
@@ -827,6 +885,27 @@ def test_in_clone_hero_is_what_is_really_there(tmp_path):
     away.parent.rename(tmp_path / "unplugged")
     C.install(chart(tmp_path / "l3", A, body="v2"), songs, home, replace=True, edited=True)
     assert set(C.installs(home)) == {str(songs / NAME), str(away / "Two")}
+
+
+def test_a_record_that_is_behind_is_put_right_by_the_next_install(tmp_path, monkeypatch):
+    """The same fix made in Songs and in the library, or a replace whose record was not written: Install says `already`,
+    and the lists say "in" after it (break: recorded again only for another chart id)."""
+    home, songs = tmp_path / "home", tmp_path / "Songs"
+    songs.mkdir()
+    src, cid = chart(tmp_path / "l1", A), f"{A}:{NAME}"
+    target = C.install(src, songs, home, chart=cid).target
+    for folder in (src, target):
+        (folder / "notes.chart").write_text("the same fix", encoding="utf-8")
+
+    def mark(folder):
+        return C.in_clone_hero(home, songs)(A, file_sha256(folder / "notes.chart"))
+
+    assert mark(src) is None and C.install(src, songs, home, chart=cid).already and mark(src) == "in"
+    new = chart(tmp_path / "l2", A, body="v2")
+    with monkeypatch.context() as m:
+        m.setattr(C, "record_install", lambda *a: None)
+        C.install(new, songs, home, replace=True, edited=True, chart=cid)
+    assert mark(new) is None and C.install(new, songs, home, chart=cid).already and mark(new) == "in"
 
 
 def test_a_record_that_cannot_be_read_or_written_costs_no_install(tmp_path):

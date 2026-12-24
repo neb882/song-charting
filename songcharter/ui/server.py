@@ -208,7 +208,7 @@ reads that event (the release gate's finding: the Done screen once hid "Install 
   * POST /api/jobs/current/install {"replace"?, "keep_both"?, "edited"?}: clonehero.install of the chart into the
     Songs folder (no path comes from the page). One install at a time.
     200 {"installed", "windows_path", "already", "replaced", "note"}: `already` when that very chart is there, and
-    nothing was written.
+    nothing was written (an older chart a stopped install left hidden in Songs goes to `replaced` then too).
     400 with no chart; with no Songs folder {"songs", "missing"} too (`missing` as above, else null).
     409 {"exists", "ours", "folder", "windows_path", "relation", "edited", "there", "version", "installed_version"}
     when a folder of that name is there: `relation` "same" (this song file's earlier chart), "file" (another file of
