@@ -86,10 +86,11 @@ sync) leaves both as they were.
 
 With `assemble(config, keep_earlier=<folder>)` (the page's charts: `songcharter chart --keep-earlier`) a build never
 destroys what it replaces: report.json's `files` has the SHA-256 of every other file as built, by which `as_built`
-tells a folder nobody has touched since. Only such a folder, with the same notes.chart as the new one, is replaced in
-place; any other (a file changed, added or removed, other notes, or a chart from before `files` was recorded) moves
-whole to `<folder>/<yyyyMMdd-HHmmss>/<its name>` at the swap (`_swap`), so `check_output` has nothing to refuse there.
-The next good build clears a failed one only when `as_built` says that nobody touched it.
+tells a folder nobody has touched since. Only such a folder, with the very files of the new build, is replaced in
+place; any other (a file changed, added or removed, other notes or another cover, or a chart from before `files` was
+recorded) moves whole to `<folder>/<yyyyMMdd-HHmmss>/<its name>` at the swap (`_swap`), so `check_output` has nothing
+to refuse there. The next good build clears a failed one when `as_built` says that nobody touched it, moves it there
+too when that cannot be told, and leaves it when somebody changed it.
 
 The config (JSON; relative paths are relative to the config file, keys starting with "_" are ignored):
 
@@ -633,6 +634,7 @@ class AssembleResult:
     package: PackageResult
     issues: list[GateIssue]
     earlier: Path | None = None   # where the folder this build replaced was kept (`keep_earlier`), None when none was
+    stale: Path | None = None     # where an older version's <output>.failed went, when this good build moved it
 
     @property
     def ok(self) -> bool:
@@ -1589,17 +1591,24 @@ def _ladder(expert: Track, own: dict[str, Track], tempo: TempoMap, sections: lis
 
 
 def _files(folder: Path) -> set[str]:
-    """The names in a song folder but report.json and the system's clutter."""
-    return {p.name for p in folder.iterdir() if p.name != "report.json" and not _clutter(p)}
+    """The names in a song folder but report.json and Windows' own files. A dotfile counts (unlike `_clutter`): it can
+    be a hidden note, or an editor's swap file with unsaved edits."""
+    return {p.name for p in folder.iterdir()
+            if p.name != "report.json" and not (p.is_file() and p.name.lower() in _HARMLESS_FILES)}
+
+
+def _record(folder: Path) -> dict[str, str]:
+    """report.json's `files`: {name: SHA-256} of every other file, as built."""
+    return json.loads((folder / "report.json").read_text(encoding="utf-8"))["files"]
 
 
 def as_built(folder: Path) -> bool | None:
     """Whether a song folder is exactly as its build left it, by its report.json's `files`: True when every file
-    listed is there, unchanged, and nothing else is but the system's clutter; False when somebody changed, added or
+    listed is there, unchanged, and nothing else is but Thumbs.db or desktop.ini; False when somebody changed, added or
     removed one; None when that cannot be told (a chart from before `files` was recorded, or a file that cannot be
     read). Only True allows deleting what is there."""
     try:
-        built = json.loads((folder / "report.json").read_text(encoding="utf-8"))["files"]
+        built = _record(folder)
         return set(built) == _files(folder) and all(file_sha256(folder / n) == sha for n, sha in built.items())
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
@@ -1618,10 +1627,16 @@ def keep_folder(keep: Path, name: str) -> Path:
             n += 1
 
 
+def _tree(folder: Path) -> dict[str, str | None]:
+    """Every path in `folder`, with the SHA-256 of each file."""
+    return {str(p.relative_to(folder)): file_sha256(p) if p.is_file() else None for p in folder.rglob("*")}
+
+
 def _swap(staging: Path, target: Path, keep: Path) -> Path:
     """Put a finished build in `target`'s place and move the folder that was there, whole, to `keep_folder(keep)`:
     where it went. Two renames, so no folder is half made at any moment; when `keep` is on another file system, the
-    old folder is copied there first and deleted last. When it fails, `target` is as it was, and a ToolError says so."""
+    old folder is copied there first and deleted last, once the copy is the same (a file saved meanwhile is in the old
+    folder alone: copied again). When it fails, `target` is as it was, and a ToolError says so."""
     dest = None
     try:
         dest = keep_folder(keep, target.name)
@@ -1632,7 +1647,7 @@ def _swap(staging: Path, target: Path, keep: Path) -> Path:
         except OSError as e:
             if e.errno != errno.EXDEV:
                 raise
-            aside = staging.with_suffix(".old.partial")   # a name jobs.partial_folders clears after a cancel
+            aside = staging.with_suffix(".old")   # not a .partial, which a cancel deletes: it can hold the last save
             try:
                 shutil.copytree(target, dest, symlinks=True)
             except BaseException:   # a full disk: half a copy, and `target` untouched
@@ -1653,6 +1668,13 @@ def _swap(staging: Path, target: Path, keep: Path) -> Path:
         raise ToolError(f"the chart you had could not be moved aside ({e.strerror or 'copying it failed'}), so it stays "
                         "where it was, and the new one was not put in its place") from e
     if aside != dest:
+        try:
+            if _tree(aside) != _tree(dest):
+                shutil.rmtree(dest)
+                shutil.copytree(aside, dest, symlinks=True)
+        except OSError:   # the disk filled, say: the old folder itself is kept, where it is now
+            shutil.rmtree(dest.parent, ignore_errors=True)
+            return aside
         shutil.rmtree(aside, ignore_errors=True)
     return dest
 
@@ -1660,10 +1682,11 @@ def _swap(staging: Path, target: Path, keep: Path) -> Path:
 def _install(staging: Path, target: Path, keep: Path | None = None) -> Path | None:
     """Move a finished build from its staging folder into `target`, replacing what an earlier build left there
     (check_inputs made sure it holds nothing else to lose; a picture no earlier build wrote stays: `_ours`). With
-    `keep`, an earlier folder goes there first (`_swap`), unless it is `as_built` with the new build's notes.chart:
-    where it went, else None."""
+    `keep`, an earlier folder goes there first (`_swap`), unless it is `as_built` and every file of it is the new
+    build's too (a cover given for that chart alone is not), so a cancel after this has nothing to put back: where it
+    went, else None."""
     if keep is not None and target.is_dir() and any(target.iterdir()):
-        if not (as_built(target) and file_sha256(target / "notes.chart") == file_sha256(staging / "notes.chart")):
+        if not (as_built(target) and _record(target) == _record(staging)):
             return _swap(staging, target, keep)
     target.mkdir(parents=True, exist_ok=True)
     new = {p.name for p in staging.iterdir()}
@@ -1687,6 +1710,26 @@ def _remove_build(folder: Path) -> None:
             p.unlink()
     if not any(folder.iterdir()):
         folder.rmdir()
+
+
+def _clear_failed(failed: Path, keep: Path | None) -> Path | None:
+    """An earlier failed build, stale after a good one: deleted; with `keep`, only when it is `as_built`. One that
+    cannot be told of (an older version's) moves to `keep` (where it went; it stays when that fails), and one somebody
+    changed stays."""
+    untouched = keep is None or as_built(failed)
+    if untouched:
+        _remove_build(failed)
+    elif untouched is None and failed.is_dir():
+        try:
+            dest = keep_folder(keep, failed.name)
+            try:
+                os.rename(failed, dest)
+                return dest
+            except OSError:
+                dest.parent.rmdir()
+        except OSError:
+            pass
+    return None
 
 
 def _grid_record(g: BeatGrid) -> dict:
@@ -2195,10 +2238,8 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    failed = failed_folder(cfg.output)
-    if not errors and (keep_earlier is None or as_built(failed)):
-        _remove_build(failed)  # an earlier failed build is stale now
-    return AssembleResult(target, chart, report, grid, lead, replace(pkg, folder=target), issues, earlier)
+    stale = None if errors else _clear_failed(failed_folder(cfg.output), keep_earlier)
+    return AssembleResult(target, chart, report, grid, lead, replace(pkg, folder=target), issues, earlier, stale)
 
 
 def art_record(cfg: AssembleConfig, art: dict | None) -> dict:

@@ -1292,6 +1292,9 @@ function renderBuilt(res) {
   $("built-row").hidden = !res.folder;
   $("open-built").title = res.windows_path || "";
   $("earlier-row").hidden = !res.earlier;   // the chart this one replaced (one with files he changed, say)
+  // a chart that failed its check replaces only an earlier failed one, never the good one
+  text($("earlier-text"), res.ok === false ? "An earlier chart that did not pass its check was kept." :
+    "Your earlier chart of this song was kept.");
 }
 
 // the album art beside the song's name, and a line when there is a background

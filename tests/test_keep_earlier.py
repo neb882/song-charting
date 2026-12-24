@@ -2,6 +2,7 @@
 <home>/replaced/<stamp>/<name> at the swap (`chart --keep-earlier`, assemble._swap). First over the real server, whose
 child is the real `songcharter chart` with test_pipeline's stand-in engines (the assembling, the gate, the swap and
 the stems for real); then the swap and the put-back alone. Made-up names only."""
+import base64
 import errno
 import http.client
 import json
@@ -25,10 +26,12 @@ from test_pipeline import write_song
 DOCTOR = {"device": {"chosen": "cpu", "reason": "no NVIDIA GPU found"}, "gpu": None, "guitar_device": "cpu",
           "guitar_reason": "no GPU", "notes": [], "ok": True, "cpu": {"logical": 4, "threads_default": 3},
           "problems": [], "components": {}}
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5E"
+                       "rkJggg==")
 EDIT = b"\n// edited by hand\n"
 # `songcharter chart` with the stand-in engines; `mode` (a file's text) holds any of "gate" (the gate fails), "drums"
-# (hangs before the swap), "preview" (hangs after it), "raise" (a bug after the preview) and "linger" (hangs after its
-# result)
+# (hangs before the swap), "preview" (hangs after it, its pictures written), "raise" (a bug after the preview) and
+# "linger" (hangs after its result)
 CHILD = r'''
 import sys, time
 from pathlib import Path
@@ -46,10 +49,11 @@ class Engines(T.standins()):
             time.sleep(60)
         return super().drums(*a)
     def preview(self, *a):
+        made = super().preview(*a)
         if "preview" in mode:
             print("hanging", flush=True)
             time.sleep(60)
-        return super().preview(*a)
+        return made
 
 P.Engines = Engines
 if "gate" in mode:
@@ -151,7 +155,13 @@ def page(tmp_path, monkeypatch, song):
 
 
 def read(folder: Path) -> dict[str, bytes]:
-    return {p.name: p.read_bytes() for p in folder.iterdir()}
+    return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def hidden(folder: Path) -> None:
+    """A hidden folder of the person's, with a file in it."""
+    (folder / ".mine").mkdir()
+    (folder / ".mine" / "x").write_bytes(b"mine")
 
 
 def edit(folder: Path) -> bytes:
@@ -182,7 +192,7 @@ def test_a_chart_edited_by_hand_survives_charting_the_song_again(page, monkeypat
     replaced/, whole, the new one in its place, the results say so and Open opens it; the options form is told of the
     edit before, not after. The same song charted once more, unedited, comes out the same and keeps no copy. (Breaks:
     --keep-earlier not passed; check_output refusing the text file; `earlier` left out of the result or the results;
-    another file's hash recorded.)"""
+    another file's hash recorded; a kept folder that has gone still offered.)"""
     opened = []
     monkeypatch.setattr(wsl, "open_url", lambda url: opened.append(url) or True)
     job, results = page.chart()
@@ -204,15 +214,20 @@ def test_a_chart_edited_by_hand_survives_charting_the_song_again(page, monkeypat
     assert page.listed() == [folder.name] and page.upload()["edited"] is False
     status, answer = page.request("POST", "/api/open", {"what": "earlier", "job": job.id})
     assert status == 200 and answer["path"] == str(kept)
+    shutil.rmtree(kept.parent)   # he deletes it: the results asked again, and Open, no longer offer it
+    assert page.request("GET", f"/api/jobs/{job.id}/results")[1]["earlier"] is False
+    status, answer = page.request("POST", "/api/open", {"what": "earlier", "job": job.id})
+    assert status == 400 and "is not there any more" in answer["error"] and len(opened) <= 1
     job, results = page.chart()
-    assert job.state == "done" and results["earlier"] is False and page.kept() == [kept]
+    assert job.state == "done" and results["earlier"] is False and not page.kept()
     assert folder.with_name(folder.name + " (stems)").is_dir()   # an earlier run's stems stay beside it
 
 
 def test_a_failed_gate_and_the_failed_chart_he_edited(page):
     """A re-chart that fails its check leaves the edited chart where it is, in the list, beside the failed one; a
-    failed chart edited by hand, or with no record of its files, is not deleted by the next good one, and an unedited
-    one goes as before (breaks: the swap before the gate; _remove_build without as_built asked, or on its None)."""
+    failed chart edited by hand stays after the next good one, one with no record of its files moves to replaced/, so
+    the list has the song once, and an unedited one goes as before (breaks: the swap before the gate; _remove_build
+    without as_built asked, or on its None; an older version's left in the list)."""
     folder = page.had()
     edited = edit(folder)
     page.mode.write_text("gate")
@@ -230,18 +245,24 @@ def test_a_failed_gate_and_the_failed_chart_he_edited(page):
         f.truncate(len(fixed) - len(EDIT))
     record = forget(failed)
     before = read(failed)
-    page.chart()
-    assert read(failed) == before
+    seen = page.kept()
+    job, results = page.chart()
+    stale, = set(page.kept()) - set(seen)
+    assert stale.name == failed.name and read(stale) == before and page.listed() == [folder.name]
+    assert results["earlier"] is False and str(stale) in job.log.read_text(encoding="utf-8")
+    shutil.move(stale, failed)
     (failed / "report.json").write_bytes(record)     # known to be as it was built: stale, so cleared
     page.chart()
-    assert page.listed() == [folder.name]
+    assert page.listed() == [folder.name] and page.kept() == seen
 
 
 def test_a_cancelled_or_killed_chart_leaves_the_edited_one(page):
     """Cancelled before the build is in place, cancelled after it (during the preview), and killed by the system then:
-    the edited chart is in its folder and in the list, whole, and nothing is left beside it or in replaced/ (breaks:
-    the swap when the job starts; _put_back left out of cancel, or of _finish)."""
+    the edited chart is in its folder and in the list, whole, and nothing is left beside it. replaced/ is empty after a
+    cancel; after the kill it holds the new chart, which had passed its check, and the error says so (breaks: the swap
+    when the job starts; _put_back left out of cancel, or of _finish; a crash deleting the new chart)."""
     folder = page.had()
+    first = read(folder)["notes.chart"]
     edit(folder)
     before = read(folder)
     for mode, end in (("drums", "cancelled"), ("preview", "cancelled"), ("preview", "failed")):
@@ -254,9 +275,70 @@ def test_a_cancelled_or_killed_chart_leaves_the_edited_one(page):
         else:
             os.killpg(job.tree.pid, signal.SIGKILL)
             assert job.wait_end(30) and job.state == end
-        assert read(folder) == before and page.listed() == [folder.name] and not page.kept(), mode
+        assert read(folder) == before and page.listed() == [folder.name], mode
         assert [p.name for p in folder.parent.iterdir()] == [folder.name], mode
-    assert not list((page.home / "replaced").iterdir())
+        if end == "cancelled":
+            assert not (page.home / "replaced").is_dir() or not list((page.home / "replaced").iterdir())
+    new, = page.kept()
+    assert read(new)["notes.chart"] == first and AS.as_built(new) is True
+    assert job.events[-1]["event"] == "error" and job.events[-1]["message"].endswith(J.KEPT_NEW)
+
+
+def test_a_cover_given_for_the_first_chart_alone(page):
+    """The song charted with a cover, then again without one (the form clears the pictures) and cancelled in the
+    preview: the notes are the same, and the first chart is back with its cover; not cancelled, it is kept (break: the
+    notes alone compared, so the folder is replaced in place, with nothing to put back)."""
+    status, image = page.request("POST", "/api/upload/image", PNG, **{"X-Filename": "cover.png"})
+    assert status == 200, image
+    job, _ = page.chart(album_art=image["id"])
+    before = read(job.out)
+    cover, = [n for n in before if n.startswith("album.")]
+    assert AS.as_built(job.out) is True
+    page.mode.write_text("preview")
+    job = page.start(preview=True)
+    hang(page, job)
+    assert page.request("POST", f"/api/jobs/{job.id}/cancel")[1]["state"] == "cancelled"
+    assert read(job.out) == before and not page.kept()
+    page.mode.write_text("")
+    assert page.chart()[1]["earlier"] is True
+    kept, = page.kept()
+    assert read(kept) == before and cover not in read(job.out)
+
+
+def test_a_songcharter_killed_in_the_preview(page, monkeypatch):
+    """The server killed outright once the new build is in place: chart.pid names where the earlier chart went, and
+    the next start stops the child and puts that chart back (breaks: the event not recorded; stop_orphan leaving it).
+    Here the server only stops minding the job, and chart.pid is given a server that is gone."""
+    folder = page.had()
+    edit(folder)
+    before, path, said = read(folder), J.pid_path(page.home), []
+    page.mode.write_text("preview")
+    monkeypatch.setattr(page.jobs, "_finish", lambda job, code: None)
+    job = page.start(preview=True)
+    hang(page, job)
+    assert read(folder) != before
+    record = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**record, "server_start": "1"}), encoding="utf-8")
+    assert J.stop_orphan(page.home, said.append) == job.tree.pid
+    job.state = "failed"
+    assert read(folder) == before and not page.kept() and not path.exists() and "is back in" in said[-1]
+    assert page.upload()["edited"] is True and page.listed() == [folder.name]
+
+
+def test_look_after_a_put_back(page):
+    """The new chart's preview is in the work folder when its cancel puts the earlier chart back: neither the list nor
+    the earlier chart's own results offer those pictures (break: the work folder left as it is)."""
+    first, results = page.chart(preview=True)
+    assert results["preview"] and page.request("GET", "/api/library")[1]["charts"][0]["look"] is True
+    edit(first.out)
+    page.mode.write_text("preview")
+    job = page.start(preview=True)
+    hang(page, job)
+    assert page.request("POST", f"/api/jobs/{job.id}/cancel")[1]["state"] == "cancelled"
+    assert page.request("GET", "/api/library")[1]["charts"][0]["look"] is False
+    page.jobs.current = first
+    preview = page.request("GET", f"/api/jobs/{first.id}/results")[1]["preview"]
+    assert preview == {"why": "its pictures are not there any more"}
 
 
 CHANGES = {
@@ -333,6 +415,7 @@ def test_a_cancel_after_the_result_keeps_the_new_chart(page):
     page.mode.write_text("linger")
     job = page.start()
     hang(page, job)
+    assert json.loads(J.pid_path(page.home).read_text(encoding="utf-8"))["earlier"] is None   # nothing to put back now
     assert job.result()["earlier"] and page.request("POST", f"/api/jobs/{job.id}/cancel")[1]["state"] == "done"
     kept, = page.kept()
     assert read(kept) == before and (folder / "notes.chart").read_bytes() == first
@@ -348,18 +431,22 @@ def test_a_chart_that_fails_after_its_build_puts_the_earlier_one_back(page):
     job, _ = page.chart()
     assert job.state == "failed" and job.returncode == 3 and "a bug after the preview" in job.events[-1]["message"]
     assert any(e["event"] == "earlier" for e in job.events)
-    assert read(folder) == before and not page.kept() and page.listed() == [folder.name]
+    assert job.events[-1]["message"].endswith(J.KEPT_NEW)
+    assert read(folder) == before and page.listed() == [folder.name]
+    new, = page.kept()
+    assert AS.as_built(new) is True
 
 
 def test_a_new_chart_changed_before_the_cancel_is_kept(page):
-    """The new chart is in place and its preview runs; somebody edits it, or its report.json goes, then cancels: the
-    earlier chart is back, and the new one is in replaced/, not deleted (breaks: _put_back deleting without a look, or
-    only when as_built says False)."""
+    """The new chart is in place and its preview runs; somebody edits it, puts a hidden folder or an editor's swap file
+    into it, or its report.json goes, then cancels: the earlier chart is back, and the new one is in replaced/, not
+    deleted (breaks: put_back deleting without a look, or only when as_built says False; a dotfile not counted)."""
     folder = page.had()
     edit(folder)
     before, seen = read(folder), []
     page.mode.write_text("preview")
-    for change in (edit, lambda f: (f / "report.json").unlink()):
+    for change in (edit, lambda f: (f / "report.json").unlink(), hidden,
+                   lambda f: (f / ".notes.chart.swp").write_bytes(b"unsaved")):
         job = page.start(preview=True)
         hang(page, job)
         change(folder)
@@ -493,7 +580,8 @@ def test_a_swap_that_fails_leaves_the_old_chart(tmp_path, monkeypatch):
 def test_replaced_on_another_file_system(tmp_path, monkeypatch):
     """A rename refused as crossing file systems: the old folder is copied, then the new one put in place, then the
     old one deleted; a disk that fills during the copy leaves the old one where it was and no half copy (breaks:
-    EXDEV raised; the old folder deleted before the copy is whole; the half copy left)."""
+    EXDEV raised; the old folder deleted before the copy is whole, or without a look for a later save; the half copy
+    left)."""
     out, keep = tmp_path / "Song", tmp_path / "replaced"
     AS._install(built(tmp_path, "mine"), out, keep)
     failing(monkeypatch, lambda a, b: a == out and keep in b.parents, errno.EXDEV)
@@ -514,8 +602,28 @@ def test_replaced_on_another_file_system(tmp_path, monkeypatch):
         with pytest.raises(ToolError):
             AS._install(new, out, keep)
     assert notes(out) == "mine"
-    kept = AS._install(new, out, keep)
-    assert (notes(kept), notes(out)) == ("mine", "new") and not list(tmp_path.glob(".*"))
+    def saved(a, b, **k):   # he saves while the folder is copied, just after his file was
+        real(a, b, **k)
+        if Path(a) == out:
+            (out / "notes.chart").write_text("mine, saved", encoding="utf-8")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(AS.shutil, "copytree", saved)
+        kept = AS._install(new, out, keep)
+    assert (notes(kept), notes(out)) == ("mine, saved", "new") and not list(tmp_path.glob(".*"))
+
+    def then_full(a, b, **k):
+        if Path(a) != out:
+            Path(b).mkdir()
+            raise shutil.Error([(str(a), str(b), "[Errno 28] No space left on device")])
+        saved(a, b, **k)
+
+    had = sorted(keep.iterdir())
+    with monkeypatch.context() as mp:   # and the disk fills as it is copied again: the folder itself is kept
+        mp.setattr(AS.shutil, "copytree", then_full)
+        aside = AS._install(built(tmp_path, "newer", "Song"), out, keep)
+    assert (notes(aside), notes(out)) == ("mine, saved", "newer") and sorted(keep.iterdir()) == had
+    assert aside.parent == tmp_path and aside not in J.partial_folders(out)   # a cancel deletes those
 
 
 def test_a_put_back_that_fails_loses_neither_chart(tmp_path, monkeypatch):
@@ -524,15 +632,35 @@ def test_a_put_back_that_fails_loses_neither_chart(tmp_path, monkeypatch):
     out, keep, said = tmp_path / "Song", tmp_path / "replaced", []
     AS._install(built(tmp_path, "mine"), out, keep)
     kept = AS._install(built(tmp_path, "new"), out, keep)
-    job = SimpleNamespace(id="1", out=out, events=[{"event": "earlier", "folder": str(kept), "was": str(out)}])
+    event = {"event": "earlier", "folder": str(kept), "was": str(out)}
     failing(monkeypatch, lambda a, b: a == kept, errno.EIO)
-    J.Jobs._put_back(SimpleNamespace(log=said.append, home=tmp_path), job)
+    assert J.put_back(tmp_path, event, said.append) is None
     assert (notes(out), notes(kept)) == ("new", "mine") and f"stays in {kept}" in said[0]
     assert not list(tmp_path.glob(".*"))
     (out / "notes.chart").write_text("new, edited", encoding="utf-8")   # so its place is replaced/, and it stays too
-    J.Jobs._put_back(SimpleNamespace(log=said.append, home=tmp_path), job)
+    assert J.put_back(tmp_path, event, said.append) is None
     assert (notes(out), notes(kept)) == ("new, edited", "mine") and f"stays in {kept}" in said[1]
     assert list(keep.iterdir()) == [kept.parent]
+
+
+def test_what_the_system_leaves_and_what_somebody_hides(tmp_path):
+    """Thumbs.db and desktop.ini are nobody's; a dotfile, a hidden folder, and a folder named Thumbs.db with a file in
+    it are somebody's (breaks: names starting with "." left out; a folder taken for the system's file)."""
+    out = tmp_path / "Song"
+    AS._install(built(tmp_path, "A"), out)
+    (out / "desktop.ini").write_bytes(b"the system's")
+    assert AS.as_built(out) is True
+    (out / ".my notes.txt").write_bytes(b"mine")
+    assert AS.as_built(out) is False
+    AS.check_output(out)   # the plain command line takes a dotfile, as it did, but not a hidden folder
+    (out / ".my notes.txt").unlink()
+    for name in (".mine", "Thumbs.db"):
+        (out / name).mkdir()
+        (out / name / "x").write_bytes(b"mine")
+        assert AS.as_built(out) is False, name
+        with pytest.raises(InputError, match="holds what a build does not write"):
+            AS.check_output(out)
+        shutil.rmtree(out / name)
 
 
 def test_the_folders_must_be_apart(tmp_path):
@@ -551,8 +679,11 @@ LINES = r"""
   const out = { none: lines([{}]), one: lines([{ edited: true }]), some: lines([{ edited: true }, {}, { edited: true }]) };
   ctx.showDone("Ready", "", "", {});
   out.before = els["earlier-row"].hidden;
-  ctx.renderBuilt({ folder: "/h/x", earlier: true });
+  ctx.renderBuilt({ folder: "/h/x", ok: false, earlier: true });
+  out.failed = els["earlier-text"].textContent;
+  ctx.renderBuilt({ folder: "/h/x", ok: true, earlier: true });
   out.kept = els["earlier-row"].hidden;
+  out.good = els["earlier-text"].textContent;
   ctx.renderBuilt({ folder: "/h/x", earlier: false });
   out.not = els["earlier-row"].hidden;
   vm.runInContext('state.shown = "20260101-000000"', ctx);
@@ -566,7 +697,8 @@ LINES = r"""
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_page_says_so(tmp_path):
     """app.js in node: the options form's line for a song (or some of several) whose files were changed, the Done screen's row
-    only when the earlier chart was kept, and its Open names the job, never a path."""
+    only when the earlier chart was kept, which after a
+    failed check is a failed one (break: called his chart), and its Open names the job, never a path."""
     from test_ui_feedback import PAGE
     script = tmp_path / "page.cjs"
     script.write_text(PAGE[:PAGE.index("(async () => {")] + LINES, encoding="utf-8")
@@ -578,4 +710,6 @@ def test_the_page_says_so(tmp_path):
                              "yours is kept.",
         "some": "You changed files in the chart folder of 2 of these songs: charting them again makes new ones, and "
                 "yours are kept.",
-        "before": True, "kept": False, "not": True, "asked": [{"what": "earlier", "job": "20260101-000000"}]}
+        "failed": "An earlier chart that did not pass its check was kept.",
+        "good": "Your earlier chart of this song was kept.", "before": True, "kept": False, "not": True,
+        "asked": [{"what": "earlier", "job": "20260101-000000"}]}

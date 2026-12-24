@@ -1280,6 +1280,8 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
         if result.earlier is not None:
             log(f"songcharter: the chart that was in {result.folder} is kept in {result.earlier}")
             emit({"event": "earlier", "folder": str(result.earlier), "was": str(result.folder)})
+        if result.stale is not None:
+            log(f"songcharter: an older chart of it that did not pass its check is kept in {result.stale}")
         g = result.report["gate"]
         if timed is not None:
             report["lyrics"]["chart"] = result.report.get("lyrics")
