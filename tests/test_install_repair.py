@@ -1,7 +1,7 @@
 """An install that repairs itself (order 9, part B): install.sh's sync_env with the real uv on a small made-up project
 (wheels made here, an index on 127.0.0.1 that is then shut down, a cache of the test's own), broken as an install
 closed while uv links its packages leaves it. Then runtime.damaged_packages alone. The whole install is killed and
-pasted again in CI (packaging/ci/linux.d/36-repair.sh)."""
+pasted again in CI (packaging/ci/linux.d/30-install.sh)."""
 import base64
 import hashlib
 import io
