@@ -776,6 +776,111 @@ def test_an_engine_that_runs_unasked_stops_the_run(tmp_path, refs):
     assert code == 0 and summary["run"]["songs"]["song_a"]["ran"] == ["bass"]
 
 
+class NewEngineChart(FakeChart):
+    """FakeChart that also knows `--engine fretformer3`: one stage named guitar, whose files are in f3/ (a hit when they
+    are there and `program` made them), its scratch beside them, and no bass."""
+
+    def __init__(self, program="p1", **kw):
+        super().__init__(**kw)
+        self.program = program
+
+    def __call__(self, args, env, log):
+        if "--engine" not in args:
+            return super().__call__(args, env, log)
+        assert args[args.index("--engine") + 1] == "fretformer3"
+        work, out = Path(args[args.index("--work") + 1]), Path(args[args.index("--out") + 1])
+        self.calls.append(("new", work.name, None, None, sorted(p.name for p in work.iterdir())))
+        stages = [{"stage": s, "seconds": 0.0, "cached": (work / self.FILES[s]).is_file()}
+                  for s in ("decode", "separate", "drums", "sections")]
+        for s in ("drums", "sections"):
+            (work / self.FILES[s]).parent.mkdir(exist_ok=True)
+            (work / self.FILES[s]).write_text(f"{s} of {args[3]}\n")
+        take = work / "f3" / "guitar_seed1" / "take.json"
+        hit = take.is_file() and json.loads(take.read_text())["key"] == self.program
+        if not hit:
+            take.parent.mkdir(parents=True, exist_ok=True)
+            (take.parent / "notes.chart").write_text(f"{self.program} plays {work.name}\n")
+            take.write_text(json.dumps({"key": self.program, "seconds": time.time()}))
+            (work / "f3" / "work").mkdir(exist_ok=True)
+            (work / "f3" / "work" / "stems.bin").write_bytes(b"big")
+        (work / "f3" / "beats.json").write_text("[0, 1]")
+        stages.append({"stage": "guitar", "seconds": 7.0, "cached": hit})
+        (work / "pipeline.json").write_text(json.dumps({"stages": stages}))
+        out.mkdir(parents=True)
+        (out / "notes.chart").write_text((take.parent / "notes.chart").read_text() + (work / "drums" / "notes.chart").read_text())
+        (out / "report.json").write_text(json.dumps({"gate": {"ok": True, "by_kind": {}}}))
+        return 0
+
+
+def test_the_new_engines_output_is_kept_once_and_fed_to_every_later_run(tmp_path, refs):
+    songs, chart = G.reference_set(refs), NewEngineChart()
+    today, _ = G.run(songs, context(tmp_path, refs, chart=chart))
+    base = kept_state(tmp_path / "work")
+    first, code = G.run(songs, context(tmp_path, refs, out="f1", chart=chart, engine="fretformer3"))
+    kept = tmp_path / "work-fretformer3"                                              # beside --work, as documented
+    was = {s: G.manifest(kept / s) for s in base}
+    assert code == 0 and all(t["engine_cold"] and t["ran"] == ["guitar"] and t["unasked"] == []
+                             for t in first["run"]["songs"].values())
+    assert set(was["song_a"]) == {"golden.json", "f3/beats.json", "f3/guitar_seed1/notes.chart", "f3/guitar_seed1/take.json"}
+    second, code = G.run(songs, context(tmp_path, refs, out="f2", chart=chart, engine="fretformer3"))
+    assert code == 0 and all(t["ran"] == [] and not t["engine_cold"] for t in second["run"]["songs"].values())
+    assert {s: G.manifest(kept / s) for s in base} == was and kept_state(tmp_path / "work") == base
+    assert G.results(first) == G.results(second) and first["options"]["engine"] == "fretformer3"
+    assert "engine" not in today["options"] and "engine_files" not in today["run"]["songs"]["song_a"]
+    # today's guitar and bass are not in its work folder; the drums and the sections are the kept ones
+    assert all("guitar" not in c[4] and "bass" not in c[4] and {"drums", "sections"} <= set(c[4])
+               for c in chart.calls if c[0] == "new")
+    third, code = G.run(songs, context(tmp_path, refs, out="f3", chart=chart, engine="fretformer3", rerun=("guitar",)))
+    assert code == 0 and all(t["ran"] == ["guitar"] for t in third["run"]["songs"].values())
+    assert {s: G.manifest(kept / s) for s in base} == was
+    assert G.main(["diff", str(tmp_path / "f1"), str(tmp_path / "f2"), "--expect", "none"]) == 0
+
+
+def test_kept_files_of_another_program_stop_the_run(tmp_path, refs):
+    songs = G.reference_set(refs, ("song_a",))
+    G.run(songs, context(tmp_path, refs, chart=NewEngineChart(), engine="fretformer3"))
+    with pytest.raises(G.Refused, match="the new engine's kept files did not answer"):
+        G.run(songs, context(tmp_path, refs, out="out2", chart=NewEngineChart("p2"), engine="fretformer3"))
+    assert not (tmp_path / "out2" / "summary.json").exists()
+    # kept apart, they are kept too; the diff of the two says that the engine's files are not the same
+    other = context(tmp_path, refs, out="out3", chart=NewEngineChart("p2"), engine="fretformer3",
+                    engine_files=tmp_path / "other")
+    assert G.run(songs, other)[1] == 0 and (tmp_path / "other" / "song_a" / "f3" / "beats.json").is_file()
+    code, md, js = diff(tmp_path, *(json.loads((tmp_path / o / "summary.json").read_text()) for o in ("out", "out3")),
+                        "guitar,bass,drums")
+    assert code == 1 and "the new engine's kept files are not the same in the two runs for song_a" in md
+
+
+def test_a_diff_of_two_engines_is_flagged(tmp_path):
+    new = summary({"a": entry()})
+    new["options"]["engine"] = "fretformer3"
+    code, md, js = diff(tmp_path, summary({"a": entry()}), new, "guitar")
+    assert code == 1 and "the old run's guitar and bass are fretformer2's and the new run's are fretformer3's" in md
+
+
+def test_the_new_engines_module_is_what_its_kept_files_can_be_stale_for(tmp_path, refs, monkeypatch):
+    """Not today's guitar and bass, which such a run does not read."""
+    asked = []
+    monkeypatch.setattr(G, "_files_since", lambda code, kept, files: asked.append((kept, files)) or (
+        "changed" if files == G.NEW_ENGINE_FILES else "unchanged"))
+    ctx = context(tmp_path, refs, engine="fretformer3")
+    assert G.stale(ctx, "a" * 40, "b" * 40) == {"drums": "unchanged", "sections": "unchanged", "guitar": "changed"}
+    assert ("b" * 40, G.NEW_ENGINE_FILES) in asked
+    assert "guitar" not in G.stale(context(tmp_path, refs, engine="fretformer3", rerun=("guitar",)), "a" * 40, "b" * 40)
+    assert G.stale(context(tmp_path, refs), "a" * 40, None).keys() == G.ENGINE_FILES.keys()
+    assert all((G.ROOT / f).is_file() for f in G.NEW_ENGINE_FILES)
+
+
+def test_what_cannot_go_with_the_new_engine_is_refused(tmp_path, refs, capsys):
+    base = ["run", "--out", str(tmp_path / "out"), "--refs", str(refs), "--work", str(tmp_path / "work")]
+    assert G.main([*base, "--engine", "fretformer3", "--rerun", "bass"]) == 2
+    assert "--rerun guitar runs it again" in capsys.readouterr().err
+    assert G.main([*base, "--engine-files", str(tmp_path / "x")]) == 2
+    assert "give --engine fretformer3 with it" in capsys.readouterr().err
+    song = G.reference_set(refs)[0]
+    assert "--engine" not in G.chart_args(song, tmp_path, tmp_path, True, 3)      # today's command, for an older checkout
+
+
 def test_a_refused_or_killed_run_leaves_no_summary_for_a_diff(tmp_path, refs, monkeypatch):
     """G2: an earlier summary (and the diff's report beside it) must not survive a run that does not finish."""
     songs = G.reference_set(refs)

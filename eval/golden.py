@@ -3,6 +3,7 @@ to touch is seen (DESIGN.md 3.6). Run from the root of a checkout (Linux or WSL)
 
     python -m eval.golden run --out DIR [--code CHECKOUT] [--rerun drums,bass,sections,guitar] [--songs id,id]
                               [--refs DIR] [--work DIR] [--stems DIR] [--threads N]
+                              [--engine fretformer3 [--engine-files DIR]]
     python -m eval.golden diff OLD NEW --expect PARTS [--accept-drop PART=SIZE,...] [--out DIR]
     python -m eval.golden rescore DIR [--refs DIR]
 
@@ -43,6 +44,15 @@ Logs go to <out>/logs/, score.py's full output to <out>/scores/.
   * **The sections backend** of every build must be the kept folder's (allin1, or librosa when allin1's Python is
     not found): a build whose sections came from another one stops the run (exit 2), because every star power phrase
     and solo would move.
+  * **--engine fretformer3** builds with the new engine (`songcharter chart --engine fretformer3`: guitar and bass are its,
+    on its beats; the drums, the sections and the stems are the kept folders' as ever). Its own output is kept apart, in
+    --engine-files (default: beside --work, its name with "-fretformer3" after it), <id>/f3/ there with a golden.json, as
+    a machine that was restarted need not write the same bytes again: a run that finds none lets the engine run and
+    keeps what it wrote; every later one is fed from it, through the module that reads it, which takes it only for the
+    same decode, program, models and settings. So the engine folder ($SONGCHARTER_AUTOCHART) has to be the one that made
+    them. `run` says which engine files it read (`engine_files`, a hash), and `diff` flags two runs that read different
+    ones, or that were made with different engines. Its stage is called guitar: `--rerun guitar` runs it again, for this
+    run only, and there is no bass to rerun.
   * **The output folder** is locked first and cleared of what an earlier run or diff left there (summary.json,
     report.md, report.json, logs/, scores/, the song folders its summary names) before anything else is checked, so a
     run that is refused, fails or is killed leaves no summary for a diff to read.
@@ -123,6 +133,10 @@ ENGINE_FILES = {
     "guitar": ("songcharter/engines/autochart.py", "songcharter/engines/stitch.py"),   # autochart's install and
                                                                                        # driver: in the take's key
 }
+NEW_ENGINE = "fretformer3"                  # run --engine: songcharter chart's own words (pipeline.ENGINES)
+RUN_ENGINES = ("fretformer2", NEW_ENGINE)
+NEW_ENGINE_FILES = ("songcharter/engines/fretformer3.py", "songcharter/engines/fretformer3_settings.json",
+                    "songcharter/engines/fretformer3_threads.cjs")   # as ENGINE_FILES; its program and models: in its key
 TEST_SONG = "test_song"                     # the reference set's song with no human chart
 KEPT = "golden.json"                        # in a kept work folder: it is finished, and who made it
 RUNS = ".runs"                              # <work>/.runs/<run>/: each run's own work folders
@@ -426,14 +440,24 @@ class Context:
     refs: Path
     stems: Path | None = None
     rerun: tuple[str, ...] = ()
+    engine: str = "fretformer2"
+    engine_files: Path | None = None   # the new engine's kept files, <id>/f3 (default: beside `work`)
     threads: int | None = None
     env: dict = field(default_factory=dict)
     runs: Path | None = None     # <work>/.runs/<this run>
-    checked: dict = field(default_factory=dict)  # kept commit -> stale_engines(), so each is checked once a run
+    checked: dict = field(default_factory=dict)  # kept commits -> stale(), so each is checked once a run
     say: Callable[[str], None] = lambda line: print(line, file=sys.stderr, flush=True)
     chart: Callable[..., int] | None = None
     scan: Callable[..., dict] = scan
     score: Callable[..., dict] = score
+
+    def __post_init__(self) -> None:
+        if self.engine_files is None:
+            self.engine_files = self.work.with_name(f"{self.work.name}-{NEW_ENGINE}")
+
+    @property
+    def new_engine(self) -> bool:
+        return self.engine == NEW_ENGINE
 
     def build(self, args: list[str], log: Path) -> int:
         if self.chart is not None:
@@ -445,12 +469,14 @@ class Context:
                                   stderr=subprocess.STDOUT).returncode
 
 
-def chart_args(song: Song, out: Path, work: Path, every_level: bool, threads: int | None) -> list[str]:
+def chart_args(song: Song, out: Path, work: Path, every_level: bool, threads: int | None,
+               engine: str = "fretformer2") -> list[str]:
     """`songcharter chart` for golden: one take, no preview, the CPU, and every level for the summary's builds."""
     args = ["-m", "songcharter.cli", "chart", str(song.input), "--out", str(out), "--work", str(work),
             "--takes", "1", "--device", "cpu", "--no-preview", "--title", song.title, "--artist", song.artist]
     args += ["--levels", "all"] if every_level else []
     args += ["--threads", str(threads)] if threads else []
+    args += ["--engine", engine] if engine != "fretformer2" else []   # an older checkout has no such option
     return args
 
 
@@ -468,15 +494,24 @@ def stale_engines(code: Path, kept: str | None, rerun: tuple[str, ...]) -> dict[
     """For every engine not rerun: "changed" when its ENGINE_FILES differ between the commit `kept` (which made the
     kept folder) and the checkout `code` as it is (uncommitted changes included), "unchanged", or "unknown" (no
     commit, or git cannot tell)."""
-    out = {}
-    for engine, files in ENGINE_FILES.items():
-        if engine in rerun:
-            continue
-        if not kept:
-            out[engine] = "unknown"
-            continue
-        p = subprocess.run(["git", "-C", str(code), "diff", "--quiet", kept, "--", *files], capture_output=True)
-        out[engine] = {0: "unchanged", 1: "changed"}.get(p.returncode, "unknown")
+    return {engine: _files_since(code, kept, files) for engine, files in ENGINE_FILES.items() if engine not in rerun}
+
+
+def _files_since(code: Path, kept: str | None, files: tuple[str, ...]) -> str:
+    if not kept:
+        return "unknown"
+    p = subprocess.run(["git", "-C", str(code), "diff", "--quiet", kept, "--", *files], capture_output=True)
+    return {0: "unchanged", 1: "changed"}.get(p.returncode, "unknown")
+
+
+def stale(ctx: Context, kept: str | None, engine_kept: str | None) -> dict[str, str]:
+    """stale_engines for the engines this run reads: with the new engine its files, made by the commit `engine_kept`,
+    stand for the guitar's, and today's guitar and bass are not read."""
+    out = stale_engines(ctx.code, kept, ctx.rerun)
+    if ctx.new_engine:
+        out = {e: v for e, v in out.items() if e not in ("guitar", "bass")}
+        if "guitar" not in ctx.rerun:
+            out["guitar"] = _files_since(ctx.code, engine_kept, NEW_ENGINE_FILES)
     return out
 
 
@@ -485,13 +520,17 @@ def _ran(stages: list[dict]) -> list[str]:
     return [s["stage"] for s in stages if s["stage"] in ("decode", "separate", *ENGINES) and not s["cached"]]
 
 
-def _why(engine: str, backend: str | None, kept_backend: str | None, env: dict) -> str:
+def _why(engine: str, backend: str | None, kept_backend: str | None, env: dict, new: bool = False) -> str:
     """Why an engine's kept output did not answer, and what to do: for `run`'s refusal."""
     if engine == "sections" and backend == "librosa" and kept_backend != "librosa":
         where = env.get("SONGCHARTER_ALLIN1_PYTHON")
         return (f"the sections fell back to librosa (the kept folder's came from {kept_backend or 'allin1'}): "
                 + (f"SONGCHARTER_ALLIN1_PYTHON={where} has no working allin1" if where
                    else "SONGCHARTER_ALLIN1_PYTHON is not set") + "; set it as when the kept folders were made")
+    if engine == "guitar" and new:
+        return (f"the new engine's kept files did not answer (another program, model or setting: SONGCHARTER_AUTOCHART="
+                f"{env.get('SONGCHARTER_AUTOCHART')}); point SONGCHARTER_AUTOCHART at the engine folder that made them, "
+                "give another --engine-files, or pass --rerun guitar to both runs")
     if engine == "guitar":
         return (f"autochart's kept take did not answer (another install, driver or setting: SONGCHARTER_AUTOCHART="
                 f"{env.get('SONGCHARTER_AUTOCHART')}); point SONGCHARTER_AUTOCHART at the install that made the kept "
@@ -539,6 +578,34 @@ def prepare(song: Song, kept: Path, ctx: Context, log: Path) -> dict:
     return marker
 
 
+def engine_finished(kept: Path) -> dict | None:
+    """The new engine's kept files' marker when they are whole, else None."""
+    m = read_json(kept / KEPT)
+    return m if m is not None and m.get("golden") == KEPT_FORMAT and (kept / "f3" / "beats.json").is_file() else None
+
+
+def keep_engine_files(song: Song, made: Path, kept: Path, ctx: Context, stages: list[dict]) -> dict:
+    """What the new engine wrote into a build's work folder (`made`: its f3/, without its scratch) kept for later runs;
+    the marker last. The caller holds the song's lock."""
+    shutil.rmtree(kept, ignore_errors=True)
+    kept.mkdir(parents=True)
+    shutil.copytree(made, kept / "f3", ignore=lambda d, names: ["work"] if Path(d) == made else [])
+    marker = {"golden": KEPT_FORMAT, "song": song.id, "engine": NEW_ENGINE, "code": checkout(ctx.code),
+              "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+              "seconds": next((s["seconds"] for s in stages if s["stage"] == "guitar"), None)}
+    write_json(kept / KEPT, marker)
+    return marker
+
+
+def engine_hash(kept: Path) -> str:
+    """One hash over the notes and beats the new engine wrote for a song (not take.json, which has the seconds, nor its
+    scratch)."""
+    files = sorted(p for p in (kept / "f3").rglob("*") if p.is_file() and p.name != "take.json"
+                   and kept / "f3" / "work" not in p.parents)
+    text = "".join(f"{p.relative_to(kept).as_posix()} {sha256(p)}\n" for p in files)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def build_song(song: Song, ctx: Context, logs: Path) -> tuple[dict, dict]:
     """Build one song into ctx.out/<id> from its own work folder, then scan and score it: (its `songs` entry, its
     `run` entry)."""
@@ -552,15 +619,28 @@ def build_song(song: Song, ctx: Context, logs: Path) -> tuple[dict, dict]:
             ctx.say(f"  {song.id}: no finished kept folder in {kept}: making it (the heavy stages run)")
             marker = timing["cold"] = prepare(song, kept, ctx, log)
         private = ctx.runs / song.id
-        private_folder(kept, private, ctx.rerun)
+        private_folder(kept, private, (*ctx.rerun, "guitar", "bass") if ctx.new_engine else ctx.rerun)
         before = manifest(kept)
+        engine_kept = ctx.engine_files / song.id
+        engine_marker = engine_finished(engine_kept) if ctx.new_engine else None
+        engine_before = manifest(engine_kept) if engine_marker else None
+        if engine_marker and "guitar" not in ctx.rerun:
+            shutil.copytree(engine_kept / "f3", private / "f3")
         kept_backend = _backend(_stages(read_json(kept / "pipeline.json")))
     kept_from = (marker.get("code") or {}).get("commit")
-    if kept_from not in ctx.checked:
-        ctx.checked[kept_from] = stale_engines(ctx.code, kept_from, ctx.rerun)
-        changed = [e for e, v in ctx.checked[kept_from].items() if v == "changed"]
+    engine_cold = ctx.new_engine and engine_marker is None
+    if engine_cold:
+        ctx.say(f"  {song.id}: none of the new engine's files in {engine_kept}: it runs, and they are kept")
+    # files this very run makes are this code's
+    engine_from = ((engine_marker or {"code": checkout(ctx.code)}).get("code") or {}).get("commit") if ctx.new_engine else None
+    made_by = (kept_from, engine_from, engine_cold)
+    if made_by not in ctx.checked:
+        ctx.checked[made_by] = stale(ctx, kept_from, engine_from)
+        if engine_cold and "guitar" in ctx.checked[made_by]:
+            ctx.checked[made_by]["guitar"] = "unchanged"
+        changed = [e for e, v in ctx.checked[made_by].items() if v == "changed"]
         if changed:
-            k = _short(kept_from)
+            k = _short(engine_from if changed == ["guitar"] and ctx.new_engine else kept_from)
             ctx.say(f"  WARNING: {', '.join(changed)}: the code here differs from {k}'s, which made the kept folders, "
                     f"and is not rerun: its output is {k}'s. Pass --rerun {','.join(changed)} to both runs (diff flags "
                     "this)")
@@ -569,7 +649,7 @@ def build_song(song: Song, ctx: Context, logs: Path) -> tuple[dict, dict]:
     for f in (out, failed):
         shutil.rmtree(f, ignore_errors=True)
     t1 = time.perf_counter()
-    code = ctx.build(chart_args(song, out, private, True, ctx.threads), log)
+    code = ctx.build(chart_args(song, out, private, True, ctx.threads, ctx.engine), log)
     timing["build_seconds"] = round(time.perf_counter() - t1, 1)
     pipeline = read_json(private / "pipeline.json")
     if pipeline is not None:
@@ -577,12 +657,12 @@ def build_song(song: Song, ctx: Context, logs: Path) -> tuple[dict, dict]:
     stages = _stages(pipeline)
     ran = _ran(stages)
     backend = _backend(stages)
-    timing.update(stages=stages, ran=ran, unasked=[e for e in ran if e not in ctx.rerun], kept_from=kept_from,
-                  kept_at=marker.get("at"), stale=ctx.checked[kept_from], sections_backend=backend)
+    timing.update(stages=stages, ran=ran, unasked=[e for e in ran if e not in ctx.rerun and not (engine_cold and e == "guitar")],
+                  kept_from=kept_from, kept_at=marker.get("at"), stale=ctx.checked[made_by], sections_backend=backend)
     unasked = timing["unasked"]
     if unasked:
         raise Refused(f"{song.id}: {', '.join(unasked)} ran without being asked: "
-                      + "; ".join(_why(e, backend, kept_backend, ctx.env) for e in unasked)
+                      + "; ".join(_why(e, backend, kept_backend, ctx.env, ctx.new_engine) for e in unasked)
                       + ". Its output would not be the kept folder's, so the charts would differ for that reason "
                       "alone; the run stops here, with no summary")
     if backend and kept_backend and backend != kept_backend:  # sections rerun: asked for, but say so
@@ -593,6 +673,16 @@ def build_song(song: Song, ctx: Context, logs: Path) -> tuple[dict, dict]:
     if after != before:
         changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
         raise RuntimeError(f"{song.id}: the kept folder {kept} changed during the build: {', '.join(changed[:8])}")
+    if ctx.new_engine:
+        if engine_marker and manifest(engine_kept) != engine_before:
+            raise RuntimeError(f"{song.id}: the new engine's kept files in {engine_kept} changed during the build")
+        if engine_cold and code in (0, 1):
+            with locked(ctx.work / f"{song.id}.lock"):
+                if engine_finished(engine_kept) is None:   # another run may have kept them meanwhile
+                    keep_engine_files(song, private / "f3", engine_kept, ctx, stages)
+        timing.update(engine_cold=engine_cold, engine_from=engine_from)
+        if (private / "f3" / "beats.json").is_file():
+            timing["engine_files"] = engine_hash(private)
     shutil.rmtree(private)
     entry: dict = {"has_ref": song.has_ref, "exit": code, "gate_ok": None, "folder": None}
     folder = out if out.is_dir() else failed if failed.is_dir() else None
@@ -701,9 +791,12 @@ def run(songs: list[Song], ctx: Context, *, holding: bool = False) -> tuple[dict
         with locked(ctx.out / ".golden.lock", wait=False):
             clear_out(ctx.out)
             return run(songs, ctx, holding=True)
-    for a, b, what in ((ctx.out, ctx.work, "--work"), (ctx.out, ctx.refs, "--refs"), (ctx.out, ctx.code, "--code")):
+    for a, b, what in ((ctx.out, ctx.work, "--work"), (ctx.out, ctx.refs, "--refs"), (ctx.out, ctx.code, "--code"),
+                       *([(ctx.out, ctx.engine_files, "--engine-files"), (ctx.work, ctx.engine_files, "--engine-files")]
+                         if ctx.new_engine else [])):
         if not _apart(a.resolve(), b.resolve()):
-            raise Refused(f"--out {ctx.out} and {what} {b} must be apart, neither inside the other")
+            raise Refused(f"{'--out' if a == ctx.out else '--work'} {a} and {what} {b} must be apart, neither inside the "
+                          "other")
     logs = ctx.out / "logs"
     logs.mkdir(exist_ok=True)
     ctx.work.mkdir(parents=True, exist_ok=True)
@@ -737,12 +830,13 @@ def run(songs: list[Song], ctx: Context, *, holding: bool = False) -> tuple[dict
                  "one commit.",
         "code": {"commit": code["commit"], "dirty": code["dirty"]},
         "options": {"levels": "all", "takes": 1, "device": "cpu", "preview": False, "rerun": list(ctx.rerun),
-                    "songs": [s.id for s in songs]},
+                    "songs": [s.id for s in songs], **({"engine": ctx.engine} if ctx.new_engine else {})},
         "tools": tools(),
         "songs": results,
         "run": {"code": {"path": str(ctx.code), "branch": code["branch"]}, "golden": {"path": str(ROOT),
                 **tool}, "out": str(ctx.out), "work": str(ctx.work), "refs": str(ctx.refs),
                 "stems": str(ctx.stems) if ctx.stems else None, "threads": ctx.threads,
+                **({"engine_files": str(ctx.engine_files)} if ctx.new_engine else {}),
                 "python": sys.executable, "started": started, "finished": time.strftime("%Y-%m-%dT%H:%M:%S"),
                 "seconds": round(time.perf_counter() - t0, 1), "songs": timings},
     }
@@ -755,6 +849,7 @@ def _line(r: dict, t: dict) -> str:
     head = (f"cold: kept folder made in {cold['seconds']:.0f} s, then " if cold else "warm: ")
     gate = {0: "gate OK", 1: "gate FAILED"}.get(r["exit"], f"exit {r['exit']}")
     ran = f"; ran {', '.join(t['ran'])}" if t.get("ran") else "; every engine cached"
+    ran += ", the new engine, its files kept" if t.get("engine_cold") else ""
     unasked = f" (NOT asked: {', '.join(t['unasked'])})" if t.get("unasked") else ""
     f1 = ""
     if r.get("scores"):
@@ -797,6 +892,12 @@ def _cmd_run(a: argparse.Namespace, out: Path) -> int:
     unknown = [e for e in rerun if e not in ENGINES]
     if unknown:
         raise Refused(f"--rerun takes {', '.join(ENGINES)}, not {', '.join(unknown)}")
+    new = a.engine == NEW_ENGINE
+    if new and "bass" in rerun:
+        raise Refused(f"--rerun bass: with --engine {NEW_ENGINE} one engine makes the guitar and the bass: --rerun guitar "
+                      "runs it again")
+    if a.engine_files and not new:
+        raise Refused(f"--engine-files are the new engine's: give --engine {NEW_ENGINE} with it")
     code = Path(a.code or ROOT).resolve()
     if not (code / "songcharter" / "cli.py").is_file():
         raise Refused(f"--code {code} is not a songcharter checkout")
@@ -817,10 +918,12 @@ def _cmd_run(a: argparse.Namespace, out: Path) -> int:
         raise Refused(f"the build would not import songcharter from {code} ({probe.stdout.strip() or probe.stderr})")
     golden = os.environ.get("SONGCHARTER_GOLDEN")
     work = Path(a.work or (Path(golden) if golden else cache.user_cache() / "golden") / default_work(refs)).resolve()
-    ctx = Context(out=out, work=work, code=code, refs=refs, stems=stems, rerun=rerun, threads=a.threads, env=env)
+    ctx = Context(out=out, work=work, code=code, refs=refs, stems=stems, rerun=rerun, threads=a.threads, env=env,
+                  engine=a.engine, engine_files=Path(a.engine_files).resolve() if a.engine_files else None)
     head = checkout(code)
     ctx.say(f"golden run: {len(songs)} songs from {code} ({(head['commit'] or '?')[:12]}"
-            f"{', with changes' if head['dirty'] else ''}); rerun {', '.join(rerun) or 'none'}; kept folders in {work}")
+            f"{', with changes' if head['dirty'] else ''}); rerun {', '.join(rerun) or 'none'}; kept folders in {work}"
+            + (f"; the new engine, its files in {ctx.engine_files}" if new else ""))
     with heavy(f"golden run --out {out}"):
         summary, status = run(songs, ctx, holding=True)
     ctx.say(f"summary: {ctx.out / 'summary.json'} ({summary['run']['seconds']:.0f} s)")
@@ -910,13 +1013,26 @@ def run_findings(old: dict, new: dict) -> list[dict]:
     def songs(s: dict) -> dict:
         return (s.get("run") or {}).get("songs") or {}
 
-    def kept(s: dict) -> str:
-        return ", ".join(sorted({_short(t["kept_from"]) for t in songs(s).values() if t.get("kept_from")})) or "?"
+    def kept(s: dict, engine: str | None = None) -> str:
+        by = "engine_from" if engine == "guitar" and made(s) == NEW_ENGINE else "kept_from"
+        return ", ".join(sorted({_short(t[by]) for t in songs(s).values() if t.get(by)})) or "?"
+
+    def made(s: dict) -> str:
+        return (s.get("options") or {}).get("engine") or RUN_ENGINES[0]
 
     def commit(s: dict) -> str:
         return _short((s.get("code") or {}).get("commit"))
 
     sides = {"old": old, "new": new}
+    if made(old) != made(new):
+        out.append({"text": f"the old run's guitar and bass are {made(old)}'s and the new run's are {made(new)}'s (run "
+                            "--engine): every part can differ for that reason alone", "unexpected": True})
+    differ = sorted(i for i, t in songs(new).items() if t.get("engine_files") and (songs(old).get(i) or {}).get(
+        "engine_files") not in (None, t["engine_files"]))
+    if differ:
+        out.append({"text": f"the new engine's kept files are not the same in the two runs for {', '.join(differ)}: the "
+                            "charts can differ for that reason alone; give both runs one --engine-files",
+                    "unexpected": True})
     rerun = {k: set((v.get("options") or {}).get("rerun") or []) for k, v in sides.items()}
     for e in sorted(rerun["old"] ^ rerun["new"]):
         side = "new" if e in rerun["new"] else "old"
@@ -931,7 +1047,7 @@ def run_findings(old: dict, new: dict) -> list[dict]:
                 status.setdefault(e, set()).add(v)
         for e in ENGINES:
             if "changed" in status.get(e, ()):
-                out.append({"text": f"the {name} run's {e} answered from the kept folders (made by {kept(s)}), but "
+                out.append({"text": f"the {name} run's {e} answered from the kept folders (made by {kept(s, e)}), but "
                                     f"{e}'s files differ in its code ({commit(s)}): its {e} output is not its own; "
                                     f"pass --rerun {e} to both runs", "unexpected": True})
         unknown = [e for e in ENGINES if "unknown" in status.get(e, ()) and "changed" not in status[e]]
@@ -1210,6 +1326,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--stems", help="a separation cache (separate.py's <key>/ folders) to hard-link stems from when a "
                                    "kept folder is made")
     r.add_argument("--rerun", metavar="ENGINES", help=f"engines to run again for this run ({','.join(ENGINES)})")
+    r.add_argument("--engine", choices=RUN_ENGINES, default=RUN_ENGINES[0],
+                   help="who charts guitar and bass, as songcharter chart's --engine (default: %(default)s)")
+    r.add_argument("--engine-files", metavar="DIR", help="with --engine fretformer3: where its output is kept, outside the "
+                   "repository (default: beside --work, its name with -fretformer3 after it)")
     r.add_argument("--songs", metavar="IDS", help="only these songs (comma-separated ids)")
     r.add_argument("--threads", type=int, metavar="N", help="threads for the models and BLAS (default: theirs)")
     d = sub.add_parser("diff", help="compare two summaries and write report.md and report.json")

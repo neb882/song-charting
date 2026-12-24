@@ -134,6 +134,19 @@ solo would move.
   a decode or separation that does not answer (their samples or settings changed) too: then delete the kept folders to
   make them again. A change to the separation's code alone does not show at all, because every run reads the kept
   stems.
+- **`--engine fretformer3`** builds the same songs with the new engine (guitar and bass, on its own beats). Its output is
+  made once and kept in `--engine-files` (default: beside `--work`, so `$SONGCHARTER_GOLDEN/work-fretformer3/<id>`), and
+  every later run is fed from it: the engine's bytes repeat within one boot of a machine, not always after a restart.
+  `SONGCHARTER_AUTOCHART` must be the engine folder that made them (`src3/` and `models3/` in it), or the run stops
+  (exit 2). Never commit them: they hold a song's notes. When `engines/fretformer3.py` or its two data files changed since
+  they were made, `run` warns and `diff` fails, as for the other engines: pass `--rerun guitar` to both runs (it makes the
+  guitar and the bass, 3 to 6 minutes a song). For a change to the charting path, compare both entries:
+
+  ```sh
+  python -m eval.golden run --code /dev/shm/golden-old --out /dev/shm/golden/old3 --engine fretformer3 --threads 2 &&
+  python -m eval.golden run --out /dev/shm/golden/new3 --engine fretformer3 --threads 2 &&
+  python -m eval.golden diff /dev/shm/golden/old3 /dev/shm/golden/new3 --expect none
+  ```
 - **`diff`** compares two summaries. `--expect` names the parts the change was meant to touch: `none`, or parts and
   `part:difficulty` pairs. A part and difficulty whose hash changed, appeared or vanished is "changed" when it is
   expected and UNEXPECTED when it is not. So is a song that is missing from either summary, that was scored in one run
