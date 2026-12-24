@@ -633,7 +633,7 @@ def test_folds_that_are_gone_are_a_warning_and_the_install_goes_on(server, hub, 
     monkeypatch.setattr(launch, "environment", lambda runtime: {})
     assert R.setup(s, [("the pipeline's models", R.step_pipeline_models)]) == 0
     assert s.warnings == [R.SECTIONS_LOST] and f"warning: {R.SECTIONS_LOST}" in said
-    assert "section names in them (intro, verse, chorus, solo) will be rough guesses" in R.SECTIONS_LOST
+    assert "names of the sections you see while playing will be rough guesses" in R.SECTIONS_LOST
     assert json.loads(R.runtime_file(s.home).read_text(encoding="utf-8"))["warnings"] == [R.SECTIONS_LOST]
     doctor = json.loads((s.home / "doctor.json").read_text(encoding="utf-8"))
     assert doctor["ok"] is True and doctor["notes"] == ["another note", R.SECTIONS_LOST]

@@ -57,11 +57,11 @@ jobs:
       # exit 1 is an install that is whole, with a problem doctor found: on cu132, the runner has no card
       - name: Install it as the friend does
         run: |
-          docker run -d --name pc -v "$RUNNER_TEMP/clip.wav:/clip.wav:ro" -v "$PWD/packaging/ci:/ci:ro" \
+          docker run -d --name pc -e LANE -v "$RUNNER_TEMP/clip.wav:/clip.wav:ro" -v "$PWD/packaging/ci:/ci:ro" \
             ubuntu:26.04 sleep infinity >/dev/null
           docker exec -e DEBIAN_FRONTEND=noninteractive pc bash -euo pipefail -c \
             'apt-get update -qq && apt-get install -y -qq curl ca-certificates git xz-utils >/dev/null && useradd -m friend'
-          docker exec -u friend -e HOME=/home/friend -e URL -e LANE -w /home/friend pc bash -euo pipefail -c '
+          docker exec -u friend -e HOME=/home/friend -e URL -w /home/friend pc bash -euo pipefail -c '
             curl -fsSLO "$URL/install.sh"
             curl -fsSL "$URL/SHA256SUMS" | grep " install.sh$" | sha256sum -c -
             code=0
@@ -76,12 +76,11 @@ jobs:
       - name: The graphics card's libraries
         if: matrix.lane != 'cpu'
         run: |
-          docker exec -i -u friend -e HOME=/home/friend -w /home/friend pc \
-            /home/friend/.local/share/songcharter/runtime/env/bin/python -P - <<'EOF'
+          docker exec -i -u friend pc bash -c '~friend/.local/share/songcharter/runtime/env/bin/python -P -' <<'EOF'
           from pathlib import Path
           import torch
           from songcharter import runtime
-          folder = Path.home() / ".local/share/songcharter/runtime/autochart" / runtime.ORT_BIN
+          folder = Path("~friend").expanduser() / ".local/share/songcharter/runtime/autochart" / runtime.ORT_BIN
           bad = [n for n, (sha, size) in runtime.PROVIDER.items() if not runtime.file_ok(folder / n, sha, size)]
           assert not bad, f"missing or not as pinned: {bad}"
           assert torch.version.cuda, "torch is the build without CUDA"
@@ -100,8 +99,7 @@ jobs:
       - name: The lyrics model is still there
         if: matrix.lane == 'cpu'
         run: |
-          docker exec -i -u friend -e HOME=/home/friend -w /home/friend pc \
-            /home/friend/.local/share/songcharter/runtime/env/bin/python -P - <<'EOF'
+          docker exec -i -u friend pc bash -c '~friend/.local/share/songcharter/runtime/env/bin/python -P -' <<'EOF'
           import urllib.request
           from songcharter.engines import lyrics
           method = lyrics.METHODS[lyrics.DEFAULT_METHOD]
@@ -115,7 +113,7 @@ jobs:
       # address goes too
       - name: Nothing it downloads is gone
         run: |
-          docker exec pc cat /home/friend/install.log > "$RUNNER_TEMP/install.log"
+          docker exec pc bash -c 'cat ~friend/install.log' > "$RUNNER_TEMP/install.log"
           if grep -naE ': HTTP (401|403|404|410|451)( |$)|answered HTTP |not the pinned|^warning: the part that finds' \
               "$RUNNER_TEMP/install.log"; then
             echo "the install ended well, but the lines above are of files that are gone or changed"

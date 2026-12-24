@@ -651,8 +651,8 @@ SEPARATION, SECTIONS = "htdemucs_6s", "harmonix-all"   # the pipeline's models t
 # 9.8 MB that only a model asked for reads. Kept: about 0.1 % of a GPU lane's downloads, and the installed app
 # reads the hub offline (launch.environment), so a model asked for (harmonix-all, say) is there only if fetched now
 SECTIONS_LOST = ("the part that finds a song's sections (allin1) could not be installed, because its file was removed "
-                 "by its publisher or is not on this PC. Charts still work, but the section names in them (intro, "
-                 "verse, chorus, solo) will be rough guesses. There is nothing you need to do.")
+                 "by its publisher or is not on this PC. Charts still work, but the names of the sections you see "
+                 "while playing will be rough guesses. There is nothing you need to do.")
 
 
 @contextlib.contextmanager
