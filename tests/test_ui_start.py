@@ -15,17 +15,28 @@ from types import SimpleNamespace
 import pytest
 
 import songcharter
-from songcharter.ui import server as S
-from test_ui_server import DOCTOR, call, free_ports, guarded
+from songcharter import proc
+from songcharter.ui import jobs as J, server as S
+from test_ui_server import DOCTOR, call, free_ports, guarded, song, upload
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="flock and terminals are POSIX")
 
 ROUNDS = int(os.environ.get("SONGCHARTER_TEST_STARTS", "4"))   # the two starts at one moment, this many times
-# argv: the ports. It loads the server, says so, waits for a line, and starts
+# a chart that no SIGTERM ends, with an engine that one does; "<its pid> <its engine's>" goes to the file `charts`
+CHART = r'''
+import os, signal, subprocess, time
+engine = subprocess.Popen(["sleep", "60"])
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with open("charts", "a") as f:
+    f.write(f"{os.getpid()} {engine.pid}\n")
+time.sleep(60)
+'''
+# argv: CHART and the ports. It loads the server, says so, waits for a line, and starts
 START = r'''
 import sys
-from songcharter.ui import server as S
-S.PORTS = [int(x) for x in sys.argv[1:]]
+from songcharter.ui import jobs as J, server as S
+S.PORTS = [int(x) for x in sys.argv[2:]]
+J.Jobs.__init__.__defaults__ = (lambda *a: [sys.executable, "-c", sys.argv[1]], *J.Jobs.__init__.__defaults__[1:])
 S.wsl.is_wsl = lambda: False
 S.ANSWER_S = 2.0
 print("ready", flush=True)
@@ -46,7 +57,7 @@ def start(tmp_path, monkeypatch):
     procs = []
 
     def begin(*ports, go=True, **kw):
-        p = subprocess.Popen([sys.executable, "-c", START, *map(str, ports)], env=env, cwd=tmp_path, text=True,
+        p = subprocess.Popen([sys.executable, "-c", START, CHART, *map(str, ports)], env=env, cwd=tmp_path, text=True,
                              stdin=subprocess.PIPE, **{"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, **kw})
         procs.append(p)
         if "stdout" not in kw:
@@ -55,7 +66,23 @@ def start(tmp_path, monkeypatch):
             starts(p)
         return p
 
-    begin.home = home
+    def charts():
+        path = tmp_path / "charts"
+        return [[int(p) for p in line.split()] for line in path.read_text().splitlines()] if path.exists() else []
+
+    def charting(n):
+        deadline = time.monotonic() + 30
+        while len(charts()) < n or not charts()[-1][1:]:
+            assert time.monotonic() < deadline, f"chart {n} did not start"
+            time.sleep(0.02)
+        return charts()[n - 1]
+
+    def chart(port):
+        _, up = upload(SimpleNamespace(port=port), song(tmp_path / "s.wav"), "One.wav")
+        assert call(port, "POST", "/api/jobs", json.dumps({"upload": up["id"]}).encode(), guarded(port))[0] == 202
+        return charting(1)
+
+    begin.home, begin.chart, begin.charting = home, chart, charting
     yield begin
     for p in procs:
         if p.poll() is None:
@@ -64,6 +91,9 @@ def start(tmp_path, monkeypatch):
         for pipe in (p.stdin, p.stdout):
             if pipe is not None:
                 pipe.close()
+    for pid in sum(charts(), []):
+        if proc.alive(pid):
+            os.kill(pid, signal.SIGKILL)
 
 
 def starts(p) -> None:
@@ -159,6 +189,69 @@ def test_a_start_while_the_last_one_stops_waits_for_its_end(start):
     while not any(S.hello(x) for x in (port, other)):
         assert p.poll() is None and time.monotonic() < deadline
         time.sleep(0.05)
+
+
+def test_a_start_while_the_last_one_stops_its_chart_ends_up_serving(start):
+    """The same with the real server, told to stop while its chart takes 5 s to die: it says so itself, and the second
+    start serves once it has gone. (Before, the second said that songcharter runs, and nothing did.)"""
+    ports = free_ports(2)
+    first = start(*ports)
+    answering(ports[0])
+    leader, engine = start.chart(ports[0])
+    first.send_signal(signal.SIGHUP)
+    second = start(*ports)
+    assert first.wait(30) == 0 and not proc.alive(leader) and not proc.alive(engine)
+    deadline = time.monotonic() + 30
+    while not any(S.hello(x) for x in ports):
+        assert second.poll() is None and time.monotonic() < deadline
+        time.sleep(0.05)
+    assert second.poll() is None
+
+
+needs_proc = pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="needs /proc (Linux)")
+
+
+@needs_proc
+def test_carry_on_waits_until_the_chart_of_a_killed_songcharter_is_stopped(start):
+    """A tab left open presses Carry on as soon as the new songcharter answers, while the old chart takes 5 s to die:
+    the song starts again only then, and chart.pid names the new chart. (Before, both ran on one song, and the file
+    was deleted under the new one.)"""
+    port = free_ports(1)[0]
+    first = start(port)
+    answering(port)
+    old = start.chart(port)
+    first.kill()
+    first.wait(10)
+    assert all(proc.alive(p) for p in old)
+    start(port)
+    answering(port)
+    assert proc.alive(old[0])   # it answers before the old chart is gone
+    assert call(port, "POST", "/api/queue/carry-on", b"{}", guarded(port), timeout=30)[0] == 200
+    assert not any(proc.alive(p) for p in old)
+    new = start.charting(2)
+    assert proc.alive(new[0]) and json.loads(J.pid_path(start.home).read_text(encoding="utf-8"))["pid"] == new[0]
+
+
+@needs_proc
+def test_the_engine_of_a_killed_songcharters_dead_chart_is_stopped_at_the_next_start(start):
+    """The songcharter and its chart both killed, the engine left: it is known by the job that the page put into the
+    chart's environment."""
+    port = free_ports(1)[0]
+    first = start(port)
+    answering(port)
+    leader, engine = start.chart(port)
+    first.kill()
+    first.wait(10)
+    os.kill(leader, signal.SIGKILL)
+    deadline = time.monotonic() + 10
+    while proc.alive(leader):
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    assert proc.alive(engine)
+    start(port)
+    answering(port)
+    assert call(port, "GET", "/api/queue", timeout=30)[0] == 200   # answered once the old chart is seen to
+    assert not proc.alive(engine)
 
 
 # argv: none. The window (stdout, a terminal) is paused as Ctrl+S does; what happened goes to stderr

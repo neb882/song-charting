@@ -451,12 +451,13 @@ def stop_orphan(home: Path, log: Callable[[str], None] | None = None,
     SIGTERM, then SIGKILL after `timeout` s (the module docstring: an orphan). So does what is left of the group when
     its leader has gone, once a member proves to be that chart's (`job_members`). A server still running (one this start
     did not find: slow to answer, or on another --port) keeps its chart and chart.pid (the v0.5.0 re-review's R1).
-    Otherwise the chart it was replacing goes back (chart.pid's `earlier`: `put_back`), and chart.pid goes. Returns the
-    pid stopped, else None."""
+    Otherwise the chart it was replacing goes back (chart.pid's `earlier`: `put_back`), and chart.pid goes, unless it
+    names another chart by then. Returns the pid stopped, else None."""
     log = log or (lambda text: None)
-    path = pid_path(home)
+    path, was = pid_path(home), None
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        was = path.read_bytes()
+        record = json.loads(was.decode("utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
@@ -490,7 +491,8 @@ def stop_orphan(home: Path, log: Callable[[str], None] | None = None,
     if not runs and isinstance(earlier, dict) and all(isinstance(earlier.get(k), str) for k in ("was", "folder")):
         put_back(Path(home), earlier, lambda text: log(f"job {record.get('job')}: {text}"))
     try:
-        path.unlink(missing_ok=True)
+        if was is None or path.read_bytes() == was:
+            path.unlink()
     except OSError:
         pass
     return stopped
@@ -951,6 +953,11 @@ class Queue:
         self.dropped: dict[str, str] = {}   # a finished song's job id -> its chart's library id, once out of the list
         jobs.on_end = self._on_end
         self._load()
+
+    def held(self) -> threading.RLock:
+        """`with queue.held():` no song starts and no request changes or reads the list; each waits until it is over
+        (the server's start, while it stops a chart that a killed songcharter left)."""
+        return self._lock
 
     # --- queue.json
     def _load(self) -> None:

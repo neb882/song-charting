@@ -39,7 +39,7 @@ one chart runs at a time as a child process group (jobs.py). In WSL the Windows 
      song goes back to waiting at the top of the queue (Queue.shutdown). A page that closes does not stop it. A
      server killed outright (SIGKILL, a crash) cannot: its chart runs on, and the next start stops it once its own
      port is bound, when chart.pid's server is gone (jobs.stop_orphan, by <home>/state/chart.pid; a second advisor's
-     finding 7, the re-review's R1).
+     finding 7, the re-review's R1). Until then a request that touches the queue waits (Queue.held).
 
 **The update notice** (M5-07): once the first page (index.html) has been served, never before (nothing on the
 startup path waits on the network, or asks it), a daemon thread runs updates.check once per server process: at most
@@ -2035,17 +2035,19 @@ def _run(root: Path, lock: HomeLock, terminal: Terminal, ports: list[int], brows
         return fallback_address(wsl.wslconfig().get("networking_mode"))
 
     try:
-        servers = bind(app, ports, check, fallback)
+        # a page left open since last time can ask for Carry on as soon as a port answers: that waits until the chart
+        # which a songcharter killed outright left running (jobs.py) is stopped, or two would run on one song. It is
+        # stopped only once the port is bound: a start that cannot bind (another songcharter it did not find holds
+        # the ports) never touches that one's chart (the v0.5.0 re-review's R1)
+        with app.queue.held():
+            servers = bind(app, ports, check, fallback)
+            stop_orphan(root, log)
     except NoPort as e:
         log(f"songcharter: error: {e}: close the program that uses them, or pass --port")
         return 2
     except Unreachable as e:
         log(unreachable(ports, str(e), log.path))
         return 2
-    # a chart a songcharter killed outright left running (jobs.py), only now: a start that cannot bind (another
-    # songcharter it did not find holds the ports) never touches that one's chart (the v0.5.0 re-review's R1); before
-    # any page can ask for Carry on
-    stop_orphan(root, log)
     stop = threading.Event()
 
     def on_signal(signum, frame) -> None:

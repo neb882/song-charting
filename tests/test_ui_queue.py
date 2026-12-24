@@ -56,8 +56,10 @@ if how in ("orphans", "holds"):   # an engine that outlives its chart, with pipe
     with open(engines, "a") as f:
         f.write(f"{p.pid} ")
     os.kill(os.getpid(), 9)
-if how in ("song", "tool", "gpu", "input"):
+if how in ("song", "tool", "gpu", "input", "stuck"):
     ev(event="error", kind=how, message=f"It failed: {how}\n\nthe engine's own lines")
+    if how == "stuck":
+        time.sleep(60)
     sys.exit(2)
 ev(event="result", ok=True, exit=0, folder=out, title=title, artist="The Placeholders", work="/w", preview=None,
    summary="gate: OK")
@@ -272,6 +274,20 @@ def test_try_again_waits_in_its_place_while_another_charts(night):
     assert night.ran() == ["One", "Hold", "One", "Two"]
 
 
+def test_try_again_on_a_song_that_was_added_again_makes_one_chart(night):
+    """The failed song dropped again waits as another row: Try again on the old row is refused, as adding it a third
+    time is, and the song is charted once more, not twice."""
+    one = night.add("One", "tool ok ok")
+    night.settled()
+    night.add("Hold", "hang")
+    body = {"upload": one.upload, "options": {"title": "One"}}
+    assert night.post("/api/jobs", body)[0] == 202
+    for status, d in (night.retry(one.entry), night.post("/api/jobs", body)):
+        assert (status, d) == (400, {"error": J.ALREADY["waiting"]})
+    night.app.jobs.cancel()
+    assert states(night.settled()) == ["not_finished", "cancelled", "ready"] and night.ran().count("One") == 2
+
+
 def test_try_again_after_songcharter_was_closed(night):
     """The list, the song's options and its picture are there after a restart, and so is Try again; the songs that were
     waiting still wait for Carry on."""
@@ -391,15 +407,19 @@ def test_a_chart_killed_under_its_engine_leaves_nothing_when_the_next_song_start
 
 
 def test_a_chart_that_never_exits_after_its_result_is_stopped_and_stays_ready(night):
-    """Its result is out and its files are in place, but its process hangs: it gets its time, then the next starts."""
+    """Its result is out and its files are in place, but its process hangs: it gets its time, then the next starts. So
+    does one that hangs after its error, which stays not finished."""
     night.app.jobs.exit_timeout = 1.0
     night.add("Hold", "hang")
     night.add("One", "lingers")
-    night.add("Two")
+    night.add("Two", "stuck")
+    night.add("Three")
     night.app.jobs.cancel()
     q = night.settled()
-    assert states(q) == ["cancelled", "ready", "ready"] and night.ran() == ["Hold", "One", "Two"]
-    assert any("its result is out, but it did not exit in 1 s: stopped" in line for line in night.lines)
+    assert states(q) == ["cancelled", "ready", "not_finished", "ready"] and night.ran() == ["Hold", "One", "Two", "Three"]
+    assert q["entries"][2]["error"] == "It failed: stuck"
+    for what in ("result", "error"):
+        assert any(f"its {what} is out, but it did not exit in 1 s: stopped" in line for line in night.lines), what
     assert J.EXIT_S == 30
 
 
