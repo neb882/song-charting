@@ -95,6 +95,10 @@ ones then, but the CI runs they link still name the old ones.
 | `queue.md` | After v0.5.1: a night's list outlives a bad file, a killed chart, a second start and a paused window; "Try again" on a song that did not finish; the review's fixes |
 | `clone-hero.md` | After v0.5.1: Install goes to the Songs folder the game reads, knows what is there already, asks before a chart changed by hand goes, and can keep both; no maker's folders in a shared song; the review's fixes |
 | `pair-maker.md` | After v0.5.1: `tools/pair.py` makes two charts of one song into two folders that differ only in the notes of one part, for a blind test, with the key kept apart; what can still tell them apart |
+| `f3-seam.md` | After v0.5.1, new engine 1: assemble can take an engine's beats as the grid and keep its notes to the tick; six songs, 8,627 notes in, 62 lost in silence, none added or moved |
+| `f3-engine.md` | After v0.5.1, new engine 2: the module that runs Fretformer 3; 12 of 12 charts byte-identical to the fair test's runner; what the real engine taught; the review's fixes |
+| `f3-install.md` | After v0.5.1, new engine 3: the install puts the new engine beside the old, and ends well without it; the lists, NOTICE's proposal, the review's fixes |
+| `spots.md` | After v0.5.1: a marked spot names its instrument and sends that instrument's notes; the page remembers the last choices; the review's fixes |
 | `front-page.md` | After v0.5.1: the README, CHANGES.md and the update box's "What's new", a release archive of 95 files, CI in 14 to 18 minutes and about one for docs alone; the review's fixes |
 | `M8-video-review2.md` | The owner's second video review (pm2's v0.4.0 GPU chart): its claims checked; solos' remainder, HOPO chords and the GPU intro's taps measured |
 | `M8-video-review3.md` | The owner's third video review (his full v0.4.0 GPU chart of sooth): solos merged, the tail's tempo and the outro trim measured (none clears) |
