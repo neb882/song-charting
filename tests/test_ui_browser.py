@@ -405,7 +405,9 @@ def test_a_drop_on_every_screen_does_something_or_says_why_not(page):
             assert now.count("\n") == 0 and words in now, (screen, now)   # the last one's words went
             assert screen in b.js(SCREENS) and not b.shown("#drop-over"), (screen, words)
             assert words in b.js("document.getElementById('said').textContent")
-        b.drag([page.made.text], [{"mimeType": "text/uri-list", "data": "https://example.com/"}], drop=False)
+        b.drag((), [{"mimeType": "text/uri-list", "data": "https://example.com/song"}], drop=False)
+        b.wait(f"{said}.includes('is a link or text, not a file')")
+        assert not b.shown("#drop-over")
         b.leave()
         # a song
         b.drag([page.song("Moth Parade")])
@@ -455,8 +457,11 @@ def test_a_drop_during_an_upload_joins_it_and_the_form_keeps_what_he_typed(page,
     monkeypatch.setattr(S.Handler, "_upload", slow)
     b.drag([page.song("Glass Harbour")])
     assert asked.wait(10)
+    b.drag([page.made.text])
+    b.wait("document.getElementById('drop-error').innerText.startsWith('notes.txt: that is not a song file')")
     b.drag([page.song("Moth Parade")])
     b.wait("document.getElementById('upload-name').innerText.includes('(1 of 2)')")
+    assert not b.shown("#drop-error")   # the last drop's words went
     assert "drop-screen" in b.js(SCREENS)
     go.set()
     b.wait("adding() && !state.up")

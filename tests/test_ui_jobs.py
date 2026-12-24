@@ -944,7 +944,7 @@ def test_the_queue_gives_a_finished_song_its_own_title_and_artist():
     Windows does not allow in a name); None for a chart an earlier build made, a song that did not finish or waits."""
     entry = {"id": "e1", "run": 1, "upload": {"id": "u", "name": "a.mp3"}, "state": "ready",
              "options": {"instruments": ["guitar"]}, "job": "20990101-000000"}
-    made = {"event": "result", "ok": True, "folder": "/home/lib/k/AC-DB - Wait What", "title": "Wait... What?",
+    made = {"event": "result", "ok": True, "folder": "/library/k/AC-DB - Wait What", "title": "Wait... What?",
             "artist": "AC/DB"}
 
     def named(closing):
