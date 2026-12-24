@@ -22,7 +22,7 @@ How they run
 - Only README.txt and *.ps1 files belong here: anything else (another extension, no extension, a hidden file, a
   folder), or no windows.d at all, stops the runner with exit 2 before any hook runs. With only README.txt, the runner
   prints "no Windows hooks" and passes.
-- packaging/ci/test_ci.py tests the runner (in both jobs, before the hooks).
+- packaging/ci/test_ci.py tests the runner (on Linux and on Windows, here before the hooks).
 
 Names: NN-name.ps1, the same numbers as the Linux hooks (../linux.d/README.txt): 30 is M4-03's shortcut.
 

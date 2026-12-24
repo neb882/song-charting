@@ -3680,7 +3680,10 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
 
 ### 4.6 CI (with the Windows build)
 **As built for v0.1 (WSL2) [code]:** `.github/workflows/ci.yml` (M4-05a) runs the suite and each order's hooks in
-`packaging/ci/linux.d` and `windows.d`. M4-05's `50-e2e.sh` does what the friend will do, in `ubuntu:26.04` from
+`packaging/ci/linux.d` and `windows.d`. The suite and the Linux hooks are two jobs side by side (order 14; one after
+the other, a push waited for the sum of the two). A push that changes only docs leaves both out and ends green: the
+first step (`packaging/ci/scope.py`) takes the diff from the newest commit before it that CI passed, so docs on top of
+code that was never tested still run everything, and so does any doubt. M4-05's `50-e2e.sh` does what the friend will do, in `ubuntu:26.04` from
 nothing, as a plain user: the install from the release assets, killed twice and resumed (at uv's first download, and
 mid-file in a model download, which resumes from its `.part`); `doctor`, also with a stand-in `nvidia-smi`; a chart of
 a clip made by code; the page (`ui_guards.py`: the guards, an upload, a cancel at the first guitar take with Node

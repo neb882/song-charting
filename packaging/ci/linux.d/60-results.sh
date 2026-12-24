@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # 60-results.sh (M4-06): what follows the build, on ubuntu-latest, through a real `songcharter ui --no-browser`.
-#   1. the tests (tests/test_clonehero.py, test_diagnostics.py, test_ui_server.py: stand-ins, no model);
-#   2. the clip uploaded and charted through the API, on the CPU, without the guitar (the runner has no autochart
+# (tests/test_clonehero.py, test_diagnostics.py and test_ui_server.py run in the suite.)
+#   1. the clip uploaded and charted through the API, on the CPU, without the guitar (the runner has no autochart
 #      engine): done, ok; its results and preview pictures; the zip exported and downloaded (check_no_audio.py must
 #      find its song.ogg); a Songs folder at "$CI_TMP/Jörg's Söngs/Clone Hero/Songs" set through the API, the clip
 #      installed (200) with its four files checked, again (409, ours), then replaced (200, the older one in replaced/);
-#   3. the server again with the variables the launcher sets for a finished install (launch.environment over a
+#   2. the server again with the variables the launcher sets for a finished install (launch.environment over a
 #      runtime.json with models_complete, as runtime_record writes it: HF_HUB_OFFLINE=1), and the clip charted with
 #      lyrics pasted (bass only: the stages before are cached). The aligner's weights are not here, so the chart must
 #      try their first-use download (the release gate's major finding: the launcher once forbade it, and this hook
@@ -13,7 +13,7 @@
 #      and CI never fetches the 1.26 GB: the chart is made without lyrics, with a warning, and the reason must be the
 #      failed download, not a refusal. No pasted word in any log, record or bundle (only notes.chart may ever hold
 #      one);
-#   4. the diagnostics bundle through the API and `songcharter diagnostics --out`: check_no_audio.py passes on each,
+#   3. the diagnostics bundle through the API and `songcharter diagnostics --out`: check_no_audio.py passes on each,
 #      as the zip and unpacked, and neither holds a picture. The bundles, the results, the logs and the song folder's
 #      two pictures go to $CI_ART/60-results.
 # M4-11: the clip charted is the CI clip as a FLAC with a picture of its own (900x600: the album art is cropped from
@@ -32,9 +32,6 @@
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 art="$CI_ART/60-results"
 mkdir -p "$art"
-
-"$CI_PY" -m pytest -q -p no:cacheprovider --basetemp="$CI_TMP/pt-results" tests/test_clonehero.py \
-  tests/test_diagnostics.py tests/test_ui_server.py
 
 port=8797
 base="http://127.0.0.1:$port"

@@ -1,7 +1,11 @@
-# CI: the CI tools' own tests (packaging/ci/test_ci.py), the suite on Linux, then each work order's hooks
-# (packaging/ci/linux.d/, windows.d/; the contract is in their README.txt). Only M4-05a edits this file: a later order
-# adds hook files, never a step here. The orchestrator changed the trigger to every branch on 2026-11-09, at the
-# owner's approval.
+# CI: on Linux, two jobs side by side: the suite (with the CI tools' own tests, packaging/ci/test_ci.py, before it), and
+# each work order's hooks (packaging/ci/linux.d/); on Windows, the tools' tests and the hooks in windows.d/. The hooks'
+# contract is in their README.txt: an order adds hook files, never a step here. The orchestrator changed the trigger to
+# every branch on 2026-11-09, at the owner's approval.
+#
+# A push that changes only docs skips the Linux jobs' steps and ends green (the steps with `steps.scope.outputs.short`;
+# packaging/ci/scope.py has the rule, and runs everything whenever it is in doubt). To run all of it on such a commit,
+# start this workflow by hand (workflow_dispatch).
 name: ci
 
 on:
@@ -12,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # scope.py asks which commits have passed
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -24,6 +29,10 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false   # one part's failure does not stop the other: both have something to say
+      matrix:
+        part: [suite, hooks]
     defaults:
       run:
         shell: bash   # bash -eo pipefail
@@ -31,24 +40,37 @@ jobs:
       SONGCHARTER_SCAN_CHART: ${{ github.workspace }}/tools/scan-chart/scan.cjs
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 100   # scope.py looks back for the newest commit that passed
+
+      - name: Only docs changed?
+        id: scope
+        continue-on-error: true   # no answer: everything runs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 packaging/ci/scope.py
 
       - name: Prepare the CI folders
+        if: steps.scope.outputs.short != 'yes'
         run: |
           mkdir -p "$RUNNER_TEMP/ci-artifacts" "$RUNNER_TEMP/ci-tmp"
           echo "CI_ART=$RUNNER_TEMP/ci-artifacts" >> "$GITHUB_ENV"
           echo "CI_TMP=$RUNNER_TEMP/ci-tmp" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
+        if: steps.scope.outputs.short != 'yes'
         with:
           python-version: "3.13"
 
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.short != 'yes'
         with:
           node-version: "24.19.0"
           cache: npm
           cache-dependency-path: tools/scan-chart/package-lock.json
 
       - uses: actions/cache@v4
+        if: steps.scope.outputs.short != 'yes'
         with:
           path: |
             ~/.cache/pip
@@ -62,6 +84,7 @@ jobs:
       # M4-01's `ffmpeg` extra, part of `app`, does on the uv path. Once M4-01's uv.lock is there: the cpu lane from
       # the lock, in .venv, on setup-python's 3.13.
       - name: Install songcharter
+        if: steps.scope.outputs.short != 'yes'
         run: |
           if [ -f uv.lock ]; then
             python -m pip install uv==0.13.5
@@ -80,23 +103,27 @@ jobs:
           echo "CI_PY=$CI_PY" >> "$GITHUB_ENV"
 
       - name: Test the CI tools
+        if: matrix.part == 'suite' && steps.scope.outputs.short != 'yes'
         run: |
           "$CI_PY" -m pytest -q -p no:cacheprovider --basetemp="$RUNNER_TEMP/pt-ci" -rs packaging/ci/test_ci.py
 
       - name: Install scan-chart
+        if: steps.scope.outputs.short != 'yes'
         working-directory: tools/scan-chart
         run: npm ci
 
       - name: Suite
+        if: matrix.part == 'suite' && steps.scope.outputs.short != 'yes'
         run: |
           "$CI_PY" -m pytest -q -p no:cacheprovider --basetemp="$RUNNER_TEMP/pt" -rs
 
       - name: Hooks
+        if: matrix.part == 'hooks' && steps.scope.outputs.short != 'yes'
         run: bash packaging/ci/run-hooks.sh linux
 
       - name: Check the artifacts hold no audio
         id: no_audio
-        if: always() && env.CI_ART != ''
+        if: always() && matrix.part == 'hooks' && env.CI_ART != ''
         run: python packaging/ci/check_no_audio.py "$CI_ART"
 
       - name: Upload the artifacts

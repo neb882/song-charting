@@ -1,17 +1,13 @@
 #!/usr/bin/env bash
-# 40-ui.sh (M4-04): the local UI on ubuntu-latest.
-#   1. the UI's tests (tests/test_proc.py, test_ui_server.py, test_ui_jobs.py: stand-in charts, no model);
-#   2. the guards against a real `songcharter ui --no-browser` on port 8799, with curl: a foreign Host gives 403, a POST
+# 40-ui.sh (M4-04): the local UI on ubuntu-latest. (Its own tests, tests/test_ui_*.py, run in the suite.)
+#   1. the guards against a real `songcharter ui --no-browser` on port 8799, with curl: a foreign Host gives 403, a POST
 #      with a foreign Origin 403, a .txt upload 415; then the clip is uploaded and a job started on it (202), and
 #      followed over SSE to its end (this job has no autochart engine, so its chart stops at the component check with
 #      an error, exit 2: the job reads `failed`); cancel answers 409 then, and no `songcharter.cli chart` is left;
-#   3. SIGTERM stops the server within 5 s.
+#   2. SIGTERM stops the server within 5 s.
 # The real cancel at the first `take` is M4-05's, once the install exists.
 # Run by packaging/ci/run-hooks.sh with bash -euo pipefail; uses CI_PY, CI_TMP, CI_ART and CI_CLIP (M4-05a's contract).
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
-
-"$CI_PY" -m pytest -q -p no:cacheprovider --basetemp="$CI_TMP/pt-ui" tests/test_proc.py tests/test_ui_server.py \
-  tests/test_ui_jobs.py
 
 port=8799
 base="http://127.0.0.1:$port"

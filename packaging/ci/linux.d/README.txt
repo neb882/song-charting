@@ -1,11 +1,14 @@
-Linux CI hooks: the `linux` job of .github/workflows/ci.yml (ubuntu-latest, 120 min for the whole job)
+Linux CI hooks: the `linux (hooks)` job of .github/workflows/ci.yml (ubuntu-latest, 120 min for the whole job)
 
 Each work order lands its own CI checks here as hook files, the day it lands. Only M4-05a edits ci.yml and the
 runners; an order adds or changes its own hooks and nothing else in packaging/ci/.
 
 How they run
-- After the suite has passed, `bash packaging/ci/run-hooks.sh linux` runs every *.sh file in this folder in name
-  order (bytewise), each as `bash -euo pipefail <hook>`, from the repository's root, with stdin from /dev/null.
+- `bash packaging/ci/run-hooks.sh linux` runs every *.sh file in this folder in name order (bytewise), each as
+  `bash -euo pipefail <hook>`, from the repository's root, with stdin from /dev/null.
+- The suite runs beside them, in a job of its own (`linux (suite)`), with the same Python. So a hook does not run the
+  suite's tests again: only those that the suite skips and the hook makes possible (10's real allin1, 30's LnkParse3).
+- A push that changes only docs runs neither (scope.py, below).
 - Each hook gets a header and its time in the log. The first hook that exits non-zero fails the job, and the hooks
   after it do not run.
 - Only README.txt and *.sh files belong here: anything else (another extension such as .bash, no extension, a hidden
@@ -40,5 +43,6 @@ Helpers (packaging/ci/; check_gate.py and check_no_audio.py need only the standa
                                     and no SONG_FOLDER.failed beside it (the latest build into it failed)
   check_no_audio.py PATH ...        no audio in a folder or a file, by extension or by first bytes, also inside zip
                                     and tar archives (gz, xz, bz2) at any depth up to 4; exit 1 lists each file
-  test_ci.py                        the tests of the runners and of these helpers (pytest; CI runs it in both jobs,
-                                    before the suite); not part of the suite in tests/
+  scope.py                          whether only docs changed since a commit that passed (ci.yml's first step)
+  test_ci.py                        the tests of the runners and of these helpers (pytest; CI runs it on Linux, before
+                                    the suite, and on Windows); not part of the suite in tests/
