@@ -596,14 +596,15 @@ def test_the_results_name_the_chart_in_the_library(lib):
     them)."""
     status, _, body = call(lib.port, "GET", by_id(V2, "/results"))
     assert status == 200 and json.loads(body)["library"] == {"id": V2, "version": 2, "guitar": True, "lyrics": False,
-                                                             "rating": None, "spots": 0}
+                                                             "engine": "fretformer2", "again": ["fretformer2"],
+                                                             "both": False, "rating": None, "spots": 0}
     status, answer = post(lib, by_id(V2, "/again"), {})
     assert status == 202
     wait_idle(lib.app)
     status, _, body = call(lib.port, "GET", f"/api/jobs/{answer['job']}/results")
     res = json.loads(body)
     assert res["library"] == {"id": f"{A}:{FIRST}:v3", "version": 3, "guitar": True, "lyrics": False, "rating": None,
-                              "spots": 0}
+                              "spots": 0, "engine": "fretformer2", "again": ["fretformer2"], "both": False}
     assert post(lib, f"/api/jobs/{answer['job']}/feedback", {"rating": 5})[1]["chart"] == f"{A}:{FIRST}:v3"
     assert json.loads(call(lib.port, "GET", f"/api/jobs/{answer['job']}/results")[2])["library"]["rating"] == 5
 
@@ -612,7 +613,7 @@ def test_the_results_name_the_chart_in_the_library(lib):
 
 PAGE = r"""
 const vm = require("vm"), fs = require("fs");
-const els = {};
+const els = {}, OLD = "fretformer2";
 const moves = [];   // [the parent's tag, "out" or "in", the child]: what a list took out and put in
 const node = (tag) => ({ tag, hidden: false, textContent: "", className: "", disabled: false, children: [], value: "",
   open: false, checked: false, on: {}, href: "", title: "", replaceChildren(...c) {
@@ -658,11 +659,11 @@ const enc = (id) => encodeURIComponent(id);
   // Your charts: a song's two versions together, each saying which; "Chart it differently" for one with a guitar;
   // "How did it play?" folded under each chart that passed, its line with the rating and spots
   const base = { artist: "Made-Up Band", readable: true, ok: true, audio: "split", stems: false, look: false,
-    upload: "aaaaaaaaaaaaaaaa", guitar: true, lyrics: false, rating: null, spots: 0, name: "First Song" };
+    upload: "aaaaaaaaaaaaaaaa", guitar: true, engine: OLD, again: [OLD], lyrics: false, rating: null, spots: 0, name: "First Song" };
   const listed = () => [{ ...base, id: V2, folder: "Made-Up Band - First Song", time: 1762682400, version: 2, seed: 1, rating: 4, spots: 1 },
                  { ...base, id: V1, folder: "Made-Up Band - First Song", time: 1762596000, version: 1, seed: 0, lyrics: true },
                  { ...base, id: "bbbbbbbbbbbbbbbb:Other - Drums", upload: "bbbbbbbbbbbbbbbb", name: "Drums", version: 1,
-                   seed: 0, time: 1762509600, guitar: false, ok: false }];
+                   seed: 0, time: 1762509600, guitar: false, ok: false, engine: null, again: [] }];
   ctx.setCharts(listed());
   const rows = [...els["charts-list"].children];   // as first shown: the list's own children change with each read
   out.rows = rows.map((li) => ({ facts: words(find(li, (x) => x.className === "chart-facts small")),
@@ -742,7 +743,7 @@ const enc = (id) => encodeURIComponent(id);
     ctx.replaceQuestion({ version: 1, installed_version: 3 }, "this song", "C:\\S\\F")];
   // the Done screen: its version, the folded box and "Chart it differently"; none of them without a library chart
   ctx.renderPlayed({ ok: true, folder: "/h/library/aaaaaaaaaaaaaaaa/v2/Made-Up Band - First Song",
-    library: { id: V2, version: 2, guitar: true, lyrics: false, rating: null, spots: 0 } });
+    library: { id: V2, version: 2, guitar: true, engine: OLD, again: [OLD], lyrics: false, rating: null, spots: 0 } });
   out.done = { version: [els["done-version"].textContent, els["done-version"].hidden], played: els.played.hidden,
     parts: els.played.children.map((c) => c.className), button: !!button(els.played, "Chart it differently") };
   // a rating given in the Done screen's box: the chart's row in Your charts says it too, and the list as read
@@ -760,7 +761,7 @@ const enc = (id) => encodeURIComponent(id);
   out.synced = { done: doneBox.children[0].textContent, row: rowBox.children[0].textContent,
     listed: vm.runInContext("JSON.stringify(state.charts.map((c) => [c.rating, c.spots]))", ctx),
     key: vm.runInContext("state.chartsKey === JSON.stringify(state.charts)", ctx) };
-  ctx.renderPlayed({ ok: false, folder: "/h/x.failed", library: { id: V1, version: 1, guitar: true, lyrics: false } });
+  ctx.renderPlayed({ ok: false, folder: "/h/x.failed", library: { id: V1, version: 1, guitar: true, engine: OLD, again: [OLD], lyrics: false } });
   out.failed = { version: els["done-version"].hidden, parts: els.played.children.map((c) => c.className) };
   ctx.renderPlayed({ ok: true, folder: "/h/x", library: null });
   out.none = [els.played.hidden, els["done-version"].hidden];
@@ -1094,7 +1095,7 @@ PAGE2 = PAGE.split("(async () => {")[0] + r"""
 (async () => {
   const out = {};
   const base = { artist: "Made-Up Band", readable: true, ok: true, audio: "split", stems: false, look: false,
-    upload: "aaaaaaaaaaaaaaaa", guitar: true, lyrics: false, rating: null, spots: 0, name: "First Song" };
+    upload: "aaaaaaaaaaaaaaaa", guitar: true, engine: OLD, again: [OLD], lyrics: false, rating: null, spots: 0, name: "First Song" };
   const v2 = { ...base, id: V2, folder: "Made-Up Band - First Song", time: 1762682400, version: 2, seed: 1 };
   const v1 = { ...base, id: V1, folder: "Made-Up Band - First Song", time: 1762596000, version: 1, seed: 0, lyrics: true };
   ctx.setCharts([JSON.parse(JSON.stringify(v2)), JSON.parse(JSON.stringify(v1))]);
@@ -1170,7 +1171,7 @@ PAGE2 = PAGE.split("(async () => {")[0] + r"""
   // the second review's R5: a save in one of a chart's two boxes (its row's, the Done screen's) keeps what is typed
   // in the other
   ctx.renderPlayed({ ok: true, folder: "/h/library/aaaaaaaaaaaaaaaa/v2/Made-Up Band - First Song",
-    library: { id: V2, version: 2, guitar: true, lyrics: false, rating: 3, spots: 1 } });
+    library: { id: V2, version: 2, guitar: true, engine: OLD, again: [OLD], lyrics: false, rating: 3, spots: 1 } });
   const doneBox = els.played.children[0];
   answers[`GET /api/jobs/${enc(V2)}/feedback`] = [[200, { ...FB, rating: 3, spots: [{ id: "s1", at: 65, time: "1:05",
     reasons: ["missing_notes"], note: "half typed, made up" }] }]];
@@ -1258,7 +1259,7 @@ PAGE3 = PAGE.split("(async () => {")[0] + r"""
 (async () => {
   const out = {};
   const base = { artist: "Made-Up Band", readable: true, ok: true, audio: "split", stems: false, look: false,
-    upload: "aaaaaaaaaaaaaaaa", guitar: true, lyrics: true, rating: null, spots: 0, name: "First Song" };
+    upload: "aaaaaaaaaaaaaaaa", guitar: true, engine: OLD, again: [OLD], lyrics: true, rating: null, spots: 0, name: "First Song" };
   const v1 = { ...base, id: V1, folder: "Made-Up Band - First Song", time: 1762596000, version: 1, seed: 0 };
   const rowOf = (id) => vm.runInContext("state.chartRows", ctx).get(id).li;
   const own = (li) => button(find(li, (x) => x.className === "queue-actions"), "Chart it differently");
@@ -1306,7 +1307,7 @@ PAGE3 = PAGE.split("(async () => {")[0] + r"""
   out.taken = { bodies: agains(), panel: panel.children.length, msg: find(row3, (x) => x.className === "queue-msg small").textContent };
   // the Done screen, as the skeptic found it: a double click on "Without lyrics", one request
   ctx.renderPlayed({ ok: true, folder: "/h/library/aaaaaaaaaaaaaaaa/Made-Up Band - First Song",
-    library: { id: V1, version: 1, guitar: true, lyrics: true, rating: null, spots: 0 } });
+    library: { id: V1, version: 1, guitar: true, engine: OLD, again: [OLD], lyrics: true, rating: null, spots: 0 } });
   const done = els.played;
   await button(done, "Chart it differently").on.click();
   const donePanel = find(done, (x) => x.className === "chart-again");
@@ -1423,7 +1424,7 @@ PAGE4 = PAGE.split("(async () => {")[0] + r"""
 (async () => {
   const out = {};
   const base = { artist: "Made-Up Band", readable: true, ok: true, audio: "split", stems: false, look: false,
-    upload: "aaaaaaaaaaaaaaaa", guitar: true, lyrics: false, rating: null, spots: 0, name: "First Song" };
+    upload: "aaaaaaaaaaaaaaaa", guitar: true, engine: OLD, again: [OLD], lyrics: false, rating: null, spots: 0, name: "First Song" };
   ctx.setCharts([{ ...base, id: V1, folder: "Made-Up Band - First Song", time: 1762596000, version: 1, seed: 0 }]);
   const box = find(els["charts-list"].children[0], (x) => x.className === "fold feedback");
   answers[`GET /api/jobs/${enc(V1)}/feedback`] = [[200, { ...FB, earlier: { rating: 5, spots: 2 } }]];
@@ -1523,7 +1524,7 @@ PAGE5 = PAGE.split("(async () => {")[0] + r"""
 (async () => {
   const out = {};
   const base = { artist: "Made-Up Band", readable: true, ok: true, audio: "split", stems: false, look: false,
-    upload: "aaaaaaaaaaaaaaaa", guitar: true, lyrics: true, rating: null, spots: 0, name: "First Song" };
+    upload: "aaaaaaaaaaaaaaaa", guitar: true, engine: OLD, again: [OLD], lyrics: true, rating: null, spots: 0, name: "First Song" };
   ctx.setCharts([{ ...base, id: V1, folder: "Made-Up Band - First Song", time: 1762596000, version: 1, seed: 0 }]);
   const row = els["charts-list"].children[0];
   const words409 = "Version 3 of this song is already in the list: when it is charted, you can chart it differently again.";
@@ -1536,7 +1537,7 @@ PAGE5 = PAGE.split("(async () => {")[0] + r"""
   out.row = { msg: find(row, (x) => x.className === "queue-msg small").textContent,
     lyrics: find(panel, (x) => x.tag === "textarea").value };
   ctx.renderPlayed({ ok: true, folder: "/h/library/aaaaaaaaaaaaaaaa/Made-Up Band - First Song",
-    library: { id: V1, version: 1, guitar: true, lyrics: false, rating: null, spots: 0 } });
+    library: { id: V1, version: 1, guitar: true, engine: OLD, again: [OLD], lyrics: false, rating: null, spots: 0 } });
   await button(els.played, "Chart it differently").on.click();
   await settle();
   out.done = find(els.played, (x) => x.className === "small again-msg").textContent;

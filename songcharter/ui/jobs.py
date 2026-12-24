@@ -92,6 +92,12 @@
     a guitar part: only it changes with the seed), `lyrics` (the chart had pasted lyrics, which are never kept) and
     `upload` (the song file's 16 hex). `rechart` turns a chart's report.json back into the page's options. The
     queue's duplicate rule keys on the upload and the seed, so a version is never refused as the same song.
+  * **Two engines for guitar and bass** (the options' `engine`): a song charted by one and then by the other gets two
+    charts, each in a folder of its own, as versions of the song. A song dropped again goes to the first version its
+    engine has (`first_seed`), whose chart it replaces as before; an engine that has none gets the next number
+    (server.App.placed). `chart_engine` reads which one made a chart; a chart from before there were two, and an entry
+    or a page that names none, is the old one's. The new one has no takes: a number asked for is left out
+    (remembered.TAKES_ENGINES).
 """
 from __future__ import annotations
 
@@ -108,12 +114,13 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .. import cache, device, proc
 from ..clonehero import REPLACED
 from ..errors import InputError
 from . import estimate as estimates
+from . import remembered
 from ..timed import DIFFICULTIES, INSTRUMENTS
 
 EVENT_PREFIX = "@@songcharter "   # cli.EVENT_PREFIX (not imported: the cli module is the child's)
@@ -173,7 +180,9 @@ class ChartOptions:
     stems: bool = False       # also the six stems as FLAC beside the song folder (--stems, M8-12)
     one_audio: bool = False   # one song.ogg, not Clone Hero's multitrack audio (--one-audio, M8-12)
     seed: int = 0             # the guitar takes' seeds moved on by this (--seed, M8-14): version seed + 1
-    engine: str = "fretformer2"   # who charts guitar and bass (--engine); the page has no control for it yet
+    # who charts guitar and bass (--engine): the old one for whoever names none (an entry or a page from before there
+    # were two), whatever the form starts with (remembered.FIRST_ENGINE)
+    engine: str = remembered.OLD
     name: str | None = None   # the library folder's name (a version's: its first chart's, folder_name), else made
 
     def as_dict(self) -> dict:
@@ -184,7 +193,7 @@ class ChartOptions:
                 "lyrics": self.lyrics is not None, "album_art": self.album_art is not None,
                 "background": self.background is not None, "stems": self.stems, "one_audio": self.one_audio,
                 "seed": self.seed, "name": self.name, **self.metadata,
-                **({} if self.engine == "fretformer2" else {"engine": self.engine})}   # as before there were two
+                **({} if self.engine == remembered.OLD else {"engine": self.engine})}   # as before there were two
 
 
 def _words(raw: Any, what: str) -> tuple[str, ...]:
@@ -257,9 +266,9 @@ def parse_options(raw: Any) -> ChartOptions:
     for key in IMAGE_FLAGS:
         if key in get and not isinstance(get[key], str):
             raise InputError(f"{key} is an uploaded image, not {get[key]!r}")
-    engine, takes = get.get("engine", "fretformer2"), get.get("takes")
-    if engine == "fretformer3":   # it has no takes: a number here comes from an old chart or an old queue
-        takes = None
+    engine, takes = get.get("engine", remembered.OLD), get.get("takes")
+    if engine not in remembered.TAKES_ENGINES:
+        takes = None   # it has no takes: a number here comes from an old chart or an old queue
     options = ChartOptions(instruments=instruments, levels=levels, solos=solos, takes=takes, engine=engine,
                            device=get.get("device", "auto"), threads=get.get("threads"), preview=preview,
                            metadata=meta, lyrics=lyrics if lyrics and lyrics.strip() else None,
@@ -290,7 +299,7 @@ def chart_command(song: Path, out: Path, options: ChartOptions, threads: int | N
     cmd = [sys.executable, "-m", "songcharter.cli", "chart", str(song), f"--out={out}", "--events",
            f"--instruments={','.join(options.instruments)}", f"--levels={','.join(levels)}", f"--solos={solos}",
            f"--device={options.device}"]
-    if options.engine != "fretformer2":   # the default is left out: the command line every earlier version gave
+    if options.engine != remembered.OLD:   # the default is left out: the command line every earlier version gave
         cmd.append(f"--engine={options.engine}")
     if options.takes is not None:
         cmd.append(f"--takes={options.takes}")
@@ -869,6 +878,15 @@ def entry_seed(options: Any) -> int:
     return seed if isinstance(seed, int) and not isinstance(seed, bool) and seed >= 0 else 0
 
 
+def other_engine(options: Any, closing: Mapping[str, Any]) -> str | None:
+    """The engine that a song which did not finish can be charted with instead, or None: the old one, where the new
+    one's error names it as the way on (its files missing, no beat or no note found, a failure of its own; not a full
+    disk or a stop for memory, which are put right first)."""
+    said = str(closing.get("message") or "") if closing.get("event") == "error" else ""
+    new = isinstance(options, Mapping) and options.get("engine") == remembered.NEW
+    return remembered.OLD if new and remembered.NAMES[remembered.OLD] in said else None
+
+
 def queued_uploads(home: Path) -> set[str]:
     """The uploads queue.json's waiting songs name (each song's file and its pictures): kept past the 7 days' pruning
     until their song is charted or removed."""
@@ -1044,13 +1062,21 @@ class Queue:
                 self.dropped[e["job"]] = chart_id(Path(str(folder)))
 
     def snapshot(self) -> dict:
-        """GET /api/queue: {"paused", "why", "restarted", "run", "max", "entries", "left"} (DESIGN.md 4.5)."""
+        """GET /api/queue: {"paused", "why", "restarted", "run", "max", "entries", "left"} (DESIGN.md 4.5). An
+        entry's `engine` is null but where the list has its song with both engines."""
         with self._lock:
             self._settle()
             waiting = bool(self._waiting())
+            by = {e["id"]: (e["upload"].get("id"), (e["options"].get("engine") or remembered.OLD) if
+                            {"guitar", "bass"} & set(e["options"].get("instruments") or INSTRUMENTS) else None)
+                  for e in self.entries}
+            both = {song for song, engine in by.values() if engine == remembered.NEW} & {
+                song for song, engine in by.values() if engine == remembered.OLD}
             return {"paused": self.paused if waiting else None, "why": self.why if waiting else None,
                     "restarted": self.restarted if waiting and self.paused == "restart" else 0,
-                    "run": self.run, "max": QUEUE_MAX, "entries": [self._public(e) for e in self.entries],
+                    "run": self.run, "max": QUEUE_MAX,
+                    "entries": [{**self._public(e), "engine": by[e["id"]][1] if by[e["id"]][0] in both else None}
+                                for e in self.entries],
                     "left": self._left()}
 
     @staticmethod
@@ -1070,7 +1096,8 @@ class Queue:
                 "started": e.get("started"), "ended": e.get("ended"),
                 "error": str(message).split("\n", 1)[0].rstrip(":") if message else None,
                 "lyrics": bool(e.get("lyrics")), "lyrics_lost": bool(e.get("lyrics_lost")),
-                "gpu": closing.get("kind") == "gpu" and e["options"].get("device") != "cpu"}
+                "gpu": closing.get("kind") == "gpu" and e["options"].get("device") != "cpu",
+                "other": other_engine(e["options"], closing)}
 
     def _left(self) -> dict | None:
         """The whole queue's time left: the waiting songs' ranges summed, with the charting song's time left (its
@@ -1121,7 +1148,7 @@ class Queue:
                 self.run, self.failures, self.paused, self.why, self.restarted = self.run + 1, 0, None, None, 0
             entry = {"id": secrets.token_hex(6), "run": self.run,
                      "upload": {k: upload.get(k) for k in ("id", "name", "seconds")},
-                     "options": {k: v for k, v in options.items() if k != "lyrics"},
+                     "options": self._options(options),
                      "estimate": dict(estimate) if estimate else None, "state": "waiting", "job": None,
                      "lyrics": lyrics is not None,   # whether it had some, never the text (S-S2)
                      "job_state": None, "added": time.time(), "started": None, "ended": None, "closing": None}
@@ -1143,6 +1170,11 @@ class Queue:
             self.log(f"queue: {entry['upload'].get('name')} " + (f"started (job {job.id})" if job else
                                                                  f"waits ({len(self._waiting())} waiting)"))
             return dict(entry), job
+
+    @staticmethod
+    def _options(options: Mapping[str, Any]) -> dict:
+        """A song's options as the list keeps them: no lyrics, and the old engine left out, as before there were two."""
+        return {k: v for k, v in options.items() if k != "lyrics" and (k, v) != ("engine", remembered.OLD)}
 
     def _let_exit(self) -> None:
         """A chart whose result is out and whose process is still exiting is waited for."""
@@ -1194,7 +1226,7 @@ class Queue:
             if low:
                 raise InputError(low)
             before = dict(entry)
-            entry.update(state="waiting", run=self.run, options={k: v for k, v in options.items() if k != "lyrics"},
+            entry.update(state="waiting", run=self.run, options=self._options(options),
                          estimate=dict(estimate) if estimate else None, lyrics=lyrics is not None, job=None,
                          job_state=None, started=None, ended=None, closing=None)
             entry.pop("lyrics_lost", None)
@@ -1439,9 +1471,25 @@ def chart_folders(home: Path) -> list[Path]:
 
 def edited_by_hand(home: Path, upload: str) -> bool:
     """Whether somebody changed, added or removed a file in a chart of this song file that a plain chart again would
-    replace (version 1's), as assemble.as_built tells; a chart it cannot tell of (an older version's) does not count."""
+    replace (each engine's first version), as assemble.as_built tells; a chart it cannot tell of (an older version's)
+    does not count."""
     from ..assemble import as_built   # numpy loads with it
-    return any(as_built(f) is False for f in _charts_in(home / LIBRARY / upload))
+    made = charts_of(home, upload)
+    seeds = {first_seed([(s, e) for s, e, _ in made], engine) for engine in remembered.ENGINES}
+    return any(as_built(f) is False for s, _, f in made if s in seeds)
+
+
+def charts_of(home: Path, upload: str) -> list[tuple[int, str | None, Path]]:
+    """The library's charts of this song file: each one's seed as its folder has it (its version less 1), its engine
+    (`chart_engine`) and its folder."""
+    return [(version_of(f) - 1, chart_engine(read_report(f)), f) for f in chart_folders(home) if upload_of(f) == upload]
+
+
+def first_seed(made: Iterable[tuple[int, str | None]], engine: str) -> int | None:
+    """The seed whose chart a song charted again by `engine` replaces, of the song's (seed, engine) pairs: the first one
+    of that engine's, else the first of a chart with neither guitar nor bass (any engine's); None for none."""
+    made = list(made)
+    return min((s for s, e in made if e == engine), default=min((s for s, e in made if e is None), default=None))
 
 
 def version_of(folder: Path) -> int:
@@ -1549,6 +1597,16 @@ def chart_seed(folder: Path, report: Any) -> int:
     return seed if isinstance(seed, int) and not isinstance(seed, bool) and seed >= 0 else version_of(folder) - 1
 
 
+def chart_engine(report: Any) -> str | None:
+    """Which engine charted a chart's guitar and bass: the new one when its record is in report.json's `pipeline`, the
+    old one for every other chart (all from before there were two); None for a chart with neither part."""
+    if not {"guitar", "bass"} & set(_parts(report)):
+        return None
+    pipeline = report.get("pipeline")
+    return remembered.NEW if isinstance(pipeline, dict) and isinstance(pipeline.get(remembered.NEW), dict) else \
+        remembered.OLD
+
+
 def _parts(report: Any) -> list[str]:
     """The instruments a chart's report.json says it charted (its config's parts)."""
     config = report.get("config") if isinstance(report, dict) else None
@@ -1563,7 +1621,7 @@ def read_chart(folder: Path, root: Path | None) -> dict:
     with its gate), "ok" (the gate passed: Install), "audio" ("one", "split" or null), "stems" (saved beside it),
     "look" (the work folder is still in the cache: the preview and Listen), and since M8-14 "upload" (the song
     file's 16 hex), "version", "seed", "guitar" (it has a guitar part: "Chart it differently") and "lyrics" (it was
-    made with pasted lyrics)}."""
+    made with pasted lyrics), and "engine" (`chart_engine`; null when the report cannot be read)}."""
     base = folder.name[:-len(FAILED)] if folder.name.endswith(FAILED) else folder.name
     try:
         when = (folder / "report.json").stat().st_mtime
@@ -1584,7 +1642,7 @@ def read_chart(folder: Path, root: Path | None) -> dict:
             "ok": readable and gate["ok"] is True and not folder.name.endswith(FAILED), "audio": audio,
             "stems": _stems(folder) is not None, "look": _work(folder, root)[0] is not None,
             "upload": upload_of(folder), "version": version_of(folder), "seed": chart_seed(folder, report),
-            "guitar": readable and "guitar" in _parts(report),
+            "guitar": readable and "guitar" in _parts(report), "engine": chart_engine(report) if readable else None,
             "lyrics": readable and isinstance(report.get("lyrics"), dict)}
 
 
@@ -1603,8 +1661,9 @@ def rechart(report: Mapping[str, Any]) -> dict:
     """The page's options (as POST /api/jobs takes them) that make a chart of the library again (M8-14, "Chart it
     differently"), from its report.json: the instruments it charted (its config's parts: an engine that found no
     note left one out, as it would again), the levels, the solos, one audio file or split, the song.ini's name,
-    artist, album, genre and year (as given: the same song.ini, and the same folder name), the device and the takes
-    asked for (report.json's `pipeline`; the defaults for a chart made before it was recorded). Not the seed (the
+    artist, album, genre and year (as given: the same song.ini, and the same folder name), the engine (named when it is
+    the new one), the device and the takes asked for (report.json's `pipeline`; the defaults for a chart made before it
+    was recorded). Not the seed (the
     caller's), the stems (they do not change with the seed: the first chart's are the same) or the pictures and
     lyrics (the caller's: an image given is the folder's own, the pasted lyrics were never kept). An InputError when
     the report does not say enough (no config, or no part)."""
@@ -1633,7 +1692,18 @@ def rechart(report: Mapping[str, Any]) -> dict:
         out["device"] = device
     if isinstance(takes, int) and not isinstance(takes, bool):
         out["takes"] = takes
+    if chart_engine(report) == remembered.NEW:
+        out["engine"] = remembered.NEW
     return out
+
+
+def again_engines(chart: Mapping[str, Any], new: bool) -> list[str]:
+    """The engines a chart of the library (read_chart's) can be charted again with, its own first; `new`: the new one is
+    ready on this PC. The old one's other versions differ in the guitar alone, so a chart of its own without one is not
+    offered it."""
+    own = chart.get("engine")
+    can = [e for e in remembered.ENGINES if own and (new if e == remembered.NEW else own != e or chart.get("guitar"))]
+    return sorted(can, key=lambda e: e != own)
 
 
 class Charted:

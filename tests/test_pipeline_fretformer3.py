@@ -189,9 +189,10 @@ def test_who_reads_a_report_reads_this_one(whole, tmp_path):
     assert (listed["ok"], listed["guitar"], listed["seed"], listed["version"]) == (True, True, 0, 1)
     assert J.Charted(folder, None).result()["ok"]
     report = J.read_report(folder)
-    again = J.parse_options(J.rechart(report))       # on today's engine until the page has the choice
-    assert again.instruments == ("guitar", "bass", "drums") and again.takes is None and again.engine == "fretformer2"
-    assert estimate.for_job(DURATION, again, "cpu", None)["takes"] == 1
+    again = J.parse_options(J.rechart(report))       # by the engine that made it
+    assert again.instruments == ("guitar", "bass", "drums") and again.takes is None and again.engine == "fretformer3"
+    est = estimate.for_job(DURATION, again, "cpu", None)
+    assert (est["takes"], est["new_parts"]) == (0, 2) and listed["engine"] == "fretformer3"
     feedback.change(home, listed["id"], {"add": {"at": "0:20", "part": "guitar", "reasons": ["missing_notes"]}}, 60.0,
                     feedback.notes_id(folder), parts=feedback.chart_parts(report))
     [spot] = feedback.for_diagnostics(home, J.find_chart)["charts"][0]["spots"]
