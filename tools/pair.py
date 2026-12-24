@@ -360,7 +360,7 @@ def gate(folder: Path, chart: Chart, lead: int, samples: int, label: str) -> lis
     issues = verify_folder(folder, chart, lead / A.SAMPLE_RATE, samples / A.SAMPLE_RATE, scan_chart=True)
     bad = [i for i in issues if i.error and i.kind not in TAKEN_OUT]
     if bad:
-        raise InputError(f"{label}: this chart does not pass Clone Hero's checks, so it cannot be tested: "
+        raise InputError(f"{label}: this chart does not pass songcharter's own checks, so it cannot be tested: "
                          + "; ".join(f"{i.message}{'' if i.time is None else f' (at {i.time:.1f} s)'}" for i in bad[:3]))
     return sorted({i.kind for i in issues})
 

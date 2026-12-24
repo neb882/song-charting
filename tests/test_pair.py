@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -15,7 +16,7 @@ import pytest
 
 from songcharter import audio as A
 from songcharter.assemble import find_scan_chart, run_scan_chart
-from songcharter.errors import InputError
+from songcharter.errors import InputError, ToolError
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("pair", ROOT / "tools" / "pair.py")
@@ -192,6 +193,33 @@ def test_each_keeps_its_own_tempo_map_and_time_signatures(made):
         assert [t["numerator"] for t in got] == [n for _, n in meters], label
         if label == "A":
             assert got[1]["msTime"] / 1000 - lead == pytest.approx(2.5, abs=2e-4)
+
+
+def test_a_tempo_map_that_changes_before_and_after_the_cut_is_kept(tmp_path, theirs, song):
+    """A pickup bar of 2/4 at 100 BPM before the song starts, 6/8 at 120 from there, 90 BPM inside a measure, 4/4, 130.
+    The first measure line inside the song is at 1.2 s, in 6/8: the empty measures before it are 6/8 too."""
+    sync = ["0 = TS 2", "0 = B 100000", "960 = TS 6 3", "960 = B 120000", "4000 = B 90000", "8160 = TS 4",
+            "12000 = B 130000"]
+    notes = ["2880 = N 0 0", "2880 = N 1 0", "2880 = N 3 0", "2880 = N 67 0", "8160 = N 1 0", "14400 = N 2 0"]
+    a = write_b(tmp_path / "a", notes, [x.replace("0.25", "-1.5") for x in B_SONG], sync)
+    folders, key, _ = make(tmp_path, a, theirs, song)
+    got, data = played(folders["A"], key["lead_samples"])
+    assert [t for t, _ in got] == pytest.approx([1.7, 8.64444, 16.28547], abs=2e-4)     # worked out by hand
+    assert [n for n, _ in got[0][1]] == ["blueDrum", "kick", "redDrum"]     # three on one tick, the blue a cymbal
+    assert flags(got[0][1], [("kick", "none"), ("redDrum", "none"), ("blueDrum", "cymbal")])
+    lead = key["lead_samples"] / A.SAMPLE_RATE
+
+    def second(x):
+        return x["msTime"] / 1000 - lead
+
+    first, *tempos = data["tempos"]
+    assert first["tick"] == 0
+    assert [t["beatsPerMinute"] for t in tempos] == [120, 90, 130]
+    assert [second(t) for t in tempos] == pytest.approx([1.2, 2.86667, 13.97778], abs=2e-4)
+    meters = data["timeSignatures"]
+    assert [(m["numerator"], m["denominator"]) for m in meters] == [(6, 8), (4, 4)] and meters[0]["tick"] == 0
+    assert second(meters[1]) == pytest.approx(8.64444, abs=2e-4)
+    assert tempos[0]["tick"] % (3 * data["resolution"]) == 0     # whole measures of 6/8 up to the line at 1.2 s
 
 
 def test_everything_else_is_taken_out_of_both(made):
@@ -426,9 +454,47 @@ def test_the_gate_forgives_only_what_was_taken_out(tmp_path, made, theirs, song)
     of the refused pair."""
     assert all(f["gate_named"] == ["noSections"] for f in made[1]["folders"].values())
     b = write_b(tmp_path / "b", [f"{b_tick(3.25)} = N 1 0", f"{b_tick(3.25) + 4} = N 1 0", f"{b_tick(19.45)} = N 1 0"])
-    refused("B: this chart does not pass Clone Hero's checks", theirs, b, song, "drums", tmp_path / "set",
+    refused("B: this chart does not pass songcharter's own checks", theirs, b, song, "drums", tmp_path / "set",
             tmp_path / "key.json")
     assert [p.name for p in tmp_path.iterdir()] == ["b"]
+
+
+def test_a_sustain_under_encores_limit_is_refused_and_not_in_clone_heros_name(tmp_path, song):
+    """The gate is songcharter's whole one, Encore's 200 ms for a sustain with it. Clone Hero plays a shorter one, so the
+    message does not say that it is the game's rule."""
+    a = guitar(tmp_path / "a")
+    b = write_b(tmp_path / "b", ["2400 = N 0 134", "14400 = N 1 0"], track="ExpertSingle")     # 167 ms
+    with pytest.raises(InputError, match=r"^B: .* songcharter's own checks.*Encore: 200 ms") as e:
+        pair.make_pair(a, b, song, "guitar", tmp_path / "set", tmp_path / "key.json")
+    assert "Clone Hero" not in str(e.value)
+
+
+@pytest.mark.parametrize("fault", ["lost", "2 ms late", "no cymbal"])
+def test_a_drum_note_that_is_not_the_sources_refuses_the_pair(tmp_path, ours, theirs, song, monkeypatch, fault):
+    """What is written is read back and held against the source: the gate alone compares the chart with itself."""
+    real = pair.make_chart
+
+    def wrong(source, *args):
+        chart = real(source, *args)
+        if source.label == "B":
+            notes = chart.tracks[0].notes
+            last = notes.pop()     # the blue cymbal
+            if fault != "lost":
+                late = 3 if fault == "2 ms late" else 0     # ticks: 960 to a beat of 0.6 s
+                notes.append(replace(last, tick=last.tick + late, cymbal=last.cymbal and fault != "no cymbal"))
+        return chart
+
+    monkeypatch.setattr(pair, "make_chart", wrong)
+    refused("^B: this chart relies on", ours, theirs, song, "drums", tmp_path / "set", tmp_path / "key.json")
+    assert not list(tmp_path.iterdir())
+
+
+def test_audio_out_of_step_with_the_charts_refuses_the_pair(tmp_path, ours, theirs, song, monkeypatch):
+    encode = A.encode_ogg
+    monkeypatch.setattr(A, "encode_ogg", lambda y, path: encode(A.pad_front(y, 441)[:, :-441], path))     # 10 ms late
+    with pytest.raises(ToolError, match="in step with the charts"):
+        pair.make_pair(ours, theirs, song, "drums", tmp_path / "set", tmp_path / "key.json")
+    assert not list(tmp_path.iterdir())
 
 
 # ------------------------------------------------------------------------------------------------ guitar
