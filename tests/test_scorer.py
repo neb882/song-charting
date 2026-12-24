@@ -94,6 +94,12 @@ def count(prf):
     return prf["matched"], prf["n_ref"], prf["n_cand"]
 
 
+def late(d, part):
+    """The constant found and the rest of score.py's timing line for one part."""
+    t = d["tracks"][f"{part}/expert"]["timing"]
+    return t["offset_ms"], t["median_ms"], t["spread_ms"], t["slope_ms_per_min"], t["n_pairs"]
+
+
 def small(d):
     """The numbers of one result, every measure of every part: what each row below states whole."""
     beat = d["tempo_map"]
@@ -178,18 +184,43 @@ def rows():
 
 
 ROWS = {name: row for name, *row in rows()}
-WRONG = {"every note 60 ms late": "the 60 ms are not taken off before the cymbals are compared",
-         "one more note inside the run": "each note is compared with the first one within 100 ms, not the nearest",
-         "a metronome of green 8ths": "the same"}
 
 
-@pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.xfail(strict=True, reason=WRONG[n]))
-                                  if n in WRONG else n for n in ROWS])
+@pytest.mark.parametrize("name", ROWS)
 def test_each_edited_copy_gives_its_hand_worked_answer(score, name):
     text, more, want = ROWS[name][0], dict(ROWS[name][1]), ROWS[name][2]
     if "silence" in more:
         more = {"audio": noise(10, more.pop("silence")), **more}
     assert small(score(text, **more)) == want
+
+
+def test_the_constant_the_notes_are_late_by_is_its_own_result(score):
+    """Found to the millisecond, said in the summary, and none for a grid that follows nothing."""
+    on_time = score(chart_text())
+    assert late(on_time, "guitar") == (0.0, 0.0, 0.0, 0.0, 21) and "x1.0, notes +0.0 ms | bass" in on_time["summary"]
+    for ms in (58, -30):
+        d = score(chart_text(moved(GUITAR, ms), moved(BASS, ms), moved(DRUMS, ms)))
+        for part, n in (("guitar", 21), ("bass", 10), ("drums", 18)):
+            assert late(d, part) == (ms, ms, 0.0, 0.0, n)
+        assert f", notes {ms:+.1f} ms | bass" in d["summary"]
+    d = score(chart_text({t: (0,) for t in range(2160, 8000, 240)}))
+    assert late(d, "guitar")[0] is None and "notes off by no one constant" in d["summary"]
+
+
+@pytest.mark.parametrize("ms", [0, 30, 58, -58])
+def test_the_constant_is_found_among_missing_wrong_and_loose_notes(ms):
+    """400 made-up onsets, 15 % of them missing, 12 % as many added and each up to 15 ms off: the constant within
+    1.5 ms, and the pairs are the true ones."""
+    r = np.random.default_rng(5)
+    ref = 2.0 + np.cumsum(r.choice([0.11, 0.125, 0.25, 0.375, 0.5], 400))
+    kept = [i for i in range(400) if r.random() >= 0.15]
+    cand = [(ref[i] + r.uniform(-0.015, 0.015) + ms / 1000, i) for i in kept]
+    cand += [(ref[i] + 0.06 + ms / 1000, None) for i in r.choice(399, 48, replace=False)]
+    times, true = zip(*sorted(cand, key=lambda x: x[0]))
+    found = SC.constant_offset(ref, times)
+    assert found * 1000 == pytest.approx(ms, abs=1.5)
+    pairs = SC.pair(ref, np.array(times) - found)
+    assert sum(true[j] == i for i, j in pairs) >= 0.99 * len(kept) and SC.constant_offset([], []) is None
 
 
 def test_a_disco_flip_is_read_as_heard_and_what_was_written_is_kept(score, tmp_path):

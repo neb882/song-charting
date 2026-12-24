@@ -22,18 +22,25 @@ What it does
      (scan_notes.cjs says how; disco_flipped_notes counts them in each chart's Expert drums).
   3. Metrics for every (instrument, difficulty) in guitar/bass/drums that has notes in both charts, restricted
      to the time span the reference chart covers (first ref note .. last ref note end, +-100 ms):
-       onset P/R/F1 at +-50 and +-100 ms (one-to-one matching by time, a chord = one onset),
+       onset P/R/F1 at +-50 and +-100 ms (one-to-one matching by time, a chord = one onset; no constant is taken off,
+       so a chart that is late as a whole loses here),
        note density (onsets/s) and ratio cand/ref, chord share, HOPO share, tap share, sustain share,
-       lane-direction agreement (sign of lane change) on consecutive matched onset pairs and exact-lane agreement
-       on matched onsets (both with the +-100 ms matching), and for drums per-pad F1 at +-50 ms and
-       cymbal-vs-tom agreement on matched yellow/blue/green hits.
+       and for drums per-pad F1 at +-50 ms.
+     The measures that compare a note with its partner need the right partner, and in a fast run the first one within
+     100 ms is often a neighbour. So they take the constant the notes are late by off first (constant_offset()), then
+     pair the nearest onsets one to one within 50 ms (pair()):
+       timing: that constant (offset_ms; null when there is no one constant), and the median, the spread (the median
+         distance from it) and the slope of ours minus the human's, nothing taken off. The offset is a fault of its own,
+         which a player feels: the summary prints it;
+       lane-direction agreement (sign of lane change) on consecutive paired onsets, exact-lane agreement, and for
+       drums cymbal-vs-tom agreement on paired yellow/blue/green hits.
      Tempo map: quarter-note beat times of both tempo maps over the ref span, beat F1 at +-70 ms and the median
      absolute error from each ref beat to the nearest candidate beat (plus an octave-tolerant F1 for information);
      the downbeat F1 (the measure lines from each chart's time signatures, the same +-70 ms).
      Candidate scan-chart playable flag and issue counts.
      Also per track, the feel measures (docs/reports/feel.md), ours ("cand") and the ref's:
        density_peak_1s: the most onsets in any one-second window;
-       state_agreement (guitar, bass): per matched onset (+-100 ms), the share whose played state as scan-chart
+       state_agreement (guitar, bass): per paired onset, the share whose played state as scan-chart
          resolves it (tap, else HOPO, else strum) is the same in both charts, and the confusion counts;
        jumps (guitar, bass): the lanes between consecutive single notes (a histogram of 0..5 lanes), the share of
          big fast jumps (3 or more lanes under 100 ms) and the earth mover's distance between the two histograms;
@@ -44,7 +51,7 @@ What it does
   4. Writes JSON to --out and prints a one-line summary (and the windows' line).
 No lyrics, vocals or section names are read into the output.
 """
-import argparse, json, os, shutil, subprocess, sys
+import argparse, bisect, json, os, shutil, subprocess, sys
 from collections import Counter
 import numpy as np
 
@@ -60,6 +67,9 @@ DRUM_LANE = {'kick': 0, 'redDrum': 1, 'yellowDrum': 2, 'blueDrum': 3, 'greenDrum
 PAD_NAME = {0: 'kick', 1: 'red', 2: 'yellow', 3: 'blue', 4: 'green'}
 SPAN_MARGIN = 0.100
 BEAT_TOL = 0.070
+PAIR_TOL = 0.050
+OFFSET_MAX, OFFSET_STEP, OFFSET_TOL = 0.120, 0.005, 0.025
+EPS = 1e-9
 
 
 # ----------------------------------------------------------------------------------------------- io helpers
@@ -269,6 +279,50 @@ def match(r, c, tol):
     return pairs
 
 
+def pair(rt, ct, tol=PAIR_TOL):
+    """[(i, j)] in time order: one to one, the nearest first, within tol, no pair crossing one already made. For what
+    compares a note with its partner; match() is for counting."""
+    near = []
+    for i, t in enumerate(rt):
+        for j in range(bisect.bisect_left(ct, t - tol - EPS), bisect.bisect_right(ct, t + tol + EPS)):
+            near.append((round(abs(ct[j] - t), 7), i, j))
+    pairs = []
+    for _, i, j in sorted(near):
+        k = bisect.bisect_left(pairs, (i, -1))
+        if (k == 0 or pairs[k - 1][1] < j) and (k == len(pairs) or (pairs[k][0] > i and pairs[k][1] > j)):
+            pairs.insert(k, (i, j))
+    return pairs
+
+
+def constant_offset(rt, ct):
+    """How late the whole candidate is (s): the shift, up to 120 ms either way, that brings the most onsets within
+    25 ms (the smallest of equals), then the median error of those. None when not even half of the shorter chart comes
+    within 25 ms: there is no one constant to take off."""
+    rt, ct = np.asarray(rt), np.asarray(ct)
+    steps = round(OFFSET_MAX / OFFSET_STEP)
+    shifts = sorted((k * OFFSET_STEP for k in range(-steps, steps + 1)), key=abs)
+    counts = [len(match(rt, ct - s, OFFSET_TOL)) for s in shifts]
+    best = shifts[int(np.argmax(counts))]
+    if 2 * max(counts) < min(len(rt), len(ct)) or not max(counts):
+        return None
+    return best + float(np.median([ct[j] - best - rt[i] for i, j in pair(rt, ct - best, OFFSET_TOL)]))
+
+
+def lag(rt, ct, pairs, more_ms=0.0):
+    """The candidate minus the human over the pairs, plus more_ms: the median, and the slope in ms a minute."""
+    if not pairs:
+        return {'median_ms': None, 'slope_ms_per_min': None}
+    err = np.array([(ct[j] - rt[i]) * 1000 + more_ms for i, j in pairs])
+    at = np.array([rt[i] / 60 for i, _ in pairs])
+    return {'median_ms': float(np.median(err)),
+            'slope_ms_per_min': float(np.polyfit(at, err, 1)[0]) if at[-1] > at[0] else None}
+
+
+def moves(a, b):
+    """Which way the mean fret goes from onset a to onset b: -1, 0 or 1 (open = -1)."""
+    return int(np.sign(np.mean(sorted(set(b['lanes']))) - np.mean(sorted(set(a['lanes'])))))
+
+
 def prf(n_match, n_ref, n_cand):
     p = n_match / n_cand if n_cand else 0.0
     r = n_match / n_ref if n_ref else 0.0
@@ -302,11 +356,16 @@ def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phr
     for tol in (0.050, 0.100):
         pairs = match(rt, ct, tol)
         m['onset_%dms' % int(tol * 1000)] = prf(len(pairs), len(rt), n_cand_eff(pairs, ct, span))
-    pairs = match(rt, ct, 0.100)
-    if pairs:
-        err = np.array([(ct[j] - rt[i]) * 1000 for i, j in pairs])
-        m['timing_err_ms_matched100'] = {'median': round(float(np.median(err)), 2),
-                                         'median_abs': round(float(np.median(np.abs(err))), 2)}
+    counted = match(rt, ct, 0.100)
+    late = constant_offset(rt, ct)
+    on_time = ct - (late or 0.0)
+    pairs = pair(rt, on_time)
+    lg = lag(rt, ct, pairs)
+    m['timing'] = {'offset_ms': None if late is None else round(late * 1000, 2),
+                   **{k: None if v is None else round(v, 2) for k, v in lg.items()},
+                   'spread_ms': round(float(np.median([abs((ct[j] - rt[i]) * 1000 - lg['median_ms'])
+                                                       for i, j in pairs])), 2) if pairs else None,
+                   'n_pairs': len(pairs)}
     co_in = [o for o in co if span[0] <= o['t'] <= span[1]]
     m['n_notes'] = {'ref': int(sum(len(o['lanes']) for o in ro)), 'cand': int(sum(len(o['lanes']) for o in co_in))}
     dr, dc = len(ro) / span_dur, len(co_in) / span_dur
@@ -320,7 +379,7 @@ def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phr
                           'cand': share(co, lambda o: 'tap' in o['flags'])}
         m['sustain_share'] = {'ref': share(ro, lambda o: o['len_ticks'] > 0),
                               'cand': share(co, lambda o: o['len_ticks'] > 0)}
-    # lanes, on the +-100 ms matching
+    # lanes, on the pairs
     exact = [frozenset(ro[i]['lanes']) == frozenset(co[j]['lanes']) for i, j in pairs]
     m['exact_lane_agreement'] = {'value': round(float(np.mean(exact)), 4) if exact else None, 'n_matched': len(exact)}
     agree, n = 0, 0
@@ -328,8 +387,7 @@ def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phr
     for (i0, j0), (i1, j1) in zip(pairs, pairs[1:]):
         if i1 != i0 + 1:
             continue
-        sr_ = int(np.sign(np.mean(ro[i1]['lanes']) - np.mean(ro[i0]['lanes'])))
-        sc_ = int(np.sign(np.mean(co[j1]['lanes']) - np.mean(co[j0]['lanes'])))
+        sr_, sc_ = moves(ro[i0], ro[i1]), moves(co[j0], co[j1])
         n += 1
         agree += sr_ == sc_
         conf['%+d/%+d' % (sr_, sc_)] += 1
@@ -348,19 +406,20 @@ def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phr
             pp = match(rp, cp, 0.050)
             e = prf(len(pp), len(rp), n_cand_eff(pp, cp, span))
             if lane >= 2:
-                ag = sum(rc[i] == cc[j] for i, j in pp)
-                e['cymbal_tom_agreement'] = round(ag / len(pp), 4) if pp else None
+                near = pair(rp, cp - (late or 0.0))
+                ag = sum(rc[i] == cc[j] for i, j in near)
+                e['cymbal_tom_agreement'] = round(ag / len(near), 4) if near else None
                 e['ref_cymbal_share'] = round(float(np.mean(rc)), 4) if rc else None
                 e['cand_cymbal_share'] = round(float(np.mean(cc)), 4) if cc else None
                 cym_all['agree'] += ag
-                cym_all['n'] += len(pp)
+                cym_all['n'] += len(near)
             pads[PAD_NAME[lane]] = e
         m['pads_50ms'] = pads
         m['cymbal_tom_agreement_ybg'] = {
             'value': round(cym_all['agree'] / cym_all['n'], 4) if cym_all['n'] else None, 'n_matched': cym_all['n'],
             'ref_pro_drums': ref_pro, 'cand_pro_drums': cand_pro,
             'note': None if cand_pro else 'candidate is not pro drums: all its Y/B/G hits count as toms'}
-    feel_metrics(m, ro, co, co_in, pairs, instrument, span, windows, phrases)
+    feel_metrics(m, ro, co, co_in, pairs, counted, instrument, span, windows, phrases)
     return m
 
 
@@ -447,7 +506,7 @@ def phrase_rates(notes, phr):
     return round(sp, 3), round(solo / (b - a), 4)
 
 
-def feel_metrics(m, ro, co, co_in, pairs, instrument, span, windows, phrases):
+def feel_metrics(m, ro, co, co_in, pairs, counted, instrument, span, windows, phrases):
     minutes = (span[1] - span[0]) / 60.0
     rp, rat = density_peak([o['t'] for o in ro])
     cp, cat = density_peak([o['t'] for o in co_in])
@@ -467,7 +526,7 @@ def feel_metrics(m, ro, co, co_in, pairs, instrument, span, windows, phrases):
     if windows:
         rt = np.array([o['t'] for o in ro])
         ct = np.array([o['t'] for o in co])
-        m['windows_100ms'] = window_scores(rt, ct, pairs, span, windows)
+        m['windows_100ms'] = window_scores(rt, ct, counted, span, windows)
 
 
 def beat_times(sc, t0, t1, shift_ms):
@@ -693,7 +752,8 @@ def main(argv=None):
         'cand_chart_file': csc.get('chartFile'),
         'disco_flipped_notes': flips,
         'notes': ['drum onsets include 2x-kick (doubleKick) notes',
-                  'lane metrics use the +-100 ms onset matching; chords use the mean lane for direction',
+                  'lane, state and cymbal agreement pair the nearest onsets within 50 ms, timing.offset_ms taken off; '
+                  'chords use the mean lane for direction',
                   'guitar lanes: open=-1, green..orange=0..4; drum lanes: kick, red, yellow, blue, green = 0..4'],
         'warnings': warns,
     }
@@ -705,8 +765,10 @@ def main(argv=None):
         if key.split('/')[0] in shown:      # one line per instrument: its hardest scored difficulty
             continue
         shown.add(key.split('/')[0])
-        parts.append('%s F1@50 %.3f @100 %.3f dens x%s' % (key, t['onset_50ms']['f1'], t['onset_100ms']['f1'],
-                                                         t['density_onsets_per_s']['ratio_cand_ref']))
+        late = t['timing']['offset_ms']
+        parts.append('%s F1@50 %.3f @100 %.3f dens x%s, notes %s' % (
+            key, t['onset_50ms']['f1'], t['onset_100ms']['f1'], t['density_onsets_per_s']['ratio_cand_ref'],
+            'off by no one constant' if late is None else '%+.1f ms' % late))
     if tempo.get('beat_f1_70ms'):
         parts.append('beatF1 %.3f err %.1f ms' % (tempo['beat_f1_70ms']['f1'], tempo['beat_median_abs_err_ms']))
     cs = out['cand_scan']

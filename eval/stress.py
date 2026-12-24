@@ -191,7 +191,7 @@ def feel(t: dict) -> dict:
            "onsets": [t["onset_50ms"]["n_cand"], t["onset_50ms"]["n_ref"]],
            "notes_ratio": round(nn["cand"] / nn["ref"], 4) if nn.get("ref") else None,
            "lowest_window": win,
-           "timing_err_ms": (t.get("timing_err_ms_matched100") or {}).get("median"),
+           "timing_err_ms": (t.get("timing") or {}).get("median_ms"),
            "chord_share": _pair(t, "chord_share"), "density_peak_1s": _pair(t, "density_peak_1s"),
            "contour": (t.get("lane_direction_agreement") or {}).get("value"),
            "contour_trivial": (t.get("lane_direction_agreement") or {}).get("trivial_always_same_would_get"),

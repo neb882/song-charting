@@ -11,7 +11,8 @@ for a folder that holds one part.
 
 The pairing under every measure but F1@50: the audio's offset removed, then onsets one to one, nearest first, within
 50 ms, no pair crossing another in time.
-  f1_50       score.py's onset F1 at 50 ms, its own matching; exact_lane is its exact_lane_agreement
+  f1_50       score.py's onset F1 at 50 ms, its own matching; exact_lane is its exact_lane_agreement, whose pairing
+              also takes off the constant the notes are late by
   hand        guitar, bass. A transition is two neighbouring onsets of one chart. The human's is hit when both onsets
               are paired, the partners are neighbours too, the second onset is a single or a chord in both and the mean
               fret (open = -1) goes the same way in both. F1 = 2 x hits / (human + candidate transitions).
@@ -46,28 +47,12 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import score as S  # noqa: E402
+from score import EPS, lag, moves, pair  # noqa: E402
 
-TOL = 0.050
 GRID = 48
 CYMBALS = {'hihat': 2, 'ride': 3, 'crash': 4}
 MIN_CYMBALS = 10
 FLAG_LANE = 0.60
-EPS = 1e-9
-
-
-# ------------------------------------------------------------------------------------------------- pairing
-def pair(rt, ct, tol=TOL):
-    """[(i, j)] in time order: one to one, the nearest first, within tol, no pair crossing one already made."""
-    near = []
-    for i, t in enumerate(rt):
-        for j in range(bisect.bisect_left(ct, t - tol - EPS), bisect.bisect_right(ct, t + tol + EPS)):
-            near.append((round(abs(ct[j] - t), 7), i, j))
-    pairs = []
-    for _, i, j in sorted(near):
-        k = bisect.bisect_left(pairs, (i, -1))
-        if (k == 0 or pairs[k - 1][1] < j) and (k == len(pairs) or (pairs[k][0] > i and pairs[k][1] > j)):
-            pairs.insert(k, (i, j))
-    return pairs
 
 
 # ------------------------------------------------------------------------------------------------- the measures
@@ -77,10 +62,6 @@ def f1(hits, n_ref, n_cand):
 
 def is_chord(o):
     return len(set(o['lanes'])) > 1
-
-
-def moves(a, b):
-    return int(np.sign(np.mean(sorted(set(b['lanes']))) - np.mean(sorted(set(a['lanes'])))))
 
 
 def hand(ro, co, pairs):
@@ -168,16 +149,6 @@ def repeats(rm, cm):
     return {'kept': sum(there) / len(there) if there else None, 'human': len(there), 'extra': extra}
 
 
-def lag(rt, ct, pairs, raw_ms):
-    """raw_ms: what the offset's removal took off the candidate's times, less its lead-in."""
-    if not pairs:
-        return {'median_ms': None, 'slope_ms_per_min': None}
-    err = np.array([(ct[j] - rt[i]) * 1000 + raw_ms for i, j in pairs])
-    at = np.array([rt[i] / 60 for i, _ in pairs])
-    return {'median_ms': float(np.median(err)),
-            'slope_ms_per_min': float(np.polyfit(at, err, 1)[0]) if at[-1] > at[0] else None}
-
-
 def part_measures(rsc, csc, part, lag_ms=0.0, pad_s=0.0):
     """Every measure of one Expert part of two scans (score.py's scan()); None when the human has not charted it."""
     key = (part, 'expert')
@@ -209,7 +180,7 @@ def part_measures(rsc, csc, part, lag_ms=0.0, pad_s=0.0):
         out['exact_lane'] = old['exact_lane_agreement']['value']
         out['hand'], out['floor'] = hand(ro, co, pairs), hand(ro, one_fret(co), pairs)['f1']
     out['repeats'] = repeats(measures(rsc, rn, part, rs), measures(csc, cn, part, cs))
-    out['lag'] = lag(rt, ct, pairs, lag_ms - 1000 * pad_s)
+    out['lag'] = lag(rt, ct, pairs, lag_ms - 1000 * pad_s)       # the audio's offset back on, the lead-in off
     return out
 
 

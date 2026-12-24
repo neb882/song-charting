@@ -609,7 +609,7 @@ def made_up_score(f1_50: float, alt: bool = False) -> dict:
     def prf(f):
         return {"f1": f, "precision": f, "recall": f, "matched": 9, "n_ref": 10, "n_cand": 10}
     track = {"onset_50ms": prf(f1_50), "onset_100ms": prf(min(1.0, f1_50 + 0.05)), "n_notes": {"ref": 100, "cand": 80},
-             "timing_err_ms_matched100": {"median": 12.5}, "chord_share": {"ref": 0.05, "cand": 0.3},
+             "timing": {"median_ms": 12.5}, "chord_share": {"ref": 0.05, "cand": 0.3},
              "density_peak_1s": {"ref": 14, "cand": 17}, "lane_direction_agreement": {"value": 0.7},
              "hopo_share": {"ref": 0.2, "cand": 0.1}, "tap_share": {"ref": 0.0, "cand": 0.0},
              "sustain_share": {"ref": 0.3, "cand": 0.2}, "state_agreement": {"value": 0.8},
