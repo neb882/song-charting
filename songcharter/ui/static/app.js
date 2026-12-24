@@ -1435,6 +1435,9 @@ function pausedText(q) {
     return "Two songs in a row did not finish, so the queue is paused: see why with Look. Try again charts that song " +
       "now, then the rest; Carry on charts the rest without it.";
   }
+  if (q.paused === "problem") {
+    return "songcharter had a problem starting the next song, so the queue is paused. Press Carry on.";
+  }
   return q.why || "The queue is paused: Carry on goes on.";
 }
 

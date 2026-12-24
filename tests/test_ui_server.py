@@ -3663,6 +3663,8 @@ const out = {};
   out.failures = els["queue-paused-text"].textContent;
   ctx.setQueue({ ...queue, paused: "disk", why: "C: is nearly full (under 6 GB free), so the queue is paused: free some space, then Carry on", entries: [entry("f", "waiting", null)] });
   out.disk = els["queue-paused-text"].textContent;
+  ctx.setQueue({ ...queue, paused: "problem", entries: [entry("f", "waiting", null)] });
+  out.problem = [els["queue-paused-text"].textContent, els["queue-paused"].hidden];
   // a song that waits for the one charting gets no lyrics: said beside the box
   ctx.setQueue({ ...queue, paused: null, entries: [entry("g", "charting", "j9")] });
   out.awake.one = els["queue-awake"].hidden;
@@ -3782,6 +3784,8 @@ def test_the_page_queues_several_songs_and_follows_them_one_after_the_other(tmp_
     assert out["failures"] == ("Two songs in a row did not finish, so the queue is paused: see why with Look. Try "
                                "again charts that song now, then the rest; Carry on charts the rest without it.")
     assert out["disk"].startswith("C: is nearly full")
+    assert out["problem"] == ["songcharter had a problem starting the next song, so the queue is paused. Press Carry on.",
+                              False]
     assert out["lyrics"] == {"wait": False, "disabled": True, "song": False, "button": "Chart it"}
     assert out["hours"] == ["5 min", "59 min", "1 h", "1 h 10 min", "3 h 20 min"]
     # the advisor's finding 7 on v0.5.0: with 2 songs this evening, one of them to chart, the line on keeping the PC

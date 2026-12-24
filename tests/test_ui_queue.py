@@ -1,6 +1,7 @@
 """The night's queue: songs left overnight are there in the morning, and a failed one is one click to chart again. The
 page's server with a stand-in chart program (CHART) whose songs end as the test says; the uploads, the queue, queue.json
 and the processes are the real ones. Made-up names only."""
+import errno
 import json
 import os
 import shutil
@@ -423,3 +424,81 @@ def test_an_orphan_without_its_leader_is_stopped_only_when_it_is_proven_ours(tmp
             if proc.alive(member):
                 os.kill(member, 9)
             leader.stdout.close()
+
+
+# ------------------------------------------------------------------------------------------------ disks and bugs
+
+@pytest.mark.parametrize("code, status, says", [
+    (errno.ENOSPC, 507, "C: (or WSL's disk) is full: free some space on C:, then try again"),
+    (errno.EIO, 500, "songcharter could not write to its folder (Input/output error): C: may be full. Free some space "
+                     "on C:, then close songcharter's window and start it again"),
+    (errno.EROFS, 500, "songcharter could not write to its folder (Read-only file system): C: may be full. Free some "
+                       "space on C:, then close songcharter's window and start it again")])
+def test_a_disk_that_fails_is_said_in_plain_words(night, monkeypatch, code, status, says):
+    """A song that cannot start for the disk, new or tried again: what to do, with no path and no "internal error"; the
+    list stays as it was."""
+    one = night.add("One", "tool")
+    before = night.settled()["entries"]
+
+    def full():
+        raise OSError(code, os.strerror(code), "/a/made-up/path")
+
+    monkeypatch.setattr(night.app.jobs, "_log_path", full)
+    assert night.retry(one.entry) == (status, {"error": says})
+    up = upload(night, song(night.tmp / "s.wav", 3.0), "Two.wav")[1]
+    assert night.post("/api/jobs", {"upload": up["id"], "options": {}}) == (status, {"error": says})
+    assert night.entries() == before
+
+
+def test_a_bug_while_the_next_song_starts_pauses_the_list_and_says_so(night, monkeypatch):
+    """Before, it was logged and the list stood still, with nothing on the page to press."""
+    night.add("Hold", "hang")
+    night.add("One")
+    night.add("Two")
+    with monkeypatch.context() as m:
+        m.setattr(night.app.queue, "_low", lambda: 1 / 0)
+        night.app.jobs.cancel()
+        deadline = time.monotonic() + 10
+        while night.app.queue.snapshot()["paused"] is None:
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        q = night.settled()
+    assert q["paused"] == "problem" and states(q) == ["cancelled", "waiting", "waiting"]
+    assert any("internal error after job" in line for line in night.lines)
+    assert night.post("/api/queue/carry-on", {})[0] == 200
+    assert states(night.settled()) == ["cancelled", "ready", "ready"]
+
+
+def test_removing_a_song_starts_a_list_that_stands_still(night, monkeypatch):
+    night.add("Hold", "hang")
+    one = night.add("One")
+    night.add("Two")
+    with monkeypatch.context() as m:
+        m.setattr(night.app.queue, "_on_end", lambda job: None)
+        m.setattr(night.app.jobs, "on_end", None)
+        night.app.jobs.cancel()
+    assert states(night.entries()) == ["cancelled", "waiting", "waiting"] and night.app.queue.paused is None
+    assert night.post("/api/queue/remove", {"entry": one.entry})[0] == 200
+    assert states(night.settled()) == ["cancelled", "ready"] and night.ran() == ["Hold", "Two"]
+
+
+def test_a_text_that_cannot_be_written_is_refused_and_never_stays_in_the_list(night, monkeypatch):
+    """Half of a character's pair, or a NUL, in an option: a 400 that names the option (never a lyric's words). A text
+    that gets past it does not stop the list's file either; a song that the list could not take is not left in it."""
+    up = upload(night, song(night.tmp / "s.wav", 3.0), "One.wav")[1]
+    for options, key in (({"title": "Zog \ud800"}, "title"), ({"artist": "a\0b"}, "artist"),
+                         ({"solos": ["\udfff"]}, "solos"), ({"lyrics": "zorp \ud83d quiv"}, "lyrics")):
+        status, d = night.post("/api/jobs", {"upload": up["id"], "options": options})
+        assert (status, d["error"]) == (400, f"{key} holds a character that songcharter cannot write down: delete it, "
+                                             "or type it again")
+    assert night.entries() == [] and night.runs() == []
+    night.add("Hold", "hang")
+    queue = night.app.queue
+    entry, job = queue.add({"id": "0" * 16, "name": "Zog \ud800.wav", "seconds": 3}, {})
+    assert job is None and any("queue.json could not be written" in line for line in night.lines)
+    queue.remove(entry["id"])
+    with monkeypatch.context() as m:
+        m.setattr(queue, "_save", lambda: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            queue.add({"id": "1" * 16, "name": "Two.wav", "seconds": 3}, {})
+    assert states(night.entries()) == ["charting"]

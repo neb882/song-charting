@@ -204,6 +204,19 @@ def folder_name(raw: Any) -> str | None:
     return raw
 
 
+def _writable(value: Any) -> bool:
+    """Whether every text in a request's `value` can go into a file and onto a command line: UTF-8, with no NUL (a
+    half of a surrogate pair comes through JSON)."""
+    if isinstance(value, (list, tuple)):
+        return all(map(_writable, value))
+    if not isinstance(value, str):
+        return True
+    try:
+        return b"\0" not in value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+
+
 def parse_options(raw: Any) -> ChartOptions:
     """The page's options (a JSON object; a missing key or null is the command line's default) checked as
     pipeline.Options.check() checks them; an InputError with its message otherwise."""
@@ -215,6 +228,9 @@ def parse_options(raw: Any) -> ChartOptions:
     unknown = sorted(set(raw) - set(OPTION_KEYS))
     if unknown:
         raise InputError(f"unknown option(s): {', '.join(unknown)} (known: {', '.join(OPTION_KEYS)})")
+    for key, value in raw.items():
+        if not _writable(value):   # the option alone: never the words of a lyric
+            raise InputError(f"{key} holds a character that songcharter cannot write down: delete it, or type it again")
     meta = {}
     for key in META_FLAGS:
         value = raw.get(key)
@@ -911,6 +927,8 @@ class Queue:
         ("failures"); a failed check (exit 1) is a finished chart, "check_failed".
         A song file that cannot be charted (the error's kind "song") is not counted: the next song has its own.
       * **The disk** under device.MIN_FREE before a song: paused ("disk", with why).
+      * **A bug** while the next song starts: paused ("problem"), so the page says so and Carry on goes on; never a
+        list that stands still without a word.
       * **Try again** (`retry`) on a song that did not finish or was cancelled: the same row, with its own options.
     """
 
@@ -923,7 +941,7 @@ class Queue:
         self.log = log or (lambda text: None)
         self._lock = threading.RLock()
         self.entries: list[dict] = []
-        self.paused: str | None = None   # restart, you, failures, disk; None: it goes on
+        self.paused: str | None = None   # restart, you, failures, disk, problem; None: it goes on
         self.why: str | None = None      # the disk's message
         self.restarted = 0               # the songs that were waiting when songcharter closed
         self.failures = 0                # songs in a row that did not finish
@@ -962,7 +980,7 @@ class Queue:
             tmp.write_text(json.dumps({"version": 1, "run": self.run, "entries": self.entries}, indent=1,
                                       ensure_ascii=False, default=str) + "\n", encoding="utf-8")
             os.replace(tmp, self.path)
-        except OSError as e:   # a full disk: the list goes on in memory
+        except (OSError, ValueError) as e:   # a full disk, or a text that cannot be written: it goes on in memory
             try:
                 tmp.unlink(missing_ok=True)
             except OSError:
@@ -1099,8 +1117,13 @@ class Queue:
                 except BaseException:
                     self.entries.remove(entry)
                     raise
-            self._trim()
-            self._save()
+            try:
+                self._trim()
+                self._save()
+            except BaseException:
+                if job is None:   # refused: it must not wait in the list all the same
+                    self.entries.remove(entry)
+                raise
             self.log(f"queue: {entry['upload'].get('name')} " + (f"started (job {job.id})" if job else
                                                                  f"waits ({len(self._waiting())} waiting)"))
             return dict(entry), job
@@ -1168,7 +1191,7 @@ class Queue:
                     entry.update(before)
                     raise
                 self.failures = 0
-                if self.paused in ("failures", "disk"):
+                if self.paused in ("failures", "disk", "problem"):
                     self.paused, self.why = None, None
             self._save()
             self.log(f"queue: {entry['upload'].get('name')} again: " + (f"started (job {job.id})" if job else "waits"))
@@ -1213,6 +1236,7 @@ class Queue:
             self._drop([entry])
             if not self._waiting():
                 self.paused, self.why, self.restarted = None, None, 0
+            self._advance()   # a list that stands still for no reason goes on
             self._save()
 
     def clear(self) -> None:
@@ -1257,8 +1281,10 @@ class Queue:
             try:
                 self._settle()
                 self._advance()
-            except Exception as e:  # noqa: BLE001  a bug here must not stop the evening's log
+            except Exception as e:  # noqa: BLE001  a bug here must not leave a list that stands still
                 self.log(f"queue: internal error after job {job.id}: {type(e).__name__}: {e}")
+                if self._charting() is None and self._waiting() and self.paused is None:
+                    self.paused = "problem"
 
     def _settle(self) -> None:
         """The charting song's end recorded, once its job has ended (idempotent: the end's own thread or any request,

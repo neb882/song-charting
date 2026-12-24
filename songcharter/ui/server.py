@@ -73,7 +73,8 @@ Nothing is downloaded or installed; charting never waits for it.
   * POST /api/jobs {"upload", "options"} (M8-10): the song added to the queue (jobs.Queue), which starts it at once
     when nothing charts and none waits: 202 {"job" (null when it waits), "entry", "state": "charting" or "waiting"};
     400 for bad options (Options.check()'s message, checked when it is added), an unknown upload, or lyrics in a
-    song that would wait (jobs.LYRICS_WAIT); 409 with jobs.QUEUE_MAX songs waiting. The options' `album_art` and `background` are image upload ids, which become the
+    song that would wait (jobs.LYRICS_WAIT); 409 with jobs.QUEUE_MAX songs waiting; 507 in plain words when the disk
+    is full, 500 for another disk error. The options' `album_art` and `background` are image upload ids, which become the
     images' paths here (an unknown one, or a song's: 400), so no path ever comes from the page. The job gets its
     estimate here (M7-10: estimate.for_job, from the upload's length, the options, and the doctor summary's device
     and guitar device); a bug in it is logged, and the chart starts without one.
@@ -91,7 +92,7 @@ Nothing is downloaded or installed; charting never waits for it.
     the page then follows the next song from its first event.
   * POST /api/jobs/current/cancel: 200 with the job's state after the cancel; 409 when no job runs.
   * The queue (M8-10, DESIGN.md 4.5): GET /api/queue (also /api/status's `queue`): {"paused" (null, "restart",
-    "you", "failures" or "disk", only while a song waits), "why" (the disk's), "restarted" (the songs that were
+    "you", "failures", "disk" or "problem", only while a song waits), "why" (the disk's), "restarted" (the songs that were
     waiting when songcharter closed), "run", "max", "entries" ({"id", "run", "name", "chart", "title",
     "artist" (the finished chart's own, from its result event; null for one an earlier build made), "state" (waiting,
     charting, ready, check_failed, not_finished, cancelled), "job", "estimate", "added", "started", "ended",
@@ -284,6 +285,10 @@ PREVIEW_PAGE = re.compile(r"^page_\d{2,3}\.png$")
 OPEN = ("song", "exports", "built", "earlier")
 QUEUE_POSTS = ("/api/queue/pause", "/api/queue/carry-on", "/api/queue/clear", "/api/queue/remove")   # POST /api/open's only folders: no path comes from the page
 # preview.render_pages' page_s, which pipeline's preview stage leaves at its default: the seconds of song a page shows
+# the queue's own (POST /api/jobs, Try again, Chart it differently): the chart's log or its folder cannot be made
+NO_ROOM = "C: (or WSL's disk) is full: free some space on C:, then try again"
+NO_WRITE = ("songcharter could not write to its folder ({why}): C: may be full. Free some space on C:, then close "
+            "songcharter's window and start it again")
 PAGE_S = 60.0
 # a preview flag's text (preview.Flag's str): "<part>: <kind> <m:ss.s>-<m:ss.s> (<n> measures)"
 FLAG_AT = re.compile(r"^(?P<part>[a-z]+): [^0-9]+? (?P<m>\d+):(?P<s>\d{2}(?:\.\d+)?)-\d+:\d{2}")
@@ -877,7 +882,7 @@ class Handler(BaseHTTPRequestHandler):
         song again in its row (Try again): the page's `options` checked, its pictures' upload ids made into their paths
         for the check (the queue keeps the ids: none comes from the page), its estimate (`cached`: its stages but the
         guitar's takes come from the cache, estimate.for_job), and the lyrics (the options', else `lyrics`); Refused
-        400 or 409 as the module docstring says."""
+        400 or 409 as the module docstring says, 507 or 500 in plain words for a disk that is full or fails."""
         app = self.app
         given = dict(options) if isinstance(options, dict) else options   # the queue keeps the pictures' ids
         if isinstance(options, dict):   # the images' upload ids become their paths: none comes from the page
@@ -980,6 +985,11 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, f"That is not the song file {name} was charted from (its sound is not the same): "
                                "drop that file, or press Not now to chart this one as a new song")
         lyrics = body.get("lyrics")
+        except OSError as e:   # the disk: the person's to fix, not a bug (a full C: under WSL can read as EIO or EROFS)
+            app.log(f"{upload.get('name')} could not start: {e}")
+            full = e.errno == errno.ENOSPC
+            raise Refused(507 if full else 500, NO_ROOM if full else
+                          NO_WRITE.format(why=e.strerror or type(e).__name__)) from None
         if lyrics is not None and not isinstance(lyrics, str):
             raise Refused(400, "lyrics is text")
         upload = read_upload(app.home, song)
