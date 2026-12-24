@@ -88,7 +88,11 @@ ones then, but the CI runs they link still name the old ones.
 | `shuffle-swing.md` | After v0.5.1: a shuffle's offset is read at the 1/12-note level, so its swung 8ths keep their triplet slots; a light swing and straight parts left as they were; the review's fixes |
 | `allin1-memory.md` | After v0.5.1: the allin1 runner's own beat decoder (the library's result to the last bit, 40 to 46 % of the memory), the stems scaled in place; the review's fixes |
 | `install-downloads.md` | After v0.5.1: the install's own downloads go on after a cut line, try a second host and say when a file is gone for good; the weekly install canary; the review's fixes |
+| `install-repair.md` | After v0.5.1: an install closed at any moment is whole after the next paste, runs one at a time and keeps a log; uninstall leaves the charts and their earlier versions; the review's fixes |
+| `scorer-checks.md` | After v0.5.1: score.py against hand-worked answers and 56 planted faults: disco flips, nearest partners, the constant offset, a metronome beside every F1, fast runs in two numbers; golden diff's WORSE; CI's clip against its own answer |
+| `new-engine-fair-test.md` | After v0.5.1: autochart's Fretformer 3 against v0.5.0 on 24 songs newer than its weights, by rules fixed first; the three checks made on the verdict |
 | `page-keeps.md` | After v0.5.1: the page keeps the song, form or text a person is at while others finish, takes any drop, and follows a lost chart again; two reviews in a real browser and their fixes |
+| `queue.md` | After v0.5.1: a night's list outlives a bad file, a killed chart, a second start and a paused window; "Try again" on a song that did not finish; the review's fixes |
 | `front-page.md` | After v0.5.1: the README, CHANGES.md and the update box's "What's new", a release archive of 95 files, CI in 14 to 18 minutes and about one for docs alone; the review's fixes |
 | `M8-video-review2.md` | The owner's second video review (pm2's v0.4.0 GPU chart): its claims checked; solos' remainder, HOPO chords and the GPU intro's taps measured |
 | `M8-video-review3.md` | The owner's third video review (his full v0.4.0 GPU chart of sooth): solos merged, the tail's tempo and the outro trim measured (none clears) |

@@ -31,17 +31,19 @@ What a hook sees
   CI_ART   a folder for artifacts, uploaded when the job ends, pass or fail (artifact `ci-linux`). Never audio:
            check_no_audio.py runs on it first, and one audio file fails the job and stops the upload.
   CI_TMP   scratch, gone with the runner.
-  CI_CLIP  a 30-s synthetic clip (WAV, stereo, 44.1 kHz), written by make_clip.py before the first hook. It is audio:
-           never copy it into CI_ART.
+  CI_CLIP  a 30-s synthetic clip (WAV, stereo, 44.1 kHz), written by make_clip.py before the first hook, and
+           its answer beside it, $CI_CLIP.json. The clip is audio: never copy it into CI_ART.
   Also: the working folder is the repository's root; node and npm (Node 24.19.0); tools/scan-chart/node_modules
   (npm ci) and SONGCHARTER_SCAN_CHART pointing at tools/scan-chart/scan.cjs; uv 0.13.5 once uv.lock exists; Docker
   (ubuntu-latest has it); the network.
 
 Helpers (packaging/ci/; check_gate.py and check_no_audio.py need only the standard library)
-  make_clip.py OUT.wav [SECONDS]    the clip (default 30 s), deterministic
-  check_gate.py SONG_FOLDER         a built song folder passed its gate: the four files, gate.ok, scan-chart ran and
+  make_clip.py OUT.wav [SECONDS]    the clip (default 30 s), deterministic, and OUT.wav.json: where its notes are
+  check_gate.py SONG_FOLDER [ANSWER.json]
+                                    a built song folder passed its gate: the four files, gate.ok, scan-chart ran and
                                     found it playable with 0 chart issues, Expert onsets on guitar, bass and drums,
-                                    and no SONG_FOLDER.failed beside it (the latest build into it failed)
+                                    and no SONG_FOLDER.failed beside it (the latest build into it failed); with
+                                    the clip's answer, the drums, bass and tempo are the clip's
   check_no_audio.py PATH ...        no audio in a folder or a file, by extension or by first bytes, also inside zip
                                     and tar archives (gz, xz, bz2) at any depth up to 4; exit 1 lists each file
   scope.py                          whether only docs changed since a commit that passed (ci.yml's first step)

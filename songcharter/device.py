@@ -46,6 +46,9 @@ SMI_NO_GPU = "nvidia-smi listed no GPU"
 GUITAR_NO_GPU = "no GPU"
 ASKED_LANE = "asked for with --lane"   # how runtime.json's lane_reason begins when the install was asked for a lane
                                        # (install.sh's choose_lane: "asked for with --lane cpu")
+# runtime.json is another version's: an update was stopped after the new code was in (an install writes it last)
+UNFINISHED = ("the last update of songcharter did not finish: close songcharter and paste the install line again. Your "
+              "charts are kept")
 GUITAR_CU126 = ("the cu126 lane: onnxruntime-node needs CUDA 13, so a 580 or newer driver. Then paste the install line "
                 "again: it switches to the GPU build (about 3 GB)")
 WSL_NVIDIA_SMI = Path("/usr/lib/wsl/lib/nvidia-smi")   # WSL's, from the Windows driver [doc: NVIDIA's WSL guide]
@@ -459,10 +462,23 @@ def _allin1() -> dict:
         return {"ok": False, "python": python, "error": str(e).splitlines()[0] if str(e) else type(e).__name__}
 
 
-def components(full: bool = True) -> dict:
+def _models() -> dict | None:
+    """The installed copy's model files, each by its size and SHA-256 (runtime.bad_models): {"ok"} or {"ok": False,
+    "error": the names of those missing or damaged}; None when this is not an install."""
+    if _install() is None:
+        return None
+    from .runtime import bad_models
+    try:
+        bad = bad_models(Path(os.environ["SONGCHARTER_HOME"]))
+    except Exception as e:  # noqa: BLE001  the look itself failed: said, never doctor's crash
+        return {"ok": False, "error": f"they could not be checked: {_first_line(e)}"}
+    return {"ok": True} if not bad else {"ok": False, "error": ", ".join(bad)}
+
+
+def components(full: bool = True, models: bool = True) -> dict:
     """What a chart needs, each {"ok", ...}: ffmpeg, node, scan_chart, autochart (and, with `full`, autochart_cuda:
-    autochart_cuda(), and allin1: its Python's probe), demucs, librosa, matplotlib, torchaudio (the lyrics aligner's,
-    from this Python's environment: M5-08)."""
+    autochart_cuda(), allin1: its Python's probe, and, in an install and with `models`, models: _models()), demucs,
+    librosa, matplotlib, torchaudio (the lyrics aligner's, from this Python's environment: M5-08)."""
     from .engines import autochart
     out = {"ffmpeg": _ffmpeg(), "node": _node(), "scan_chart": _scan_chart()}
     install = None
@@ -479,6 +495,8 @@ def components(full: bool = True) -> dict:
             ok, detail = autochart_cuda(install)
             out["autochart_cuda"] = {"ok": ok, "detail": detail}
         out["allin1"] = _allin1()
+        if models and (found := _models()) is not None:
+            out["models"] = found
     out.update(demucs=_module("demucs"), librosa=_module("librosa"), matplotlib=_module("matplotlib"),
                torchaudio=_module("torchaudio"))
     return out
@@ -523,6 +541,19 @@ def findings(r: dict, allin1_python: str | None = None) -> tuple[list[str], list
         c = comps.get(key)
         if c is not None and not c.get("ok"):
             problems.append(text.format(c.get("error") or "not found"))
+    installed = r.get("install") or {}
+    if installed.get("songcharter") not in (None, r.get("songcharter")):
+        problems.append(UNFINISHED)
+    no_torch = (r.get("torch") or {}).get("installed") is False
+    gone = [name for name, bad in (("torch", no_torch), *((k, not (comps.get(k) or {"ok": True}).get("ok"))
+                                                         for k in ("demucs", "librosa"))) if bad]
+    if gone:
+        problems.append(f"{' and '.join(gone)} cannot be loaded, and no song can be charted without: "
+                        + ("close songcharter and paste the install line again" if installed else
+                           "install songcharter's packages again"))
+    if comps.get("models") and not comps["models"].get("ok"):
+        problems.append(f"model files are missing or damaged ({comps['models'].get('error')}): close songcharter and "
+                        "paste the install line again, which downloads them again")
     disk = r.get("disk") or {}
     for key, where in (("home_free_mb", f"in WSL ({Path.home()})" if r.get("wsl") else f"in {Path.home()}"),
                        ("windows_c_free_mb", "on C:, where WSL's disk grows")):
@@ -537,9 +568,9 @@ def findings(r: dict, allin1_python: str | None = None) -> tuple[list[str], list
                         "(right-click Start), type wsl --shutdown, then open Ubuntu again")
 
     dev = r.get("device") or {}
-    if dev.get("chosen") == "cpu":
+    if dev.get("chosen") == "cpu" and not no_torch:   # without torch that is the problem, not the device
         notes.append(f"CPU mode: {dev.get('reason')}")
-    asked = str((r.get("install") or {}).get("lane_reason") or "").startswith(ASKED_LANE)   # --lane cpu, on purpose
+    asked = str(installed.get("lane_reason") or "").startswith(ASKED_LANE)   # --lane cpu, on purpose
     if dev.get("reason") == CPU_LANE and r.get("gpu") and not asked:   # installed with no GPU in reach, say
         notes.append(f"{r['gpu'].get('name') or 'an NVIDIA GPU'} answers now, but this install has the CPU build: "
                      "paste the install line again, which picks the lane again (the GPU build needs NVIDIA driver "
@@ -580,16 +611,17 @@ def findings(r: dict, allin1_python: str | None = None) -> tuple[list[str], list
     return problems, notes
 
 
-def report(full: bool = True) -> dict:
+def report(full: bool = True, models: bool = True) -> dict:
     """doctor.json: the machine, the GPU, torch, the device "auto" takes and the guitar's, memory, disk, the
     components, then the problems (each makes `ok` false) and the notes. `full` (doctor without --quick) also runs
-    the matmul, autochart's CUDA provider check and allin1's probe."""
+    the matmul, autochart's CUDA provider check, allin1's probe and, in an install, a check of every model file
+    (`models` False: not that one, when the install has just made it)."""
     from . import __version__, wsl
     ram = memory()
     gpu, gpu_error = nvidia_smi()
     t = torch_report(full)
     chosen = _decide("auto", t, gpu, gpu_error)
-    comps = components(full)
+    comps = components(full, models)
     ac = comps.get("autochart_cuda")
     gdev, greason = guitar_device(chosen.device, ac["ok"] if ac else None, ac.get("detail") if ac else None,
                                   torch_cuda=t.get("cuda"))
@@ -615,14 +647,14 @@ def report(full: bool = True) -> dict:
 
 
 def _install() -> dict | None:
-    """The install's lane and why ({"lane", "lane_reason"}, from runtime.json under $SONGCHARTER_HOME, which the
-    launcher sets), else None (not run from an install)."""
+    """The install's lane and why, and the version whose install finished ({"lane", "lane_reason", "songcharter"}, from
+    runtime.json under $SONGCHARTER_HOME, which the launcher sets), else None (not run from an install)."""
     home = os.environ.get("SONGCHARTER_HOME")
     try:
         rt = json.loads((Path(home) / "runtime" / "runtime.json").read_text(encoding="utf-8")) if home else None
     except (OSError, ValueError):
         return None
-    return {"lane": rt.get("lane"), "lane_reason": rt.get("lane_reason")} if isinstance(rt, dict) else None
+    return {k: rt.get(k) for k in ("lane", "lane_reason", "songcharter")} if isinstance(rt, dict) else None
 
 
 def refresh(r: dict) -> dict:
@@ -725,7 +757,7 @@ def summary(r: dict) -> list[str]:
                  + (f"; {_gb(c_free)} GB free on C:" if c_free is not None else ""))
     names = {"ffmpeg": "ffmpeg", "node": "node", "scan_chart": "scan-chart", "autochart": "autochart",
              "autochart_cuda": "autochart's CUDA provider", "allin1": "allin1", "demucs": "demucs",
-             "librosa": "librosa", "matplotlib": "matplotlib", "torchaudio": "torchaudio"}
+             "librosa": "librosa", "matplotlib": "matplotlib", "torchaudio": "torchaudio", "models": "models"}
     for key, c in comps.items():
         if key == "autochart_cuda" and not c.get("ok") and dev.get("chosen") != "cuda":
             text = f"not needed: the guitar runs on the CPU ({dev.get('reason')})"   # its load error would read as one

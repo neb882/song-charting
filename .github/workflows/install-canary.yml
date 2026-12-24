@@ -57,7 +57,8 @@ jobs:
       # exit 1 is an install that is whole, with a problem doctor found: on cu132, the runner has no card
       - name: Install it as the friend does
         run: |
-          docker run -d --name pc -e LANE -v "$RUNNER_TEMP/clip.wav:/clip.wav:ro" -v "$PWD/packaging/ci:/ci:ro" \
+          docker run -d --name pc -e LANE -v "$RUNNER_TEMP/clip.wav:/clip.wav:ro" \
+            -v "$RUNNER_TEMP/clip.wav.json:/clip.wav.json:ro" -v "$PWD/packaging/ci:/ci:ro" \
             ubuntu:26.04 sleep infinity >/dev/null
           docker exec -e DEBIAN_FRONTEND=noninteractive pc bash -euo pipefail -c \
             'apt-get update -qq && apt-get install -y -qq curl ca-certificates git xz-utils >/dev/null && useradd -m friend'
@@ -93,7 +94,7 @@ jobs:
           docker exec -u friend -e HOME=/home/friend -w /home/friend pc bash -euo pipefail -c '
             ~/.local/bin/songcharter doctor
             ~/.local/bin/songcharter chart /clip.wav --out ~/Songs/Clip --device cpu
-            ~/.local/share/songcharter/runtime/env/bin/python /ci/check_gate.py ~/Songs/Clip'
+            ~/.local/share/songcharter/runtime/env/bin/python /ci/check_gate.py ~/Songs/Clip /clip.wav.json'
 
       # the one file that is downloaded later, by the first song with lyrics: asked for, not downloaded (1.3 GB)
       - name: The lyrics model is still there

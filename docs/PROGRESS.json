@@ -130,9 +130,13 @@
         "allin1-memory: the runner's own beat decoder; docs/reports/allin1-memory.md",
         "install-downloads: the install's downloads outlast a cut line and a lost host; docs/reports/install-downloads.md",
         "page-keeps: the page keeps what a person is at, and takes any drop; docs/reports/page-keeps.md",
-        "front-page: the README, CHANGES.md and what is new in the update box, a smaller release, a shorter CI; docs/reports/front-page.md"
+        "front-page: the README, CHANGES.md and what is new in the update box, a smaller release, a shorter CI; docs/reports/front-page.md",
+        "install-repair: an install closed or damaged is whole after the next paste, one at a time, with a log; docs/reports/install-repair.md",
+        "queue: the night's list outlives a bad file, a killed chart and a second start, and a song that did not finish has Try again; docs/reports/queue.md",
+        "scorer-checks: the scorer, golden diff and CI's clip checked against known answers and planted faults; docs/reports/scorer-checks.md"
       ],
-      "golden": "v0.5.1 against 729beaf, and against shuffle-swing with allin1-memory (sections rerun on both sides): the six references' notes.chart byte-identical"
+      "baseline": "eval/baseline is the six songs' charts of f1b5934 read by today's scorer (2026-12-24); a kept golden run made earlier needs `python -m eval.golden rescore DIR` before a diff",
+      "golden": "v0.5.1 against 729beaf, and against shuffle-swing with allin1-memory (sections rerun on both sides): the six references' notes.chart byte-identical; main with the queue (98a598c) against f1b5934, drums and sections charted fresh: byte-identical too"
     }
   ],
   "golden": {
@@ -151,19 +155,14 @@
       "then": "the director reads the friend's diagnostics zip and notes, writes part B's results, and decides M4 done or the fix orders"
     },
     {
-      "order": "the fair test: autochart's third engine against v0.5.0 on songs charted after its release",
-      "stage": "running since 2026-12-23: 24 songs, both engines, the rules and the scripts' hashes fixed before the first chart",
-      "then": "the verdict, read once when both have charted all 24, goes to the owner: which parts come from the new engine"
+      "order": "the fair test: autochart's third engine against v0.5.0 on songs newer than its weights",
+      "stage": "read and checked 2026-12-24 (docs/reports/new-engine-fair-test.md): guitar and bass, take the new engine; drums, cannot tell (hits yes, cymbal names no)",
+      "then": "the owner said yes on 2026-12-24: guitar and bass move to it, with its visible \"Built with Autochart\" credit; the plan is being written, then built on a branch. A drummer settles the drums from pairs that do not say which is which"
     },
     {
-      "order": "an install that repairs itself (branch install-repair, on top of install-downloads)",
-      "stage": "built, CI green; in review",
-      "then": "the orchestrator reads the diff, CI on the merged tree, merge; then the install canary once by hand"
-    },
-    {
-      "order": "measuring tools that check the right things (branch scorer-checks): wrong pads and frets, a constant offset, a metronome's score beside each score",
-      "stage": "built; in review",
-      "then": "merge only after the fair test's verdict is read, since its scorer is fixed until then"
+      "order": "Install puts the song where the game looks (branch clone-hero, on top of the merged queue)",
+      "stage": "being built since 2026-12-24",
+      "then": "the orchestrator reads the diff and looks at the screens; it changes report.json's paths, so a golden diff before its merge"
     }
   ],
   "next": [
@@ -172,6 +171,11 @@
     "M8 (v0.5.0, docs/work-orders/M8-00-plan.md): every build order of the plan is merged or closed (M8-02 closed M8-06 and M8-07; M8-03 closed M8-08 and M8-09), and the release gate's first run is done (the version 0.5.0, CI, the golden charts, the stress and 20-song sets against v0.4.0, the full review workflow and its fixes, two advisors). Added after it, for v0.5.0: M8-14, merged with its golden pair passed. v0.5.0 is published (2026-11-10). Left: the owner's own checks (a chart with Clone Hero open, memory=12GB with a 9+ minute song, the page in his browser, the play test), the friend's play and his diagnostics zip with ratings, the drummer's verdict on the two regular variants.",
     "M4: M4-08 part B, the friend's PC: he follows the guide alone, charts the test song with 1 take and with the defaults, charts a song of his own, installs it into Clone Hero and plays it, and sends the diagnostics zip saved after his last chart.",
     "Before the next quality decision beyond this version's defect fixes: grow the reference set to 20 or more human charts, with human-charted solos among them. M5-09 makes a song one entry in eval/stress.json; the songs are the owner's to pick (M5-99); this version's set is the two hard songs and one ordinary rock song."
+  ],
+  "inconclusive": [
+    "[M7-01 2026-11-08, M8-02 2026-11-09; re-filed by audit order 11] The guitar's natural HOPO rule: +0.014 to +0.017 state agreement, on the GPU takes +0.017 [-0.007, +0.046]; the bar (+0.02, no song down 0.03) passed a true +0.02 only 3 % of the time. Not refuted. Reopen: on the same takes, on enough songs that the bar passes its own target 60 % of the time, s04 (-0.084) and s02 (-0.074) looked at first.",
+    "[M8-02 2026-11-09; re-filed by audit order 11] Take selector L1: -0.004 primary F1@50, the interval up to +0.009 against a +0.005 bar. Not refuted. Reopen: when the four seeds a song are averaged or more songs have GPU takes, so that +0.005 can be seen.",
+    "[M7-01 2026-11-08; re-filed by audit order 11] allin1 in drumless stretches: +0.060 [-0.102, +0.132], 7 of 36 stretches down over 0.05. Not refuted. Reopen: with more songs that have a drumless stretch and a human tempo map."
   ],
   "dead_ends": [
     {
@@ -199,12 +203,12 @@
       "why": "the stems came out 1105 samples (the encoder delay) late; separate the decoded array",
       "where": "separate.py"
     },
-    "[M7-01, 2026-11-08] Measured against the human charts of 23 songs and closed (docs/reports/M7-01-measure.md): the guitar's HOPO mode (no mode beats 'forced': the engine's forced flags are near coin flips against the humans), the sustain floor in seconds (the shortfall is notes the engine never holds), removing same-fret repeats or notes over a silent stem (the humans chart them), the take margin (0-0.10 within +-0.004; the take score does not track the humans), a larger solo share for instrumentals, allin1 in drumless stretches, kick thinning and crashes at fill ends; a run rule for held bass notes (B-b2: precision 0.21-0.46; on the ballad the engine's onsets there carry no pitch).",
+    "[M7-01, 2026-11-08] Measured against the human charts of 23 songs and closed (docs/reports/M7-01-measure.md): the guitar's HOPO mode (no mode beats 'forced': the engine's forced flags are near coin flips against the humans; the 'natural' rule is under inconclusive), the sustain floor in seconds (the shortfall is notes the engine never holds), removing same-fret repeats or notes over a silent stem (the humans chart them), the take margin (0-0.10 within +-0.004; the take score does not track the humans), a larger solo share for instrumentals, kick thinning and crashes at fill ends; a run rule for held bass notes (B-b2: precision 0.21-0.46; on the ballad the engine's onsets there carry no pitch).",
     "[M8-03, 2026-11-08] Measured and closed (docs/reports/M8-03-measure-cpu.md): allin1's network in overlapping chunks (W 120, 180, 240 s; beat or downbeat F1 against the whole run under the bar on 3-8 songs, and the child's peak unchanged: the DBN decoder after the network holds it); a bass onset gate on the pitch track (g1-g3: precision 0.17-0.67, F1@50 -0.001 [-0.004, +0.003] at best); a star power span counted at least at 100 or 120 BPM on slow songs (four of six move out of or away from the humans' range, and the overlap with their phrases falls).",
     "[M8 review 2, 2026-11-08] Every chord a natural strum (no HOPO chords from the engine's flags): state agreement +0.001 [-0.002, +0.004], s07 -0.021; the humans chart HOPO chords at about our rate (3.8 % of their chords, ours 3.3 %) (docs/reports/M8-video-review2.md). And pm2's tempo change at 235-295 s is the humans' too (M6-05: beat F1 0.98-1.02 there), not a defect.",
     "[M8 review 3, 2026-11-09] Measured and closed (docs/reports/M8-video-review3.md): solo candidates merged instead of skipped by the gap rule (coverage -0.043 mean; on an instrumental whose sections are all labelled solos it merges into one span the caps cut to a window); a looser outro trim (40 dB: no onset back on 23 songs; today's trimmed onsets lie after the humans' last notes, precision 0.159).",
-    "[M8-02, 2026-11-09] On the owner's GPU takes (docs/reports/M8-02-measure-gpu.md): no take selector or splice margin clears +0.005 primary F1@50 over today's splice (q05 +0.002, L1 -0.004, D1 -0.015, 19 candidates; the oracle window's headroom +0.038), so M8-06 is closed; no GPU guitar rule clears its bar (M8-07 a: the engine's HOPO/strum flags +0.017 with three songs down over 0.03; b: the sustain floor +0.003; c: open notes lower exact lanes, our opens' precision 0.125; d: repeat removal precision 0.341 against 0.75, the fast runs' re-lane lowers the whole-song contour), so M8-07 is closed; the GPU changes none of the CPU's answers (8 of 23 GPU takes byte-identical to the CPU's)",
-    "[M8-11, 2026-11-10] Refuted at +0.10 on sooth (docs/reports/M8-11-measure.md; 16 takes on the owner's GPU, 4 an arm as repeats): no engine setting lifts the fast runs' F1@100 (hot +0.001, dense5 -0.014, dense6 -0.012 raw against base 0.797; the 95 % upper bound about +0.06; piped the same or lower), and the dense arms cost twice the seconds a take. Not tested: effects under 0.05, other songs, each arm's four takes spliced. The references' arm is not run"
+    "[M8-02, 2026-11-09] On the owner's GPU takes (docs/reports/M8-02-measure-gpu.md): no take selector or splice margin clears +0.005 primary F1@50 over today's splice (q05 +0.002, D1 -0.015, 19 candidates, L1 under inconclusive; the oracle window's headroom +0.038), so M8-06 is closed; no GPU guitar rule clears its bar (M8-07 a, the HOPO and strum flags, is under inconclusive; b: the sustain floor +0.003; c: open notes lower exact lanes, our opens' precision 0.125; d: repeat removal precision 0.341 against 0.75, the fast runs' re-lane lowers the whole-song contour), so M8-07 is closed; the GPU changes none of the CPU's answers (8 of 23 GPU takes byte-identical to the CPU's)",
+    "[M8-11, 2026-11-10] Refuted at +0.10 on sooth (docs/reports/M8-11-measure.md; 16 takes on the owner's GPU, 4 an arm as repeats): no engine setting lifts the fast runs' F1@100 (hot +0.001, dense5 -0.014, dense6 -0.012 raw against base 0.797; the 95 % upper bound about +0.06; piped the same or lower), and the dense arms cost twice the seconds a take. Not tested: effects under 0.05, other songs, each arm's four takes spliced. The references' arm is not run. Placement not measured (F1@100 pays for density; `fast_runs.placement_25ms` now can)"
   ],
   "deferred_marks": "an [M5-NN] prefix marks an item an M5 order takes up (docs/work-orders/M5-00-plan.md); the orchestrator removes the item at that order's merge",
   "deferred": [
@@ -305,8 +309,11 @@
     "allin1-memory: the install still leaves allin1 out under 11 GB of WSL memory, though by the new line 8 GiB fits about 14 minutes; the parent's memory line is fitted to 9:43 only; allin1's memory on CUDA not measured again.",
     "Separation: at 3 threads one song's stems no longer matched those cached under the same key before the dev machine restarted; the thread count and the processor are not in the cache key.",
     "page-keeps: Look in a 'Your songs' row leaves a form that is open, as decided before (P-F2): ask first when something was typed in it. An install answered while another song's screen is open is said nowhere. Not tried: a drag from a real Windows File Explorer, a screen reader, a PC that really slept.",
-    "install-downloads: the guitar engine's archive cannot go on from where it stopped (its host sends no ranges); the files with one source have no copy elsewhere, which is the owner's decision; the canary's cu132 leg, GitHub's scheduler and a real opened issue have not been seen working.",
-    "front-page: the package's licence expression (MIT AND CC-BY-NC-SA-4.0, for the drums module) waits for the owner's word: commit 7103709, reverted on main. For a release, 'Next' in docs/CHANGES.md is renamed to the version, or build.sh stops; start ci by hand on a release commit that took the docs-only path."
+    "install-downloads: the guitar engine's archive cannot go on from where it stopped (its host sends no ranges); the files with one source have no copy elsewhere, which is the owner's decision; the canary's scheduled run and a real opened issue have not been seen working (both lanes ran by hand on 2026-12-24, run 51583691385: v0.5.1 installs, and the clip is charted on the cpu lane).",
+    "front-page: the package's licence expression (MIT AND CC-BY-NC-SA-4.0, for the drums module) waits for the owner's word: commit 7103709, reverted on main. For a release, 'Next' in docs/CHANGES.md is renamed to the version, or build.sh stops; start ci by hand on a release commit that took the docs-only path.",
+    "install-repair: an update that changes one small package is asked for the lane's full free space (about 13 GB on a graphics card's lane): credit the packages that stay. A RECORD cut exactly between two rows reads as whole. Uninstall does not ask for the installer's lock. Not tried on WSL: a window closed by hand, a GPU lane.",
+    "queue: an upload that meets a failing or read-only disk still says \"internal error\" (a full disk is in plain words). ffmpeg calls some damaged full-size files a PC error, so such a file is taken at the drop and counts towards the pause: telling them apart needs a second read. An engine left by an older version whose chart died is not stopped (no job id in its environment). While an old chart is being stopped at a start, an open tab waits up to about 5 s for its list. Not tried on Windows: the console's own pause, a really full C: under WSL, the shortcut's double click.",
+    "scorer-checks: the contour question (M8-02) used the old pairing, first within 100 ms: score only its human-ceiling gap and sooth again with today's score.py. The HOPO, open-note and re-lane arms share their onsets, so their paired verdicts change little. kimochi_warui's chart is about 30 ms early on all three parts: ours or its charter's sync, not looked at. eval/baseline/stress is not renewed (it needs a stress run)."
   ],
   "open_questions": "DESIGN 9. Answered: Q1 (Guitar, Expert), Q18 and Q19 (applied), Q30 (the work folder goes to the per-user cache). Check the others' status there before relying on them.",
   "how_work_is_run": "docs/PIPELINE.md. Sources: anthropic.com/engineering/multi-agent-research-system, /building-effective-agents, /effective-context-engineering-for-ai-agents, /effective-harnesses-for-long-running-agents, /harness-design-long-running-apps, /demystifying-evals-for-ai-agents; claude.com/blog/multi-agent-coordination-patterns; code.claude.com/docs/en/best-practices, /prompt-caching, /sub-agents, /settings",

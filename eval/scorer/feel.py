@@ -11,13 +11,15 @@ for a folder that holds one part.
 
 The pairing under every measure but F1@50: the audio's offset removed, then onsets one to one, nearest first, within
 50 ms, no pair crossing another in time.
-  f1_50       score.py's onset F1 at 50 ms, its own matching; exact_lane is its exact_lane_agreement
+  f1_50       score.py's onset F1 at 50 ms, its own matching; exact_lane is its exact_lane_agreement, whose pairing
+              also takes off the constant the notes are late by. metronome_50: score.py's F1@50 of a note on every line of
+              a grid, the best case for a chart that listens to nothing
   hand        guitar, bass. A transition is two neighbouring onsets of one chart. The human's is hit when both onsets
               are paired, the partners are neighbours too, the second onset is a single or a chord in both and the mean
               fret (open = -1) goes the same way in both. F1 = 2 x hits / (human + candidate transitions).
               floor: the same for the candidate's times with one fret held
   pads        drums. F1 over single hits: the paired onset holds the same pad with the same cymbal flag, both charts as
-              heard (heard())
+              heard (scan_notes.cjs resolves the disco flips)
   cymbals     drums. Of the human's hi-hat (yellow), ride (blue) and crash (green) hits paired one cymbal to one, the
               share on the same cymbal; none for a chart with under 10 such pairs of that cymbal
   repeats     of the human's measures that are exactly the one before (eval/m8/lanes-drums/measure.py's definition: each
@@ -46,28 +48,12 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import score as S  # noqa: E402
+from score import EPS, lag, moves, pair  # noqa: E402
 
-TOL = 0.050
 GRID = 48
 CYMBALS = {'hihat': 2, 'ride': 3, 'crash': 4}
 MIN_CYMBALS = 10
 FLAG_LANE = 0.60
-EPS = 1e-9
-
-
-# ------------------------------------------------------------------------------------------------- pairing
-def pair(rt, ct, tol=TOL):
-    """[(i, j)] in time order: one to one, the nearest first, within tol, no pair crossing one already made."""
-    near = []
-    for i, t in enumerate(rt):
-        for j in range(bisect.bisect_left(ct, t - tol - EPS), bisect.bisect_right(ct, t + tol + EPS)):
-            near.append((round(abs(ct[j] - t), 7), i, j))
-    pairs = []
-    for _, i, j in sorted(near):
-        k = bisect.bisect_left(pairs, (i, -1))
-        if (k == 0 or pairs[k - 1][1] < j) and (k == len(pairs) or (pairs[k][0] > i and pairs[k][1] > j)):
-            pairs.insert(k, (i, j))
-    return pairs
 
 
 # ------------------------------------------------------------------------------------------------- the measures
@@ -77,10 +63,6 @@ def f1(hits, n_ref, n_cand):
 
 def is_chord(o):
     return len(set(o['lanes'])) > 1
-
-
-def moves(a, b):
-    return int(np.sign(np.mean(sorted(set(b['lanes']))) - np.mean(sorted(set(a['lanes'])))))
 
 
 def hand(ro, co, pairs):
@@ -97,18 +79,6 @@ def hand(ro, co, pairs):
 
 def one_fret(co):
     return [{**o, 'lanes': [0]} for o in co]
-
-
-def heard(notes):
-    """Drum notes with the disco-flip sections as heard. scan-chart flags red and yellow notes there 'disco': the red is
-    the hi-hat and the yellow, tom or cymbal, is the snare. 'discoNoflip' notes are already as heard."""
-    out = []
-    for n in notes:
-        if 'disco' in n['flags'] and n['type'] in ('redDrum', 'yellowDrum'):
-            red = n['type'] == 'redDrum'
-            n = {**n, 'type': 'yellowDrum' if red else 'redDrum', 'flags': ['cymbal'] if red else []}
-        out.append(n)
-    return out
 
 
 def pads(ro, co, pairs):
@@ -180,16 +150,6 @@ def repeats(rm, cm):
     return {'kept': sum(there) / len(there) if there else None, 'human': len(there), 'extra': extra}
 
 
-def lag(rt, ct, pairs, raw_ms):
-    """raw_ms: what the offset's removal took off the candidate's times, less its lead-in."""
-    if not pairs:
-        return {'median_ms': None, 'slope_ms_per_min': None}
-    err = np.array([(ct[j] - rt[i]) * 1000 + raw_ms for i, j in pairs])
-    at = np.array([rt[i] / 60 for i, _ in pairs])
-    return {'median_ms': float(np.median(err)),
-            'slope_ms_per_min': float(np.polyfit(at, err, 1)[0]) if at[-1] > at[0] else None}
-
-
 def part_measures(rsc, csc, part, lag_ms=0.0, pad_s=0.0):
     """Every measure of one Expert part of two scans (score.py's scan()); None when the human has not charted it."""
     key = (part, 'expert')
@@ -207,13 +167,11 @@ def part_measures(rsc, csc, part, lag_ms=0.0, pad_s=0.0):
     ro, co = S.onsets(rtr[key], rs, part), S.onsets(ctr[key], cs, part)
     inside = [o for o in co if span[0] - S.SPAN_MARGIN <= o['t'] <= span[1] + S.SPAN_MARGIN]
     marked = rsc.get('drumType') == 1
-    old = S.track_metrics(ro, inside, part, span, marked, csc.get('drumType') == 1)
-    out = {'missing': False, 'f1_50': old['onset_50ms']['f1'], 'n_ref': len(ro), 'n_cand': len(co),
+    old = S.track_metrics(ro, inside, part, span, marked, csc.get('drumType') == 1, tempo=(rsc, rs))
+    out = {'missing': False, 'f1_50': old['onset_50ms']['f1'], 'metronome_50': old['metronome']['onset_50ms']['f1'],
+           'n_ref': len(ro), 'n_cand': len(co),
            'n_cand_outside_ref': len(co) - len(inside)}
     rn, cn = rtr[key], ctr[key]
-    if part == 'drums':
-        rn, cn = heard(rn), heard(cn)
-        ro, co = S.onsets(rn, rs, part), S.onsets(cn, cs, part)
     rt, ct = [o['t'] for o in ro], [o['t'] for o in co]
     pairs = pair(rt, ct)
     out['n_pairs'] = len(pairs)
@@ -224,7 +182,7 @@ def part_measures(rsc, csc, part, lag_ms=0.0, pad_s=0.0):
         out['exact_lane'] = old['exact_lane_agreement']['value']
         out['hand'], out['floor'] = hand(ro, co, pairs), hand(ro, one_fret(co), pairs)['f1']
     out['repeats'] = repeats(measures(rsc, rn, part, rs), measures(csc, cn, part, cs))
-    out['lag'] = lag(rt, ct, pairs, lag_ms - 1000 * pad_s)
+    out['lag'] = lag(rt, ct, pairs, lag_ms - 1000 * pad_s)       # the audio's offset back on, the lead-in off
     return out
 
 
@@ -252,7 +210,7 @@ def line(part, m):
         return '%s: the human has no Expert %s' % (part, part)
     if m['missing']:
         return '%s: MISSING in the candidate, scored 0' % part
-    bits = ['F1@50 %.3f' % m['f1_50']]
+    bits = ['F1@50 %.3f (metronome %.3f)' % (m['f1_50'], m['metronome_50'])]
     if part == 'drums':
         bits.append('pads %s' % shown(m['pads']['f1']))
         bits += ['%s kept %s (%d)' % (k, shown(v['kept'], '%.2f'), v['n']) for k, v in m['cymbals'].items()]

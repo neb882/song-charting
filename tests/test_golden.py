@@ -3,6 +3,7 @@ work folders (with stand-ins for the build, the scan and the scorer). Synthetic 
 audio, reference charts or stems in the repository (the one WAV is a second of sine written into a test folder)."""
 import json
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -210,6 +211,130 @@ def test_pooled_f1_is_over_every_songs_onsets(tmp_path):
     assert code == 0  # the F1 moved, the hashes did not
 
 
+def test_a_part_that_got_worse_exits_1_though_it_was_expected_to_change(tmp_path, capsys):
+    """Half the guitar's notes gone: every hash that moved was expected, and the F1 went from 0.80 to 0.53."""
+    old = summary({"a": entry(), "b": entry()})
+    half = summary({k: entry(f1=(40, 100, 50)) for k in "ab"})
+    code, md, js = diff(tmp_path, old, half, "guitar")
+    assert code == 1 and js["exit"] == 1 and js["unexpected"] == []
+    assert js["worse"] == ["guitar expert pooled F1@50 0.8000 -> 0.5333"] and js["accept_drop"] == {}
+    assert "**WORSE: guitar expert pooled F1@50 0.8000 -> 0.5333.**" in md and "**No UNEXPECTED change.**" in md
+    printed = capsys.readouterr().out
+    assert "no UNEXPECTED change; WORSE: guitar expert pooled F1@50 0.8000 -> 0.5333; pooled F1@50: guitar" in printed
+    assert diff(tmp_path, old, half, "bass")[0] == 1            # named by --expect or not
+    assert diff(tmp_path, half, old, "guitar")[0] == 0          # better is no fault
+    assert diff(tmp_path, old, old, "none")[2]["worse"] == []
+
+
+@pytest.mark.parametrize("matched, code", [(1000, 0), (998, 0), (997, 1)])
+def test_worse_begins_past_two_thousandths(tmp_path, matched, code):
+    """0.002 is 2 of 1,000 notes on both sides."""
+    old, new = (summary({"a": entry(f1=(m, 1000, 1000))}) for m in (1000, matched))
+    assert diff(tmp_path, old, new, "guitar")[0] == code
+
+
+def test_a_part_a_song_lost_counts_as_nothing_matched(tmp_path):
+    """The songs that kept the part score as before; the pooled F1 has the lost one's 50 human notes in it."""
+    old = summary({"a": entry(), "b": entry()})
+    new = summary({"a": entry(), "b": entry(bass_hard=None)})
+    code, md, js = diff(tmp_path, old, new, "bass")
+    assert code == 1 and js["unexpected"] == [] and js["worse"] == ["bass hard pooled F1@50 0.7273 -> 0.5000"]
+    assert "| bass | hard | 2 | 0.7273 | 0.5000 | -0.2273 |" in md         # 2 x 40 / (100 + 60)
+
+
+def test_a_song_scored_in_one_run_only_is_unexpected(tmp_path, capsys):
+    """Its F1s are not compared, so a pass would say nothing of it: a reference folder without ref/ does it silently."""
+    old = summary({"a": entry(), "b": entry(), "t": entry(ref=False)})
+    new = summary({"a": entry(), "b": entry(ref=False), "t": entry(ref=False)})
+    for one, two, side in ((old, new, "old"), (new, old, "new")):
+        code, md, js = diff(tmp_path, one, two, "guitar,bass,drums")
+        said = f"scored against its human chart in the {side} run only: its F1s were not compared"
+        assert code == 1 and js["unexpected"] == [f"b: {said}"] and f"**UNEXPECTED: {said}.**" in md
+    assert "No F1 was compared" not in md + capsys.readouterr().out
+    none = summary({"a": entry(ref=False)})                     # scored in neither: nothing to flag, and it is said
+    code, md, js = diff(tmp_path, none, none, "none")
+    assert code == 0 and "**No F1 was compared: no song was scored against a human chart in both runs.**" in md
+    assert "; No F1 was compared: no song was scored" in capsys.readouterr().out
+
+
+def test_a_part_that_is_gone_is_named_though_no_human_charted_it(tmp_path, capsys):
+    """bass Expert has no F1 here: nothing is WORSE without it, so the console says that it is gone."""
+    old, new = summary({"a": entry(), "b": entry()}), summary({"a": entry(), "b": entry()})
+    del new["songs"]["b"]["parts"]["bass"]["expert"]
+    code, md, js = diff(tmp_path, old, new, "bass")
+    assert code == 0 and js["worse"] == [] and js["gone"] == ["b bass expert"]
+    assert "**Gone from the new run: b bass expert.**" in md
+    assert "no UNEXPECTED change; gone from the new run: b bass expert; pooled" in capsys.readouterr().out
+    assert diff(tmp_path, new, old, "bass")[2]["gone"] == [] and "one from the new run" not in capsys.readouterr().out
+
+
+def test_worse_holds_on_every_level_and_for_a_part_no_song_has_any_more(tmp_path):
+    def at(level, *songs):
+        return summary({k: {**entry(bass_hard=None), "scores": {"guitar": {level: {"f1_50": prf(*f1)}} if f1 else {}}}
+                        for k, f1 in zip("ab", songs)})
+    for level in G.LEVELS:
+        old = at(level, (80, 100, 100), (80, 100, 100))
+        code, _, js = diff(tmp_path, old, at(level, (40, 100, 50), (40, 100, 50)), "guitar")
+        assert code == 1 and js["worse"] == [f"guitar {level} pooled F1@50 0.8000 -> 0.5333"]
+        code, _, js = diff(tmp_path, old, at(level, None, None), "guitar")
+        assert code == 1 and js["worse"] == [f"guitar {level} pooled F1@50 0.8000 -> 0.0000"]
+
+
+def test_worse_beat_lines_are_worse(tmp_path):
+    old = summary({"a": entry()})
+    new = summary({"a": {**entry(), "beat_f1": prf(80, 100, 100)}})
+    code, _, js = diff(tmp_path, old, new, "guitar,bass,drums")
+    assert code == 1 and js["worse"] == ["beat F1 0.9000 -> 0.8000"]
+    code, _, js = diff(tmp_path, old, new, "guitar,bass,drums", "--accept-drop", "beat=0.1")
+    assert code == 0 and js["accept_drop"] == {"beat F1": 0.1}
+
+
+def test_a_meant_fall_is_let_through_up_to_its_size_and_written_down(tmp_path, capsys):
+    old, new = summary({"a": entry()}), summary({"a": entry(f1=(79, 100, 100))})
+    # a part's level goes before the whole part
+    for accept, code in (("guitar:expert=0.01", 0), ("guitar=0.01", 0), ("guitar:expert=0.009", 1),
+                         ("guitar:hard=0.5", 1), ("bass=0.5,beat=0.5", 1),
+                         ("guitar=0.5,guitar:expert=0.009", 1), ("guitar=0.009,guitar:expert=0.01", 0)):
+        got, md, js = diff(tmp_path, old, new, "guitar", "--accept-drop", accept)
+        assert got == code, accept
+    code, md, js = diff(tmp_path, old, new, "guitar", "--accept-drop", " Guitar:Expert=0.02 ")
+    assert js["accept_drop"] == {"guitar:expert": 0.02} and js["worse"] == []
+    assert js["accepted"] == ["guitar expert pooled F1@50 0.8000 -> 0.7900, up to 0.02 accepted"]
+    assert "let through by --accept-drop: guitar expert pooled F1@50 0.8000 -> 0.7900" in md
+    capsys.readouterr()
+    for bad in ("guitar", "guitar=", "guitar=0", "guitar=-0.1", "keys=0.1", "none=0.1", "", "guitar=2"):
+        assert diff(tmp_path, old, new, "guitar", "--accept-drop", bad)[0] == 2, bad
+
+
+def test_a_pass_says_what_the_change_did_to_the_pooled_f1(tmp_path, capsys):
+    old, new = summary({"a": entry()}), summary({"a": entry(f1=(81, 100, 100))})
+    assert diff(tmp_path, old, new, "guitar")[0] == 0
+    assert "no UNEXPECTED change; pooled F1@50: guitar expert 0.8000 -> 0.8100; report:" in capsys.readouterr().out
+
+
+def test_an_f1_that_moves_under_the_same_notes_is_the_scorers_doing(tmp_path, capsys):
+    old, new = summary({"a": entry()}), summary({"a": entry(f1=(81, 100, 100))})
+    code, md, js = diff(tmp_path, old, new, "none")
+    assert code == 0 and "| guitar | expert | unchanged (the same notes, another F1: the scorer or the" in md
+    assert [r["note"] for r in js["songs"][0]["rows"]].count(None) == 2 and not js["tools_differ"]
+    assert "rescore" not in capsys.readouterr().out
+    code, md, js = diff(tmp_path, old, {**new, "tools": {"scan_chart": "8.0.3"}}, "none")
+    assert js["tools_differ"] and "python -m eval.golden rescore OLD" in md
+    assert "scored by different tools" in capsys.readouterr().out
+
+
+def test_the_metronome_stands_beside_the_f1s(tmp_path):
+    def with_floor(m):
+        e = entry(f1=(80, 100, 100))
+        e["scores"]["guitar"]["expert"]["metronome_50"] = prf(m, 100, 100)
+        return e
+    s = summary({"a": with_floor(70), "b": with_floor(60)})
+    _, md, _ = diff(tmp_path, s, s, "none")
+    assert "| guitar | expert | 2 | 0.8000 | 0.8000 | +0.0000 | 0.6500 |" in md
+    assert "| guitar | expert | unchanged | 868 → 868 | 0.800 → 0.800 | 0.700 |" in md
+    assert "| bass | hard | 2 | 0.7273 | 0.7273 | +0.0000 | — |" in md     # a summary from before the metronome
+
+
 def test_song_level_changes_are_unexpected_whatever_is_expected(tmp_path):
     every = "guitar,bass,drums"
     base = summary({"a": entry(), "b": entry()})
@@ -319,6 +444,28 @@ def fake_scan(folder, env):
 def fake_score(song, folder, out_json, env):
     return {"tracks": {"guitar": {"expert": {"f1_50": prf(8, 10, 10), "f1_100": prf(9, 10, 10)}}},
             "beat_f1": prf(9, 10, 10), "lag_ms": 0.0}
+
+
+def test_score_takes_each_number_from_its_place_in_score_pys_result(tmp_path, monkeypatch):
+    """The real score(), with a score.py in whose result no two numbers are alike."""
+    def at(m):
+        return prf(m, 100, 100)
+    result = {"tracks": {f"guitar/{level}": {"onset_50ms": at(k + 1), "onset_100ms": at(k + 2), "metronome": {
+        "onset_50ms": {**at(k + 3), "grid": "8ths"}, "onset_100ms": {**at(k + 4), "grid": "16ths"}}}
+        for level, k in (("expert", 10), ("easy", 20))},
+        "tempo_map": {"beat_f1_70ms": at(31), "downbeat_f1_70ms": at(32)}, "alignment": {"lag_ms": 1.5}}
+    script = tmp_path / "score.py"
+    script.write_text("import json, sys\nargs = dict(zip(sys.argv[1::2], sys.argv[2::2]))\n"
+                      f"json.dump({{**{result!r}, 'warnings': [args]}}, open(args['--out'], 'w'))\n")
+    monkeypatch.setattr(G, "SCORE", script)
+    song = G.Song("song_a", tmp_path / "refs" / "song_a", "Song A", "Band", True)
+    got = G.score(song, tmp_path / "cand", tmp_path / "out.json")
+    assert got["tracks"] == {"guitar": {level: {
+        "f1_50": at(k + 1), "f1_100": at(k + 2), "metronome_50": at(k + 3), "metronome_100": at(k + 4)}
+        for level, k in (("expert", 10), ("easy", 20))}}
+    assert (got["beat_f1"], got["lag_ms"]) == (at(31), 1.5)
+    assert got["warnings"] == [{"--ref": str(song.folder), "--cand": str(tmp_path / "cand"),
+                                "--input": str(song.input), "--out": str(tmp_path / "out.json")}]
 
 
 @pytest.fixture
@@ -431,6 +578,32 @@ def test_run_refuses_an_output_in_use_or_inside_the_work_folder(tmp_path, refs):
         G.run(songs, context(tmp_path, refs, out="work/out"))
     with pytest.raises(G.Refused, match="not in the reference set"):
         G.reference_set(refs, ("nope",))
+
+
+def test_rescore_reads_the_charts_again_and_leaves_the_rest_of_the_run(tmp_path, refs):
+    summary, _ = G.run(G.reference_set(refs), context(tmp_path, refs))
+    out = tmp_path / "out"
+    file = out / "summary.json"
+    old = json.loads(file.read_text())
+    old["songs"]["song_a"].update(scores={}, beat_f1=None, parts={})
+    file.write_text(json.dumps({**old, "tools": {"score_sha256": "an older one"}}))
+    charts = {p: p.read_bytes() for p in out.glob("*/notes.chart")}
+    asked = []
+
+    def scorer(song, folder, out_json, env):
+        asked.append((song.id, song.folder, folder, out_json))
+        return fake_score(song, folder, out_json, env)
+    G.rescore(out, scanner=fake_scan, scorer=scorer, say=lambda line: None)
+    new = json.loads(file.read_text())
+    assert asked == [("song_a", refs / "song_a", out / "song_a", out / "scores" / "song_a.score.json")]
+    assert new["songs"] == summary["songs"] and new["tools"] == summary["tools"] and new["code"] == summary["code"]
+    assert new["run"].pop("rescored")["commit"] == G.checkout(G.ROOT)["commit"] and new["run"] == summary["run"]
+    assert len(charts) == 2 and all(p.read_bytes() == was for p, was in charts.items())
+    before = file.read_text()
+    shutil.rmtree(out / "song_a")
+    with pytest.raises(G.Refused, match="nothing was scored again: no .*song_a"):
+        G.rescore(out, scanner=fake_scan, scorer=scorer, say=lambda line: None)
+    assert file.read_text() == before
 
 
 def test_checkout_names_the_commit_and_the_changed_files(tmp_path):
