@@ -488,11 +488,11 @@ def fake_package(tmp_path, monkeypatch):
         (root / rel).write_text(textwrap.dedent(text), encoding="utf-8")
     monkeypatch.syspath_prepend(str(root))
     for name in list(sys.modules):
-        if name.startswith(("allin1_infer", "omegaconf")):
+        if name.startswith(("allin1_infer", "omegaconf", "madmom_infer")):
             monkeypatch.delitem(sys.modules, name)
     yield root
     for name in list(sys.modules):
-        if name.startswith(("allin1_infer", "omegaconf")):
+        if name.startswith(("allin1_infer", "omegaconf", "madmom_infer")):
             del sys.modules[name]
 
 
@@ -537,6 +537,36 @@ def test_the_runner_on_a_fake_package(tmp_path, fake_package):
     with pytest.raises(torch.cuda.OutOfMemoryError, match="CUDA out of memory"):
         R.run(tmp_path / "job.json", io.BytesIO(stems.astype("<i2").tobytes()))
     assert not (tmp_path / "result.json").exists() and allinone.rows == [[1, 2, 3, 4]]   # no model ran after it
+
+
+@pytest.mark.parametrize("version, decoder", [("0.2.0", "songcharter"), ("0.2.1", "madmom-infer 0.2.1")])
+def test_a_run_decodes_with_the_decoder_it_names(tmp_path, fake_package, version, decoder):
+    """run() has its own decoder in place when allin1 decodes, not only in the name it reports: the caller's memory
+    check trusts that name. No probe goes first: in this process it would have replaced the decoder already."""
+    torch = pytest.importorskip("torch")
+    from songcharter.engines import allin1_runner as R
+    ml = fake_package / "madmom_infer" / "ml"
+    ml.mkdir(parents=True)
+    (ml.parent / "__init__.py").write_text(f"__version__ = {version!r}\n", encoding="utf-8")
+    (ml / "__init__.py").write_text("", encoding="utf-8")
+    (ml / "hmm.py").write_text("def own(self, observations):\n    pass\n\n\nclass HiddenMarkovModel:\n"
+                               "    viterbi = own\n", encoding="utf-8")
+    # allin1's decoding, noting the decoder its library has at that moment
+    with open(fake_package / "allin1_infer" / "postprocessing.py", "a", encoding="utf-8") as f:
+        f.write("\nfrom madmom_infer.ml.hmm import HiddenMarkovModel\ndecoded_with = []\n"
+                "plain = postprocess_metrical_structure\n"
+                "def postprocess_metrical_structure(logits, cfg):\n"
+                "    decoded_with.append(HiddenMarkovModel.viterbi)\n    return plain(logits, cfg)\n")
+    torch.save({"config": {"fps": 100}, "state_dict": {}}, tmp_path / "fold.pth")
+    job = {"samples": 4410, "checkpoints": [str(tmp_path / "fold.pth")], "device": "cpu",
+           "out": str(tmp_path / "result.json")}
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    R.run(tmp_path / "job.json", io.BytesIO(bytes(2 * 4 * 4410)))
+    own = sys.modules["madmom_infer.ml.hmm"].own
+    assert sys.modules["allin1_infer.postprocessing"].decoded_with == [R.viterbi if decoder == R.DECODER else own]
+    R.probe(tmp_path / "probe.json")
+    for name in ("result.json", "probe.json"):
+        assert json.loads((tmp_path / name).read_text(encoding="utf-8"))["decoder"] == decoder
 
 
 @pytest.mark.skipif(sys.platform not in ("linux", "win32"), reason="the runner reports its peak on Linux and Windows")
@@ -920,20 +950,21 @@ def test_m8_03s_lines_and_the_longest_song_that_fits():
     assert round(S.longest_s(10.2 * 1024, "songcharter") / 60, 1) == 19.6
 
 
-def test_a_runner_ended_by_sigkill_is_named_as_most_likely_memory(tmp_path, weights, fallback, monkeypatch):
+@pytest.mark.parametrize("decoder, needs", [("songcharter", "0.4"), ("madmom-infer 0.2.1", "0.5"), (None, "0.5")])
+def test_a_runner_ended_by_sigkill_is_named_as_most_likely_memory(tmp_path, weights, fallback, monkeypatch, decoder,
+                                                                  needs):
+    """The need is by the memory line of the decoder the probe names; 10 s is long enough to tell the two apart."""
     monkeypatch.setattr(S, "MEMINFO", tmp_path / "none")   # no /proc/meminfo: nothing is left out before the run
-    mix, stems = song(2.0)
-    line = "allin1 was stopped, most likely for memory (a song of 0:02 needs about 0.4 GiB for it on the CPU)"
-    assert S.stopped_line(2.0, "songcharter") == line
-    assert "0:02 needs about 0.4 GiB" in S.stopped_line(2.0, None) and S.stopped_line(60.0, None) != (
-        S.stopped_line(60.0, "songcharter"))
-    r = find_sections(mix, stems, tmp_path / "out", Settings(python="py"), run=FakeAllin1(fail="kill"),
-                      download=weights)
+    mix, stems = song(10.0)
+    line = f"allin1 was stopped, most likely for memory (a song of 0:10 needs about {needs} GiB for it on the CPU)"
+    assert S.stopped_line(10.0, decoder) == line
+    r = find_sections(mix, stems, tmp_path / "out", Settings(python="py"),
+                      run=FakeAllin1(fail="kill", decoder=decoder), download=weights)
     assert r.backend == "librosa" and fallback == [[line]]
     with pytest.raises(Allin1Error, match=re.escape(line)):
         find_sections(mix, stems, tmp_path / "asked", Settings(backend="allin1", python="py"),
-                      run=FakeAllin1(fail="kill"), download=weights)
-    fake = FakeAllin1(cuda=True, fail="kill", fail_on="cuda")   # killed on CUDA: named, then run on the CPU
+                      run=FakeAllin1(fail="kill", decoder=decoder), download=weights)
+    fake = FakeAllin1(cuda=True, fail="kill", fail_on="cuda", decoder=decoder)   # named, then run on the CPU
     r = find_sections(mix, stems, tmp_path / "cuda", Settings(python="py"), run=fake, download=weights)
     assert [j["device"] for j in fake.jobs] == ["cuda", "cpu"] and r.backend == "allin1"
     assert r.info["allin1"]["fallback"] == f"the CUDA run failed ({line}); analysed on the CPU"
