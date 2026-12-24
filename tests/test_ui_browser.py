@@ -746,11 +746,11 @@ DRUMS = ["Wrong drum or cymbal", "Missing notes", "Extra notes", "The pattern ch
 
 def test_a_spot_says_which_instrument(page):
     """A chart of three instruments: the form asks which, says so when none is chosen, offers the drums their own
-    reasons and no chords, and lists the spot with its instrument; a reason that goes with the change of instrument is
-    not sent; a rating saved keeps the instrument chosen, whatever the last spot's was; the next chart's form
-    starts with the last one chosen. A chart of one instrument asks nothing. An older songcharter's
-    spots read "Instrument not said" (breaks: the radios missing; a hidden reason still ticked; the old spot called the guitar's; the last spot's instrument taken over the
-    one chosen, which sends a drum complaint as the guitar's)."""
+    reasons and no chords, and lists the spot with its instrument; a reason that goes with the change of instrument
+    is not sent; a rating saved keeps the instrument chosen, whatever the last spot's was; the next chart's form
+    starts with the last one chosen. A chart of one instrument asks nothing. An older songcharter's spots read
+    "Instrument not said" (breaks: the radios missing; a hidden reason still ticked; the old spot called the
+    guitar's; the last spot's instrument taken over the one chosen, which sends a drum complaint as the guitar's)."""
     for name, parts, old in (("Three Kites", ("guitar", "bass", "drums"), [(8, ["too_many_chords"], None)]),
                              ("Two Kites", ("guitar", "drums"), ()), ("One Kite", ("drums",), [(5, ["great"], None)])):
         library(page, name, parts, old)
