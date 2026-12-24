@@ -15,7 +15,9 @@
 // differently" (the song again with the next seed: a version 2, 3, ... beside the first). The page keeps what he is
 // looking at (DESIGN.md 4.5): while a finished song is open, a song's end or the next one's start changes the card and
 // the list only and says so in one line at the foot of the window (`staying`); only his own press brings a screen to
-// the top (`goTo`). A song or a folder of them can be dropped anywhere on the page (`takeDrop`).
+// the top (`goTo`). A song or a folder of them can be dropped anywhere on the page (`takeDrop`). Two engines chart the
+// guitar and bass ("New" and "The one from 0.5", DESIGN.md 4.5): the form asks which (`engineRow`), and the page names
+// one only where a song has a chart by each (`engineNote`).
 "use strict";
 
 const HEADER = { "X-Songcharter": "1" };
@@ -50,6 +52,9 @@ const state = { status: null, upload: null, job: null, stages: {}, offset: 0, ti
   drafts: new Map(), listenAsk: 0, lookAsk: 0, polling: false, missed: 0, lost: false, serves: null,
   toldAt: 0, waits: null, folder: "" };   // `waits`: gone()'s line, `folder`: the Songs folder's box as filled in
 // the Listen control's names for the parts and levels the chart has (the results' `listen`)
+// the engines for guitar and bass (remembered.ENGINES and NAMES), as they read inside a line
+const NEW = "fretformer3", OLD = "fretformer2";
+const ENGINE_NAMES = { [NEW]: "New", [OLD]: "the one from 0.5" };
 const PART_NAMES = { guitar: "Guitar", bass: "Bass", drums: "Drums" };
 const LEVEL_NAMES = { expert: "Expert", hard: "Hard", medium: "Medium", easy: "Easy" };
 // the pictures' pickers: the option each sets (an image upload's id) and what its line says when none is chosen
@@ -151,7 +156,14 @@ async function api(method, path, body, signal) {
   return { status: r.status, data: data || {} };
 }
 
-function stageLabel(name) { return LABELS[name] || name; }
+// the new engine charts the guitar and the bass in one stage, which goes by "guitar"
+function stageLabel(name) {
+  const o = (state.job && state.job.options) || {};
+  if (name === "guitar" && o.engine === NEW && (o.instruments || []).includes("bass")) return "Guitar and bass";
+  return LABELS[name] || name;
+}
+
+function engineNote(engine) { return `guitar and bass: ${ENGINE_NAMES[engine] || engine}`; }
 
 function seconds(s) {
   s = Math.max(0, Math.round(s));
@@ -567,8 +579,7 @@ function minutes(est) {
 function fillChoice(choices, many) {
   const c = choices || {};
   const best = minutes(c.best), quick = minutes(c.quick);
-  $("choice").hidden = !c.gpu;
-  $("choice-cpu").hidden = !!c.gpu;
+  state.choices = { ...c, many: !!many };
   if (c.gpu) {
     const takes = (c.best && c.best.takes) || BEST_TAKES;
     // several songs: no minutes here (each song's own are in the list, and the whole queue's under it)
@@ -576,10 +587,35 @@ function fillChoice(choices, many) {
       `Quick chart (1 guitar take${quick ? `, ${quick}` : ""})`);
     text($("best-label"), many ? `Best charts (${takes} guitar takes): slower, and only sometimes better` :
       `Best chart (${takes} guitar takes${best ? `, ${best}` : ""}): slower, and only sometimes better`);
-  } else {
-    text($("choice-cpu"), "This PC charts the guitar on the CPU, so it makes 1 guitar take" +
-      (quick && !many ? `: ${quick} for this song.` : "."));
   }
+  const lost = c.no_new || "";   // why the new engine cannot be chosen on this PC, and what to do about it
+  text($("engine-lost"), lost).hidden = !lost;
+  $("engine-new").disabled = !!lost;
+  if (lost) for (const r of formFields("engine")) r.checked = r.value === OLD;
+  engineRow();
+}
+
+function engine() {
+  const on = formFields("engine").find((r) => r.checked);
+  return on ? on.value : OLD;
+}
+
+function hasTakes() { return ((state.choices || {}).takes_engines || [OLD]).includes(engine()); }
+
+// What goes with the engine chosen: Quick or Best and the "Guitar takes" box for one that has takes, else a line with
+// its time. With neither guitar nor bass ticked there is no engine to choose: its box is grey, and stays in its place,
+// so that nothing moves under the tick just pressed.
+function engineRow() {
+  const c = state.choices || {}, parts = formFields("instruments").filter((b) => b.checked).map((b) => b.value);
+  const takes = hasTakes(), quick = minutes(c.quick), fresh = minutes(c.new);
+  $("engine").disabled = !parts.includes("guitar") && !parts.includes("bass");
+  $("choice").hidden = !takes || !c.gpu;
+  $("choice-cpu").hidden = takes && !!c.gpu;
+  $("takes-label").hidden = !takes;
+  text($("choice-cpu"), !takes ? "New charts on the CPU" + (fresh && !c.many ?
+    `: ${fresh} for this song. That is a first estimate, corrected while the song charts.` : ".") :
+    "This PC charts the guitar on the CPU, so it makes 1 guitar take" +
+      (quick && !c.many ? `: ${quick} for this song.` : "."));
 }
 
 function chosen() {
@@ -603,13 +639,15 @@ function formFields(name) { return [...$("options").querySelectorAll(`[name=${na
 
 function setChoices(values) {
   for (const [name, v] of Object.entries(values)) {
-    for (const el of formFields(name).filter((x) => !x.disabled)) {   // Expert stays ticked
+    // Expert stays ticked; an engine that could not be chosen for the last song may be there now (fillChoice says)
+    for (const el of formFields(name).filter((x) => !x.disabled || x.type === "radio")) {
       if (el.type === "radio") el.checked = el.value === v;
       else if (el.type === "checkbox") el.checked = Array.isArray(v) ? v.includes(el.value) : v;
       else el.value = v;
     }
   }
   choose();
+  engineRow();
 }
 
 function sameChoices(values) {
@@ -817,7 +855,8 @@ function readOptions() {
     options.solos = f.solos.value;
   }
   const takes = f.takes.value.trim();
-  if (takes) options.takes = Number(takes);
+  if (takes && hasTakes()) options.takes = Number(takes);
+  if (!$("engine").disabled) options.engine = engine();
   options.device = f.device.value;
   options.preview = f.preview.checked;
   options.stems = f.stems.checked;           // per song, so the queue keeps them for a waiting one (M8-12)
@@ -904,6 +943,7 @@ function estimateText(est) {
   if (!est || !(est.low_min > 0) || !(est.high_min > 0)) return "";
   const length = est.seconds > 0 ? ` (${mmss(est.seconds)})` : "";
   const range = `Usually about ${est.low_min} to ${est.high_min} minutes for a song of this length${length}`;
+  if (est.new_parts) return `${range}, on the CPU. That is a first estimate, corrected while the song charts.`;
   if (!est.takes) return `${range}. That is an estimate.`;
   const where = est.device === "cuda" ? "the GPU" : "the CPU";
   return `${range}, with ${est.takes} guitar take${est.takes === 1 ? "" : "s"} on ${where}. That is an estimate: ` +
@@ -912,7 +952,8 @@ function estimateText(est) {
 
 // M8-04: how long is left once the guitar's first take is timed (the job's `remaining`: estimate.remaining on the
 // server, from when the second take started, or the guitar ended), counted down on the page's clock; the first
-// estimate stays above it, struck through
+// estimate stays above it, struck through. With the new engine, from the share of its work that is done (`share`),
+// from about a fifth of it on
 function roundMinutes(low, high) {   // estimate.round_minutes
   let lo = Math.max(1, Math.floor(low / 60));
   let hi = Math.ceil(high / 60);
@@ -927,6 +968,10 @@ function remainingText(rem, now) {
   const low = rem.low_s - gone, high = rem.high_s - gone;
   if (high <= 0) return "Nearly done, or taking longer than estimated.";
   const [lo, hi] = roundMinutes(Math.max(0, low), high);
+  if (rem.share != null) {
+    return `About ${lo} to ${hi} more minutes` + (rem.share < 1 ? ", from how fast it has gone so far." :
+      ": the notes are written.");
+  }
   return `About ${lo} to ${hi} more minutes` + (rem.takes_left > 0 ?
     ", from how long the first guitar take took." : ": the guitar is done.");
 }
@@ -953,6 +998,8 @@ async function askRemaining() {
     state.asking = false;
   }
 }
+
+function newParts() { return !!(state.job && state.job.estimate && state.job.estimate.new_parts); }
 
 function resetProgress(job) {
   state.stages = {};
@@ -1031,7 +1078,19 @@ function handle(ev) {
       text(row.detail, ev.detail);
       text(row.time, ev.cached ? `${seconds(ev.seconds)} (cached)` : seconds(ev.seconds));
       text(row.takes, "");
-      if (ev.stage === "guitar" && state.running) askRemaining();
+      if ((ev.stage === "guitar" || newParts()) && state.running) askRemaining();
+      break;
+    }
+    case "progress": {   // the new engine's: what it is doing, and how much of its stage is done
+      const row = stageRow(ev.stage), done = Math.floor(ev.share * 100);
+      if (row.ended || !(done >= 0)) break;
+      text(row.takes, `${ev.doing}: ${done} % done`);
+      progressTitle(`${stageLabel(ev.stage)}: ${done} %`);
+      const tenth = Math.floor(done / 10);
+      if (state.running && tenth >= 2 && tenth !== row.asked) {   // estimate.SHARE_FROM: nothing to say before
+        row.asked = tenth;
+        askRemaining();
+      }
       break;
     }
     case "take":
@@ -1569,9 +1628,12 @@ function smallButton(label, f, cls) {
 function queueRow(e) {
   const li = make("li", e.state);
   const name = make("span", "queue-name", (e.title || e.chart || e.name) + (e.version > 1 ? ` (version ${e.version})` : ""));
+  // the list has this song with both engines: which of the two this one is
+  const by = e.engine ? make("span", "chart-artist", `(${engineNote(e.engine)})`) : null;
   if (e.chart) name.title = e.chart;   // its folder's name
   li.append(name, " ");
   if (e.title && e.artist && e.artist !== "Unknown") li.append(make("span", "chart-artist", e.artist), " ");
+  if (by) li.append(by, " ");
   let word = STATE_WORDS[e.state] || e.state;
   if (e.state === "not_finished" && e.error) word += `: ${e.error}`;
   if (e.state === "waiting" && e.estimate && e.estimate.low_min > 0) {
@@ -1641,7 +1703,7 @@ function renderQueue() {
 // Try again (a cancelled song: Chart it again): a song that did not finish, charted again in the row it has, with the
 // options and pictures the server's list keeps. On its row and on its Done screen (`where`), each with its message
 // and, for a song that had lyrics (never kept), a panel that asks for them. "On the CPU" only after a failure that was
-// the GPU's (the entry's `gpu`). The parts stay the same elements while the song stays as it is.
+// the GPU's (the entry's `gpu`), and with the other engine where the new one could not (`other`). The parts stay the same elements while the song stays as it is.
 const RETRIED = new Set(["not_finished", "cancelled"]);
 
 function retryKey(e, where) { return `${where} ${JSON.stringify(e)}`; }
@@ -1658,6 +1720,10 @@ function retryParts(e, where) {
   if (e.gpu) {
     r.buttons.push(smallButton(`${words} on the CPU (slower)`, () => offerRetry(e, r, { device: "cpu" }),
       `retry-cpu plain${small}`));
+  }
+  if (e.other) {
+    r.buttons.push(smallButton(`Chart it with ${ENGINE_NAMES[e.other]}`, () => offerRetry(e, r, { engine: e.other }),
+      `retry-engine plain${small}`));
   }
   state.retries.set(key, r);
   return r;
@@ -1700,7 +1766,7 @@ function offerRetry(e, r, o) {
 }
 
 // one request at a time for a song (a double click makes one); the panel and the lyrics in it stay until the list has
-// taken the song. `o`: `device`, `lyrics`, `upload` (its file, dropped again), `msg` (where to say it: the row's own)
+// taken the song. `o`: `device`, `engine`, `lyrics`, `upload` (its file, dropped again), `msg` (where to say it: the row's own)
 async function retry(e, r, o) {
   if (r.busy) return;
   const msg = o.msg || r.msg, buttons = [...r.buttons, ...r.choices];
@@ -1709,7 +1775,7 @@ async function retry(e, r, o) {
   text(msg, "Adding it to the list…").hidden = false;
   try {
     const body = { entry: e.id };
-    for (const k of ["device", "lyrics", "upload"]) if (o[k]) body[k] = o[k];
+    for (const k of ["device", "engine", "lyrics", "upload"]) if (o[k]) body[k] = o[k];
     const a = await api("POST", "/api/queue/retry", body);
     if (a.status === 202) {
       state.retriedAt = Date.now();
@@ -2474,6 +2540,7 @@ function chartRow(c, versioned, was) {
   said.append(mark);
   li.append(" ", said);
   const facts = [versioned || c.version > 1 ? `version ${c.version || 1}` : "", chartDate(c.time)];
+  if (c.both && c.engine) facts.push(engineNote(c.engine));   // its song has a chart by each engine
   if (c.readable && c.audio) facts.push(AUDIO_WORDS[c.audio] || c.audio);
   if (c.stems) facts.push("stems saved");
   li.append(make("span", "chart-facts small", facts.filter(Boolean).join(" · ")));
@@ -2494,9 +2561,9 @@ function chartRow(c, versioned, was) {
   if (c.look) actions.append(smallButton("Look", () => look(c.id)));
   const extra = was && was.panel ? was.panel : make("div", "chart-again");
   extra.button = null;   // the row's "Chart it differently" now, which chartAgain disables (the second review's R1)
-  if (c.readable && c.guitar) {
+  if (c.readable && c.again && c.again.length) {
     const b = smallButton("Chart it differently", chartAction(msg, () => offerAgain(c.id, { name: c.name,
-      lyrics: !!c.lyrics, msg, button: b, panel: extra })));
+      own: c.engine, again: c.again, lyrics: !!c.lyrics, msg, button: b, panel: extra })));
     b.disabled = !!extra.busy;   // made while its chart's request is out
     extra.button = b;
     actions.append(b);
@@ -2751,7 +2818,25 @@ function renderFeedback(fb, clear) {
 // version 2, 3, ... beside the first (bass, drums and the sections stay: the seed changes only the guitar). A chart
 // made with pasted lyrics asks for them again first (songcharter never keeps them); a song file songcharter no longer
 // has (it keeps one 7 days) is asked for on the drop screen, with this chart's options kept.
+// Which engine this time, asked first where there is a choice (`again`, the ones this chart can be charted again with,
+// its own first), or where its own is not to be had; then the lyrics
+function offerEngine(ref, o) {
+  const next = (engine) => offerAgain(ref, { ...o, engine });
+  const row = make("p", "actions");
+  o.panel.choices = o.again.map((e, i) => smallButton(`${e === NEW ? "New" : "The one from 0.5"}` +
+    `${e === o.own ? " (as now)" : ""}`, () => next(e), i ? "" : "small-button"));
+  for (const b of o.panel.choices) row.append(b, " ");
+  const each = { [NEW]: "New charts the guitar and bass anew",
+    [OLD]: o.own === OLD ? "the one from 0.5 charts only the guitar another way" :
+      "the one from 0.5 charts them its own way" };
+  const said = [...o.again].sort((a) => (a === NEW ? -1 : 1)).map((e) => each[e]).join("; ");
+  o.panel.replaceChildren(make("p", "small", `Which one this time? ${said[0].toUpperCase()}${said.slice(1)}. The drums ` +
+    "and sections stay, and it is a new version beside this one."), row);
+  return null;
+}
+
 function offerAgain(ref, o) {
+  if (!o.engine && o.again && (o.again.length > 1 || o.again[0] !== o.own)) return offerEngine(ref, o);
   if (!o.lyrics) return chartAgain(ref, o);
   const area = make("textarea");
   area.rows = 6;
@@ -2782,6 +2867,7 @@ async function chartAgain(ref, o) {
     const body = {};
     if (o.lyrics) body.lyrics = o.lyrics;
     if (o.upload) body.upload = o.upload;
+    if (o.engine) body.engine = o.engine;
     const r = await api("POST", `/api/jobs/${encodeURIComponent(ref)}/again`, body);
     if (r.status === 202) {
       text(msg, r.data.state === "charting" ? `Version ${r.data.version} is charting now.` :
@@ -2810,6 +2896,7 @@ async function chartAgain(ref, o) {
 function askForFile(ref, o) {
   state.again = { ref, name: o.name, lyrics: o.lyrics || null };
   Object.defineProperty(state.again, "panel", { value: o.panel || null, enumerable: false });   // not in its JSON
+  Object.defineProperty(state.again, "engine", { value: o.engine || null, enumerable: false });
   Object.defineProperty(state.again, "retry", { value: o.retry || null, enumerable: false });
   text($("again-drop-text"), `To chart ${o.name} ${o.retry ? "again" : "differently"}, drop its song file again: ` +
     `songcharter keeps a song file for 7 days, and this ${o.retry ? "song" : "chart"}'s options are kept.`);
@@ -2828,18 +2915,20 @@ function againDropped(got) {
   const want = state.again;
   if (got.length > 1) { dropError(`Drop only the song file of ${want.name}.`); return; }
   if (want.retry) { want.retry(got[0].id); return; }
-  chartAgain(want.ref, { name: want.name, lyrics: want.lyrics, upload: got[0].id, msg: $("drop-error"),
+  chartAgain(want.ref, { name: want.name, lyrics: want.lyrics, engine: want.engine, upload: got[0].id, msg: $("drop-error"),
     panel: want.panel });
 }
 
 // the Done screen's part (M8-14): its version, "How did it play?" for a chart that passed, "Chart it differently"
-// for one with a guitar (the results' `library`)
+// for one that can be charted again (the results' `library`)
 function renderPlayed(res) {
   const lib = res.library;
   const box = $("played");
   box.replaceChildren();
   box.hidden = !lib;
-  const v = lib && lib.version > 1 ? `Version ${lib.version}: this song charted differently.` : "";
+  const by = lib && lib.both && lib.engine ? engineNote(lib.engine) : "";   // this song has a chart by each engine
+  const v = [lib && lib.version > 1 ? `Version ${lib.version}: this song charted differently.` : "",
+    by && `${by[0].toUpperCase()}${by.slice(1)}.`].filter(Boolean).join(" ");
   text($("done-version"), v).hidden = !v;
   if (!lib) return;
   state.feedbackDone = null;
@@ -2848,16 +2937,17 @@ function renderPlayed(res) {
     box.append(fold);
     if (state.drafts.has(lib.id)) fold.open = true;   // a spot he had begun to mark is there again
   }
-  if (lib.guitar) {
+  if (lib.again && lib.again.length) {
     const msg = make("p", "small again-msg");
     msg.hidden = true;
     const panel = make("div", "chart-again");
     const b = smallButton("Chart it differently", () => offerAgain(lib.id, { name: res.title || songName(res.folder),
-      lyrics: !!lib.lyrics, msg, button: b, panel }), "plain");
+      own: lib.engine, again: lib.again, lyrics: !!lib.lyrics, msg, button: b, panel }), "plain");
     const row = make("p", "actions");
     row.append(b);
-    box.append(row, make("p", "small", "Not as you like it? The guitar is charted again another way (the bass, drums " +
-      "and sections stay), as a new version beside this one."), panel, msg);
+    const what = lib.again.includes(NEW) ? "The guitar and bass are charted again another way (the drums and sections " +
+      "stay)" : "The guitar is charted again another way (the bass, drums and sections stay)";
+    box.append(row, make("p", "small", `Not as you like it? ${what}, as a new version beside this one.`), panel, msg);
   }
 }
 
@@ -2871,6 +2961,7 @@ async function start() {
   $("options").addEventListener("input", lastTime);
   $("to-defaults").addEventListener("click", toDefaults);
   for (const r of $("options").querySelectorAll("input[name=how]")) r.addEventListener("change", choose);
+  for (const name of ["engine", "instruments"]) for (const el of formFields(name)) el.addEventListener("change", engineRow);
   $("options").elements.takes.addEventListener("input", typedTakes);
   $("open-built").addEventListener("click", () => openFolder("built", $("built-msg")));
   $("open-earlier").addEventListener("click", () => openFolder("earlier", $("built-msg")));

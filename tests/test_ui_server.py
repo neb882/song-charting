@@ -221,8 +221,8 @@ def test_static_files_by_exact_name_only(served):
                  "/..\\server.py", "/../../../etc/passwd", "/app.js%00"):
         assert call(port, "GET", path)[0] == 404, path
     assert call(port, "GET", "//app.js")[2] == files["app.js"]   # http.server makes a leading // one /
-    # the page itself loads nothing from elsewhere and has no inline script or style
-    html = files["index.html"].decode()
+    # the page itself loads nothing from elsewhere (the credit's links apart) and has no inline script or style
+    html = files["index.html"].decode().replace('<a class="credit" href="https://github.com/dvar0/autochart"', "")
     assert "http" not in html.replace("http-equiv", "") and "<style" not in html and " style=" not in html
     assert "<script src=\"/app.js\" defer></script>" in html and html.count("<script") == 1
 
@@ -3154,7 +3154,7 @@ def test_the_ui_pass_page(tmp_path):
     assert out["rounding"] == [list(E.round_minutes(lo, hi)) for lo, hi in grid]   # the page's copy of the rounding
     assert out["big"] == "About 30 to 40 more minutes, from how long the first guitar take took."
     defaults = {"instruments": ["guitar", "bass", "drums"], "levels": ["expert"], "solos": "labels", "device": "auto",
-                "preview": True, "stems": False, "one_audio": False}   # M8-12: the stems off, the split audio on
+                "preview": True, "stems": False, "one_audio": False, "engine": "fretformer2"}   # M8-12: the stems off, the split audio on
     # the owner's decision of 2026-11-09: Quick (1 take) is the default, Best (4 takes) slower and only sometimes
     # better (break: Best checked first, or Quick sending --takes 1 and Best nothing, as before)
     assert out["gpu"] == {"choice": False, "cpu": True,
@@ -3354,7 +3354,8 @@ def test_best_or_quick_offered_on_the_gpu_with_each_ones_estimate(tmp_path, doct
     if gpu:
         assert c["best"]["takes"] == 4 and c["quick"]["high_s"] < c["best"]["low_s"] * 2
         assert (c["quick"]["low_min"], c["quick"]["high_min"]) == (2, 7)   # a 4-minute song: the guide's minutes
-    assert app.choices(None) == {"gpu": gpu, "best": None, "quick": None}
+    none = app.choices(None)
+    assert (none["gpu"], none["best"], none["quick"], none["new"]) == (gpu, None, None, None)
     quick = J.chart_command(Path("s.wav"), Path("out"), J.parse_options({}), None)
     best = J.chart_command(Path("s.wav"), Path("out"), J.parse_options({"takes": 4}), None)
     assert not any(a.startswith("--takes") for a in quick) and best == quick + ["--takes=4"]
