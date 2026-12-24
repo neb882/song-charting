@@ -1586,15 +1586,17 @@ def test_the_page_offers_the_stems_and_their_download(tmp_path):
 
 
 def test_clone_hero_through_the_api(finished, tmp_path, monkeypatch):
-    """No folder known; a missing one refused (400); one saved; install (200), again (409, ours), a replace (200, the
-    older chart in replaced/). The install route takes no path from the page."""
+    """No folder known; a missing one refused (400); one saved; install (200), again (200, `already`: nothing written),
+    another chart of the song (409, ours), a replace (200, the older chart in replaced/). The install route takes no
+    path from the page."""
     ctx = finished
     job = ctx.run()
     status, _, body = get(ctx, "/api/clonehero")
     assert status == 200 and json.loads(body) == {"folder": None, "windows_path": None, "source": "not found",
-                                                  "under_onedrive": None, "guess": None}
+                                                  "under_onedrive": None, "missing": None, "guess": None}
     status, answer = post(ctx, "/api/jobs/current/install", {"replace": False})
     assert status == 400 and "no Clone Hero Songs folder is known" in answer["error"]
+    assert answer["songs"] == "not found" and answer["missing"] is None
     songs = tmp_path / "Jörg's Söngs" / "Clone Hero" / "Songs"
     for value, why in (({"folder": str(songs)}, "does not exist"), ({"folder": 7}, "as text"), ({}, "as text"),
                        ({"folder": "Songs"}, "not a whole path")):
@@ -1609,10 +1611,14 @@ def test_clone_hero_through_the_api(finished, tmp_path, monkeypatch):
     status, answer = post(ctx, "/api/jobs/current/install", {"replace": False, "folder": str(elsewhere),
                                                               "path": str(elsewhere)})
     target = songs / job.out.name
-    assert status == 200 and answer == {"installed": str(target), "windows_path": None, "replaced": None, "note": None,
-                                        "version": 1}   # M8-14: the version installed
+    assert status == 200 and answer == {"installed": str(target), "windows_path": None, "already": False,
+                                        "replaced": None, "note": None, "version": 1}   # M8-14: the version installed
     assert sorted(p.name for p in target.iterdir()) == ["notes.chart", "report.json", "song.ini", "song.ogg"]
     assert list(elsewhere.iterdir()) == []
+    status, answer = post(ctx, "/api/jobs/current/install", {"replace": False})
+    assert status == 200 and answer["already"] is True and answer["installed"] == str(target)
+    with (job.out / "notes.chart").open("a") as f:   # another chart of the song
+        f.write("\n")
     status, answer = post(ctx, "/api/jobs/current/install", {"replace": False})
     assert status == 409 and answer["exists"] is True and answer["ours"] is True and answer["folder"] == str(target)
     status, answer = post(ctx, "/api/jobs/current/install", {"replace": True})
@@ -1628,8 +1634,11 @@ def test_clone_hero_through_the_api(finished, tmp_path, monkeypatch):
                                                               "windows_path": None})
     status, answer = post(ctx, "/api/open", {"what": "exports"})
     assert status == 200 and answer["path"] == str(ctx.home / "exports") and opened == []
-    for what in ("/etc", str(target), None, "replaced"):
+    for what in ("/etc", str(target), None, "replaced"):   # "replaced" needs the chart whose install it was
         assert post(ctx, "/api/open", {"what": what})[0] == 400, what
+    status, answer = post(ctx, "/api/open", {"what": "replaced", "job": "current"})
+    assert status == 200 and answer["path"] == str(replaced)
+    assert post(ctx, "/api/open", {"what": "replaced", "job": str(replaced)})[0] == 400
 
 
 def test_open_folder_in_wsl_runs_explorer_on_the_windows_path(finished, tmp_path, monkeypatch):
@@ -1815,6 +1824,8 @@ def test_a_blocked_replace_names_where_the_older_chart_is(finished, tmp_path, mo
             raise PermissionError(13, "Permission denied")
         os.rename(src, dst)
 
+    with (job.out / "notes.chart").open("a") as f:   # another chart of the song
+        f.write("\n")
     real = clonehero.install
     monkeypatch.setattr(clonehero, "install", lambda *a, **k: real(*a, rename=refused, sleep=lambda s: None, **k))
     status, answer = post(ctx, "/api/jobs/current/install", {"replace": True})
@@ -3071,6 +3082,18 @@ const out = {};
   ch({ folder: null, windows_path: null, source: "not found", guess: null });
   ctx.renderCloneHero(false);
   out.noGuess = { value: els["ch-form"].elements.folder.value, where: els["ch-where"].textContent };
+  // the folder he gave is not there today: asked, the box folded, and Try again; it holds the folder when he changes it
+  const chSays = () => ({ where: els["ch-where"].textContent, form: els["ch-form"].hidden, again: els["ch-again"].hidden,
+    change: els["ch-change"].hidden, install: els.install.hidden });
+  ch({ folder: null, windows_path: null, source: "saved folder missing", missing: "D:\\CH\\Songs", guess: "C:\\G" });
+  ctx.renderCloneHero(false);
+  out.missing = chSays();
+  ctx.renderCloneHero(true);
+  out.missingBox = { ...chSays(), value: els["ch-form"].elements.folder.value };
+  // he gave the folder around it
+  ch({ folder: "/mnt/d/CH/Songs", windows_path: "D:\\CH\\Songs", source: "saved", inner: true, guess: "C:\\G" });
+  ctx.renderCloneHero(false);
+  out.inner = chSays();
   ch({ folder: "/mnt/d/CH/Songs", windows_path: "D:\\CH\\Songs", source: "saved", guess: "C:\\G" });
   ctx.renderCloneHero(false);
   out.found = { form: els["ch-form"].hidden, where: els["ch-where"].textContent };
@@ -3162,6 +3185,14 @@ def test_the_ui_pass_page(tmp_path):
     assert "The box holds a guess" in out["guess"]["where"] and "no folder is there" in out["guess"]["where"]
     assert out["noGuess"] == {"value": "", "where": "songcharter did not find your Clone Hero Songs folder: give it "
                                                     "below."}
+    # breaks: Documents or the box taken for the missing folder; Install offered; the inner folder not said
+    away = "Your Songs folder D:\\CH\\Songs is not there: is its drive connected? Connect it, then press Try again, or "
+    assert out["missing"] == {"where": away + "give another folder.", "form": True, "again": False, "change": False,
+                              "install": True}
+    assert out["missingBox"] == {"where": away + "give another folder below.", "form": False, "again": True,
+                                 "change": True, "install": True, "value": "D:\\CH\\Songs"}
+    assert out["inner"] == {"where": "Into D:\\CH\\Songs, the Songs folder inside the one you gave", "form": True,
+                            "again": True, "change": False, "install": False}
     assert out["found"] == {"form": True, "where": "Into D:\\CH\\Songs"}
     assert out["editing"] == "D:\\CH\\Songs"
     html = S.static_files()["index.html"].decode()
@@ -3195,7 +3226,7 @@ def test_open_folder_built_opens_the_results_own_folder_only(finished, tmp_path,
     assert json.loads(get(ctx, "/api/jobs/current/results")[2])["windows_path"] == windows
     for what in (str(job.out), str(tmp_path), "../built", "Built", None, ["built"]):
         status, answer = post(ctx, "/api/open", {"what": what})
-        assert status == 400 and answer["error"] == "what is one of song, exports, built, earlier", what
+        assert status == 400 and answer["error"] == "what is one of song, exports, built, earlier, replaced", what
     assert opened == [windows]
     ctx.mode = "fail"
     job = ctx.run()
@@ -3774,7 +3805,7 @@ def test_the_page_queues_several_songs_and_follows_them_one_after_the_other(tmp_
     assert out["look"] == {"title": "Ready", "done": False, "shown": "j1", "again": "Back to the chart",
                            "running": True}
     assert out["installs"] == ["/api/jobs/j1/install", "/api/jobs/j1/install"]
-    assert out["installMsg"] == "Installed. In Clone Hero, open Settings > General and press Scan Songs."
+    assert out["installMsg"] == "Installed into /s. In Clone Hero, open Settings > General and press Scan Songs."
     assert out["back"] == {"done": True, "progress": False}
     assert out["end"]["title"] == "1 ready, 1 did not finish - songcharter" and out["end"]["released"] is True
     assert out["end"]["done"] is False and out["end"]["keep"] is True and out["end"]["actions"] is False

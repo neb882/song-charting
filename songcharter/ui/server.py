@@ -129,7 +129,9 @@ Nothing is downloaded or installed; charting never waits for it.
     otherwise: a Cancel confirmed after its song ended never reaches the next, M8-10's review S-S1). POST
     /api/open {"what": "built", "job"} opens that job's folder.
   * **Your charts** (M8-13, DESIGN.md 4.5): GET /api/library: {"charts"}, every chart in <home>/library newest first
-    (jobs.library: {"id", "folder", "name", "artist", "time", "readable", "ok", "audio", "stems", "look"}). A chart's
+    (jobs.library: {"id", "folder", "name", "artist", "time", "readable", "ok", "audio", "stems", "look"}, and
+    `clone_hero`: "in" while the Songs folder holds it as it was installed, "changed" once it was edited there, else
+    null; a queue entry's `library` is its chart's id here). A chart's
     id (`<16 hex>:<its folder's name>`, jobs.LIBRARY_ID, percent-encoded in a URL) is a job id too: the routes by id
     take it (jobs.Charted, looked up among the library's folders, never made into a path), so the list's Install
     (/install, its 409 as for a job), Open (/api/open {"what": "built", "job": <its id>}), Download the stems
@@ -197,22 +199,32 @@ reads that event (the release gate's finding: the Done screen once hid "Install 
     chart); 400 when the run saved none or they are not there any more. A stems zip is about 190 MB for 4 minutes,
     so it is deleted once its GET has sent it, and a new one deletes any other stems zip left there (a download never
     fetched): exports/ never keeps more than the one being fetched (M8-12's review).
-  * GET /api/clonehero: clonehero.describe ({"folder", "windows_path", "source", "under_onedrive", "guess"}), with
-    `guess` (<Documents>\\Clone Hero\\Songs, Windows' form) always given, not only when no folder is found (M8-04).
+  * GET /api/clonehero: clonehero.describe ({"folder", "windows_path", "source", "under_onedrive", "missing",
+    "guess"}), with `guess` (<Documents>\\Clone Hero\\Songs, Windows' form) always given, not only when no folder is
+    found (M8-04); `missing`: the folder he gave, when it is not there today (then `folder` is null: Documents is no
+    stand-in for it).
     POST /api/clonehero {"folder"}: clonehero.set_songs_folder (400 with why when it does not exist or cannot be
-    written), then the same answer.
-  * POST /api/jobs/current/install {"replace"}: clonehero.install of the chart into the Songs folder (no path comes
-    from the page): 200 {"installed", "windows_path", "replaced", "note"}; 400 with no chart or no Songs folder;
-    409 {"exists", "ours", "folder", "windows_path", "version", "installed_version"} when that folder is there (a
-    replace of one songcharter did not make is refused the same way; `version`: this chart's, `installed_version`: the
-    one in Clone Hero, from its report.json, or null when it is not ours: the versions of a song install into the same
-    folder, M8-14); 403 {"blocked", "why", "zip_url", "under_onedrive", "older"}, after making the
-    zip, when Windows did not let it finish (`older`: where the older chart stays when it could not be put back,
-    also named in `why`). One install at a time.
-  * POST /api/open {"what": "song" | "exports" | "built" | "earlier"}: explorer.exe (wsl.open_url with its Windows
-    path) on the last installed song's folder, the exports folder, the current result's folder (M8-04: "Open folder"
-    before an install, and for a build that failed its check, which is for a look), or the chart it replaced, only
-    those four: no path is read from the request; {"opened", "path", "windows_path"}.
+    written), then the same answer with `inner`: whether the Songs folder inside the one given is the one used.
+  * POST /api/jobs/current/install {"replace"?, "keep_both"?, "edited"?}: clonehero.install of the chart into the
+    Songs folder (no path comes from the page). One install at a time.
+    200 {"installed", "windows_path", "already", "replaced", "note"}: `already` when that very chart is there, and
+    nothing was written.
+    400 with no chart; with no Songs folder {"songs", "missing"} too (`missing` as above, else null).
+    409 {"exists", "ours", "folder", "windows_path", "relation", "edited", "there", "version", "installed_version"}
+    when a folder of that name is there: `relation` "same" (this song file's earlier chart), "file" (another file of
+    the same song) or "other" (another song, `there` its {"title", "artist"}; `ours` false: another maker's folder),
+    and only the first two can be replaced; `edited` true when it was changed since songcharter put it there (null:
+    not known), and a replace of it needs `edited` in the request; `keep_both` puts this one beside it, as
+    "<name> (2)"; `version`: this chart's, `installed_version`: the one in Clone Hero, from its report.json, or null
+    when it is not ours: the versions of a song install into the same folder (M8-14).
+    403 {"blocked", "why", "zip_url", "under_onedrive", "older"}, after making the zip (null without room for it),
+    when Windows did not let it finish (`older`: where the older chart stays when it could not be put back, also named
+    in `why`). 507 {"full", "why", "older"} when the Songs folder's drive is full: no zip.
+  * POST /api/open {"what": "song" | "exports" | "built" | "earlier" | "replaced"}: explorer.exe (wsl.open_url with
+    its Windows path) on the last installed song's folder, the exports folder, the current result's folder (M8-04:
+    "Open folder" before an install, and for a build that failed its check, which is for a look), the chart it
+    replaced, or the one the install of `job` took out of Clone Hero, only those five: no path is read from the
+    request; {"opened", "path", "windows_path"}.
   * GET /api/diagnostics: the diagnostics bundle (diagnostics.py) as a download, songcharter-diagnostics-<stamp>.zip.
   * POST /api/jobs/current/listen {"part", "level"} (M6-09): listen.cached renders that part and level of the
     result's chart (a gate that failed too: it is for a look) over the song, into the work folder's listen/ (a few
@@ -290,6 +302,9 @@ CHUNK = 1 << 20
 NO_ROOM = "C: (or WSL's disk) is full: free some space on C:, then try again"
 NO_WRITE = ("songcharter could not write to its folder ({why}): C: may be full. Free some space on C:, then close "
             "songcharter's window and start it again")
+# an install that found no room on the drive the Songs folder is on, which the page names above it
+SONGS_FULL = ("The drive with your Songs folder is full, so the chart is not in Clone Hero yet: free some space there, "
+              "then press Install again")
 DISK_FULL = "C: (or WSL's disk) is full: free some space on C:, then drop the song again"   # an upload's 507
 # a rating or spot that could not be saved (the gate advisor's 7: it showed "internal error: OSError ..." with a path)
 NOT_SAVED = {"full": "This was not saved: C: (or WSL's disk) is full. Free some space on C:, then try again.",
@@ -301,8 +316,9 @@ PREVIEW_NAME = re.compile(r"^(?:overview|page_\d{2,3})\.png$")   # preview.py's 
 # screen says "No preview: " and this
 LATER_CHART = "it went with a later chart of this song (Look at that one in Your charts)"
 PREVIEW_PAGE = re.compile(r"^page_\d{2,3}\.png$")
-OPEN = ("song", "exports", "built", "earlier")
-QUEUE_POSTS = ("/api/queue/pause", "/api/queue/carry-on", "/api/queue/clear", "/api/queue/remove")   # POST /api/open's only folders: no path comes from the page
+# POST /api/open's only folders: no path comes from the page
+OPEN = ("song", "exports", "built", "earlier", "replaced")
+QUEUE_POSTS = ("/api/queue/pause", "/api/queue/carry-on", "/api/queue/clear", "/api/queue/remove")
 # preview.render_pages' page_s, which pipeline's preview stage leaves at its default: the seconds of song a page shows
 PAGE_S = 60.0
 # a preview flag's text (preview.Flag's str): "<part>: <kind> <m:ss.s>-<m:ss.s> (<n> measures)"
@@ -430,6 +446,7 @@ class App:
         self._quick_lock = threading.Lock()
         self.install_lock = threading.Lock()   # one install (or Songs folder change) at a time
         self.installed: Path | None = None     # the song folder the last install put into Clone Hero's Songs
+        self.replaced: dict[str, Path] = {}    # by a job's or a chart's id: where its install put the older chart
         self._documents: tuple[Path | None] | None = None
         self._documents_lock = threading.Lock()
         self._updates = updates
@@ -604,11 +621,17 @@ class App:
 
     def library(self) -> dict:
         """GET /api/library (the module docstring): each chart with its rating and how many spots it has marked, for
-        the notes.chart in its folder now (feedback.as_now: a rating of an earlier chart there is not this one's)."""
+        the notes.chart in its folder now (feedback.as_now: a rating of an earlier chart there is not this one's), and
+        whether that notes.chart is in Clone Hero (clonehero.in_clone_hero)."""
         charts = library(self.home, self.work_root())
         folders = {chart_id(f): f for f in chart_folders(self.home)}
+        # Windows is asked for its Documents only once something was installed
+        songs = clonehero.songs_folder(self.home, self.documents)[0] if clonehero.installs(self.home) else None
+        there = clonehero.in_clone_hero(self.home, songs)
         for c in charts:
-            c.update(feedback.summary(feedback.read(self.home, c["id"], folders.get(c["id"]))))
+            folder = folders.get(c["id"])
+            c.update(feedback.summary(feedback.read(self.home, c["id"], folder)))
+            c["clone_hero"] = there(c["upload"], feedback.notes_id(folder)) if songs and folder else None
         return {"charts": charts}
 
     def next_seed(self, upload: str) -> int:
@@ -919,13 +942,18 @@ class Handler(BaseHTTPRequestHandler):
                     stems = self._stems(job)
                     for old in (app.home / clonehero.EXPORTS).glob("*" + STEMS_ZIP):
                         old.unlink(missing_ok=True)
-                out = clonehero.export_zip(self._built(job) if rest == "/export/zip" else stems, app.home)
+                try:
+                    out = clonehero.export_zip(self._built(job) if rest == "/export/zip" else stems, app.home)
+                except OSError as e:
+                    if e.errno not in clonehero.FULL_ERRNOS:
+                        raise
+                    raise Refused(507, NO_ROOM) from None
                 app.log(f"exported {out}")
                 return self._json(200, {"url": export_url(out.name), "name": out.name,
                                         "windows_path": clonehero.windows_path(out)})
             body = self._read_json()
             if rest == "/install":
-                return self._install(job, body.get("replace") is True)
+                return self._install(job, ref, *(body.get(k) is True for k in ("replace", "keep_both", "edited")))
             return self._listen(job, quote(ref, safe=""), body.get("part"), body.get("level"))
         if path == "/api/clonehero":
             folder = self._read_json().get("folder")
@@ -934,10 +962,11 @@ class Handler(BaseHTTPRequestHandler):
             with app.install_lock:
                 try:
                     saved = clonehero.set_songs_folder(app.home, folder)
+                    inner = saved != clonehero.to_linux_path(folder)
                 except InputError as e:
                     raise Refused(400, str(e)) from None
             app.log(f"the Clone Hero Songs folder is {saved}")
-            return self._json(200, app.clonehero())
+            return self._json(200, {**app.clonehero(), "inner": inner})
         if path == "/api/open":
             body = self._read_json()
             return self._open(body.get("what"), body.get("job"))
@@ -1331,32 +1360,51 @@ class Handler(BaseHTTPRequestHandler):
             app.log(f"diagnostics: {name} ({out.stat().st_size} bytes)")
             self._download(out, name)
 
-    def _install(self, job, replace: bool) -> None:
+    def _install(self, job, ref: str, replace: bool, keep_both: bool = False, edited: bool = False) -> None:
+        """POST /api/jobs/<id>/install (the module docstring)."""
         app = self.app
         song = self._built(job)
+        cid = chart_id(song)
         with app.install_lock:
             songs, source = clonehero.songs_folder(app.home, app.documents)
             if songs is None:
-                raise Refused(400, "no Clone Hero Songs folder is known: give it first")
+                gone = clonehero.saved_folder(app.home) if source == clonehero.SAVED_MISSING else None
+                gone = None if gone is None else clonehero.windows_path(gone) or str(gone)
+                return self._json(400, {"error": "no Clone Hero Songs folder is known: give it first" if gone is None
+                                        else f"your Songs folder {gone} is not there: is its drive connected?",
+                                        "songs": source, "missing": gone})
             try:
-                done = clonehero.install(song, songs, app.home, replace=replace)
+                done = clonehero.install(song, songs, app.home, replace=replace, keep_both=keep_both, edited=edited,
+                                         chart=cid if LIBRARY_ID.match(cid) else None)
             except clonehero.Exists as e:   # the versions of a song go to the same folder: which one is there (M8-14)
                 there = chart_seed(e.target, read_report(e.target)) + 1 if e.ours else None
                 return self._json(409, {"error": str(e), "exists": True, "ours": e.ours, "folder": str(e.target),
-                                        "windows_path": clonehero.windows_path(e.target),
+                                        "windows_path": clonehero.windows_path(e.target), "relation": e.relation,
+                                        "edited": e.edited, "there": song_named(e.target) if e.ours else None,
                                         "version": version_of(song), "installed_version": there})
             except clonehero.Blocked as e:
-                out = clonehero.export_zip(song, app.home)
-                app.log(f"install into {songs} blocked ({e.why}); the zip is {out}")
                 older = None if e.old is None else clonehero.windows_path(e.old) or str(e.old)
-                return self._json(403, {"error": e.why, "blocked": True, "why": e.why, "zip_url": export_url(out.name),
+                if e.full:   # a zip of it is no help, and Windows did nothing wrong
+                    app.log(f"install into {songs}: its drive is full ({e.why})")
+                    return self._json(507, {"error": SONGS_FULL, "full": True, "why": e.why, "older": older})
+                try:
+                    zipped = export_url(clonehero.export_zip(song, app.home).name)
+                except OSError as z:   # no room for it in songcharter's own folder: the page offers none
+                    zipped = None
+                    app.log(f"no zip of {song.name}: {z}")
+                app.log(f"install into {songs} blocked ({e.why})" + (f"; the zip is {zipped}" if zipped else ""))
+                return self._json(403, {"error": e.why, "blocked": True, "why": e.why, "zip_url": zipped,
                                         "under_onedrive": clonehero.under_onedrive(songs), "older": older})
             except InputError as e:
                 raise Refused(400, str(e)) from None
             app.installed = done.target
-        app.log(f"installed {done.target}" + (f"; the older chart went to {done.replaced}" if done.replaced else "")
+            if done.replaced is not None:
+                app.replaced[ref] = done.replaced   # by the id the page asked with
+        app.log((f"{done.target} is this chart already" if done.already else f"installed {done.target}")
+                + (f"; the older chart went to {done.replaced}" if done.replaced else "")
                 + (f"; {done.note}" if done.note else ""))
         return self._json(200, {"installed": str(done.target), "windows_path": clonehero.windows_path(done.target),
+                                "already": done.already,
                                 "replaced": None if done.replaced is None else str(done.replaced),
                                 "note": done.note, "version": version_of(song)})
 
@@ -1380,6 +1428,10 @@ class Handler(BaseHTTPRequestHandler):
             if not folder.is_dir():   # the song by its folder's name: the page shows no Linux path (M8-04)
                 name = folder.name[:-len(".failed")] if folder.name.endswith(".failed") else folder.name
                 raise Refused(400, f"{name}'s folder is not there any more: it was moved or deleted")
+        elif what == "replaced":   # where the install of that job or chart put the older one (App.replaced)
+            folder = app.replaced.get(ref) if isinstance(ref, str) else None
+            if folder is None or not folder.is_dir():
+                raise Refused(400, "no older chart was replaced from this page")
         elif what == "song":
             if app.installed is None or not app.installed.is_dir():
                 raise Refused(400, "no song was installed into Clone Hero from this page")

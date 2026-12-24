@@ -42,7 +42,9 @@ const state = { status: null, upload: null, job: null, stages: {}, offset: 0, ti
   images: { album_art: null, background: null }, sending: 0, version: null, update: null, later: false,
   listen: { parts: {}, job: null }, running: false, wake: null, remaining: null, asking: false,
   box: { items: [], at: 0 }, queue: null, queueKey: null, uploads: [], shown: null, note: "",
-  charts: null, chartsKey: null, chartsOwn: false, again: null, feedbackRows: new Map(), feedbackDone: null,
+  charts: null, chartsKey: null, chartsAsk: 0, chartsOwn: false, again: null, feedbackRows: new Map(),
+  feedbackDone: null,
+  queueRows: new Map(),   // by a listed song's id: its row's message, its "In Clone Hero" and its chart's id
   chartRows: new Map(), retries: new Map(), retold: null, retriedAt: 0,   // Try again's buttons, the line once it waits
   up: null, left: "", form: null, ready: null, said: null,   // the upload under way, the form's song, the foot's lines
   drafts: new Map(), listenAsk: 0, lookAsk: 0, polling: false, missed: 0, lost: false, serves: null,
@@ -1526,10 +1528,15 @@ function queueRow(e) {
   if (e.state === "waiting" && e.estimate && e.estimate.low_min > 0) {
     word += ` (usually about ${e.estimate.low_min} to ${e.estimate.high_min} minutes)`;
   }
-  li.append(make("span", "queue-state", word));
+  const said = make("span", "queue-state", word), mark = make("span", "in-game");
+  mark.hidden = true;   // markQueue says it
+  said.append(mark);
+  li.append(said);
   const actions = make("span", "queue-actions");
-  const msg = make("span", "queue-msg small");
-  msg.hidden = true;
+  const kept = state.queueRows.get(e.id);   // the row made before this one: what its Install said, or asks, stays
+  const msg = kept ? kept.msg : make("span", "queue-msg small");
+  if (!kept) msg.hidden = true;
+  state.queueRows.set(e.id, { msg, mark, library: e.library });
   if (e.state === "ready" && e.job) actions.append(smallButton("Install", () => installFrom(e, msg), "small-button"));
   const again = RETRIED.has(e.state) ? retryParts(e, "row") : null;
   if (again) actions.append(...again.buttons);
@@ -1553,6 +1560,7 @@ function renderQueue() {
     if (state.queueKey != null) refreshCharts();   // a song that ended is a chart in the library (M8-13)
     state.queueKey = key;
     const held = heldFocus();   // lyrics he is pasting for Try again: its panel goes into the row made again
+    for (const id of [...state.queueRows.keys()]) if (!list.some((e) => e.id === id)) state.queueRows.delete(id);
     for (const [k, r] of state.retries) if (!list.some((e) => retryKey(e, r.where) === k)) state.retries.delete(k);
     // the finished songs of earlier evenings, folded under this evening's
     const before = list.filter((e) => e.run !== q.run && FINISHED.has(e.state));
@@ -1560,6 +1568,7 @@ function renderQueue() {
     $("queue-earlier-list").replaceChildren(...before.map(queueRow));
     $("queue-earlier").hidden = !before.length;
     text($("queue-earlier-title"), `Earlier songs (${before.length})`);
+    markQueue();
     giveFocus(held);
   }
   const paused = q && q.paused;
@@ -1706,53 +1715,119 @@ async function clearList() {
   await queueAction("/api/queue/clear");
 }
 
-// Install from the list: the song's own chart by its job id; a song in Clone Hero already asks before replacing.
-// `e.look` false (a chart of the library without Look, M8-13): the messages do not send him to Look.
-async function installFrom(e, msg, replace) {
+// "In Clone Hero" (GET /api/library's `clone_hero`): the chart is in the Songs folder as songcharter put it there, or
+// was changed there since. On its row in Your charts, and on its song's row here, once the library is read
+function sayMark(mark, there) {
+  const word = there === "in" ? " · In Clone Hero" : there === "changed" ? " · In Clone Hero, changed by hand" : "";
+  text(mark, word).hidden = !word;
+}
+
+function markQueue() {
+  const there = new Map((state.charts || []).map((c) => [c.id, c.clone_hero]));
+  for (const row of state.queueRows.values()) sayMark(row.mark, row.library ? there.get(row.library) : null);
+}
+
+// Install from the list: the song's own chart by its job id. What it says, and asks, comes in the row (installSays).
+// `e.look` false (a chart of the library without Look, M8-13): the messages do not send him to Look. `e.go`: the row's
+// own way to call this again (chartAction's)
+async function installFrom(e, msg, how) {
   text(msg, "Installing…").hidden = false;
   try {
-    const r = await api("POST", `/api/jobs/${encodeURIComponent(e.job)}/install`, { replace: !!replace });
-    const d = r.data;
-    if (r.status === 200) {
-      text(msg, "Installed. In Clone Hero, open Settings > General and press Scan Songs.");
-    } else if (r.status === 409 && d.exists && d.ours) {
-      if (window.confirm(replaceQuestion(d, e.title || e.chart || e.name))) {
-        return installFrom(e, msg, true);
-      }
-      text(msg, "Not installed: the older chart stays.");
-    } else if (r.status === 400 && /Songs folder/.test(d.error || "")) {
-      text(msg, e.look === false ? "songcharter does not know your Clone Hero Songs folder yet: give it on the Done " +
-        "screen of the next song you chart, then Install here." :
-        "songcharter does not know your Clone Hero Songs folder yet: press Look, and give it there.");
-    } else if (r.status === 403 && e.look === false) {
-      text(msg, "Windows did not let songcharter finish writing into the Songs folder: try again in a moment, or save the zip and extract it there yourself. ");
-      if (d.zip_url) {
-        const a = make("a", null, "Save the zip");
-        a.href = d.zip_url;
-        a.download = "";
-        msg.append(a);
-      }
-    } else if (r.status === 403) {
-      text(msg, "Windows did not let songcharter finish writing into the Songs folder: press Look to try again, or to save the zip.");
-    } else {
-      text(msg, d.error || `It could not be installed (${r.status}).`);
-    }
+    const r = await api("POST", `/api/jobs/${encodeURIComponent(e.job)}/install`, { replace: false, ...how });
+    const says = installSays(r, e.title || e.chart || e.name, { job: e.job, small: true, look: e.look !== false,
+      go: e.go || ((again) => installFrom(e, msg, again)), leave: (line) => text(msg, line) });
+    text(msg, says.lines.join(" "));
+    if (says.buttons.length) msg.append(...says.buttons);
+    if (r.status === 200) await refreshCharts();
   } catch (x) {
     text(msg, "songcharter does not answer: is it still running?");
   }
-  return null;
+}
+
+// What an install's answer says and the buttons it offers, the same on the Done screen and on a row: {lines, buttons,
+// error}. `name`: the song's; `o`: `go(how)` installs again with his answer, `leave(line)` says he left it, `job` the
+// id it was asked for by, `small` a row's buttons, `look` whether the row has Look
+function installSays(r, name, o) {
+  const d = r.data || {}, lines = [], buttons = [];
+  const small = o.small ? " small-button" : "";
+  const button = (label, f, cls) => buttons.push(smallButton(label, f, `${cls || ""}${small}`.trim()));
+  const zip = () => {
+    const a = make("a", `button${small}`, "Save the zip");
+    a.href = d.zip_url;
+    a.download = "";
+    buttons.push(a);
+  };
+  const ask = (replaces, both) => {
+    if (replaces) button("Replace it", () => o.go({ replace: true, ...(d.edited ? { edited: true } : {}) }));
+    if (both) button("Keep both", () => o.go({ keep_both: true }));
+    button("Leave it", () => o.leave("Not installed: what is in Clone Hero stays as it is."), "plain");
+  };
+  const at = d.windows_path || d.installed || d.folder;
+  if (r.status === 200) {
+    lines.push(d.already ? `It is in Clone Hero already, in ${at}.` : `Installed into ${at}.`, d.already ?
+      "If the game does not list it, open Settings > General there and press Scan Songs." :
+      "In Clone Hero, open Settings > General and press Scan Songs.");
+    if (d.replaced) {   // it is on the Linux side, which he would not find
+      lines.push("songcharter kept the older chart.");
+      const said = make("span", "small");
+      button("Open the older chart", () => openFolder("replaced", said, o.job), "plain");
+      buttons.push(said);
+    }
+    if (d.note) lines.push(`(${d.note})`);
+  } else if (r.status === 409 && d.exists && d.ours && d.relation !== "other") {
+    lines.push(replaceQuestion(d, name, at));
+    ask(true, d.relation === "file");
+  } else if (r.status === 409 && d.exists && d.ours) {
+    const there = d.there && d.there.title ? `: ${byArtist(d.there.title, d.there.artist)}` : "";
+    lines.push(`Another song is in Clone Hero under the same folder name${there} (${at}). It stays: Keep both puts ` +
+      `${name} beside it.`);
+    ask(false, true);
+  } else if (r.status === 409 && d.exists) {
+    lines.push(`A folder named like ${name} is in Clone Hero already (${at}), and songcharter did not make it, so it ` +
+      "stays as it is. Keep both puts this chart beside it.");
+    ask(false, true);
+  } else if (r.status === 400 && d.songs && d.missing) {
+    lines.push(`Your Songs folder ${d.missing} is not there: is its drive connected? Connect it, then try again.`,
+      `To use another folder, ${o.look ? "press Look, and give it there" :
+        "give it on the Done screen of the next song you chart"}.`);
+    button("Try again", () => o.go());
+  } else if (r.status === 400 && d.songs) {
+    lines.push(o.look ? "songcharter does not know your Clone Hero Songs folder yet: press Look, and give it there." :
+      "songcharter does not know your Clone Hero Songs folder yet: give it on the Done screen of the next song you " +
+      "chart, then Install here.");
+  } else if (r.status === 403 && d.blocked) {
+    lines.push("Windows did not let songcharter finish writing into the Songs folder. Security software, or OneDrive " +
+      "syncing it, can do that.", d.zip_url ? "Try again in a moment, or save the zip and extract it there yourself." :
+      "Try again in a moment.");
+    if (d.under_onedrive) lines.push("Your Songs folder is inside OneDrive.");
+    button("Try again", () => o.go());
+    if (d.zip_url) zip();
+  } else {
+    lines.push(d.error || `It could not be installed (${r.status}).`);
+  }
+  if (r.status !== 200 && d.older) {
+    lines.push(`Your older chart is kept in ${d.older} for now: the next install moves it out of the Songs folder.`);
+  }
+  return { lines, buttons, error: r.status !== 200 && r.status !== 409 };
 }
 
 // The replace question (409, ours), naming the versions when the song has several (M8-14: they install into the same
-// folder, so one is in the game at a time); `where` the folder's Windows path, for the Done screen
+// folder, so one is in the game at a time), and saying when the chart there is of another song file, or was changed by
+// hand since (`edited`; null: songcharter cannot tell); `where` its folder's Windows path
 function replaceQuestion(d, name, where) {
   const at = where ? ` (${where})` : "";
   const v = d.version || 1, there = d.installed_version || 1;
-  if (v > 1 || there > 1) {
-    return v === there ? `Version ${v} of ${name} is in Clone Hero already${at}, from an earlier chart. Replace it?` :
-      `Version ${there} of ${name} is in Clone Hero now${at}. Replace it with version ${v}?`;
+  const hand = d.edited ? " That chart was changed by hand: if you replace it, those changes leave the game. " +
+    "songcharter keeps the changed chart." : d.edited === null ? " If you changed that chart by hand, your changes " +
+    "leave the game with it. songcharter keeps the older chart." : "";
+  if (d.relation === "file") {
+    return `A chart of ${name} from another song file is in Clone Hero${at}. Replace it, or keep both?${hand}`;
   }
-  return `${name} is in Clone Hero already${at}, from an earlier chart. Replace the older chart?`;
+  if (v > 1 || there > 1) {
+    return (v === there ? `Version ${v} of ${name} is in Clone Hero already${at}, from an earlier chart. Replace it?` :
+      `Version ${there} of ${name} is in Clone Hero now${at}. Replace it with version ${v}?`) + hand;
+  }
+  return `${name} is in Clone Hero already${at}, from an earlier chart. Replace the older chart?${hand}`;
 }
 
 // Look: a finished song's own Done screen (its result, preview and flags, Listen, the zip), by its job id
@@ -2040,22 +2115,19 @@ async function listenTo(from) {
   }
 }
 
-function installMessage(message, opts) {
-  opts = opts || {};
-  $("install-msg").hidden = !message;
-  text($("install-text"), message);
-  $("install-text").className = opts.error ? "error" : "";
-  $("replace").hidden = !opts.replace;
-  $("open-song").hidden = !opts.open;
+function installMessage(says) {
+  $("install-msg").hidden = !says;
+  text($("install-text"), says ? says.lines.join("\n") : "");
+  $("install-text").className = says && says.error ? "error" : "";
+  $("install-buttons").replaceChildren(...(says ? says.buttons : []));
+  $("open-song").hidden = !(says && says.open);
   text($("open-msg"), "").hidden = true;
-  const zip = $("blocked-zip");
-  zip.hidden = !opts.zip;
-  if (opts.zip) zip.href = opts.zip;
-  else zip.removeAttribute("href");
 }
 
+function installLine(line, error) { installMessage({ lines: [line], buttons: [], error }); }
+
 async function loadCloneHero() {
-  installMessage("");
+  installMessage(null);
   let r;
   try { r = await api("GET", "/api/clonehero"); } catch (e) { return; }
   state.ch = r.data;
@@ -2066,20 +2138,36 @@ function renderCloneHero(editing) {
   const ch = state.ch || {};
   const known = !!ch.folder;
   const form = $("ch-form");
-  form.hidden = known && !editing;
+  form.hidden = (known || !!ch.missing) && !editing;
   $("install").hidden = !known || editing;
-  $("ch-change").hidden = !known || editing;
+  $("ch-again").hidden = !ch.missing || editing;   // the folder he gave is not there today: Try again, or another
+  $("ch-change").hidden = !(known || ch.missing) || editing;
   text($("ch-error"), "").hidden = true;
+  text($("ch-still"), "").hidden = true;
   if (known) {
     const where = ch.windows_path || ch.folder;
-    text($("ch-where"), `Into ${where}` + (ch.source === "documents" ? " (found in your Documents)" : ""));
+    text($("ch-where"), `Into ${where}` + (ch.inner ? ", the Songs folder inside the one you gave" :
+      ch.source === "documents" ? " (found in your Documents)" : ""));
+  } else if (ch.missing) {
+    text($("ch-where"), `Your Songs folder ${ch.missing} is not there: is its drive connected? Connect it, then ` +
+      "press Try again" + (editing ? ", or give another folder below." : ", or give another folder."));
   } else if (ch.guess) {   // the field holds the guess: said so, as nothing is there (M8-04)
     text($("ch-where"), "songcharter did not find your Clone Hero Songs folder. The box holds a guess, where Clone " +
       "Hero usually keeps it, but no folder is there: change it to your Songs folder, then press Use this folder.");
   } else {
     text($("ch-where"), "songcharter did not find your Clone Hero Songs folder: give it below.");
   }
-  if (form.hidden === false) form.elements.folder.value = state.folder = ch.windows_path || ch.folder || ch.guess || "";
+  if (form.hidden) return;
+  form.elements.folder.value = state.folder = ch.windows_path || ch.folder || ch.missing || ch.guess || "";
+}
+
+// Try again, for a Songs folder that was not there: looked for once more, and said when it is still away
+async function lookAgain() {
+  const here = sameSong();
+  $("ch-again").disabled = true;
+  await loadCloneHero();
+  $("ch-again").disabled = false;
+  if (here() && state.ch && state.ch.missing) text($("ch-still"), "It is still not there.").hidden = false;
 }
 
 // asked when a button of the Done screen is pressed, and again at its answer: whether it still shows the same song
@@ -2108,38 +2196,25 @@ async function saveFolder(e) {
   }
 }
 
-async function install(replace) {
-  const here = sameSong();
-  installMessage("");
+async function install(how) {
+  const here = sameSong(), job = state.shown || "current";
+  installMessage(null);
   $("install").disabled = true;
-  $("replace").disabled = true;
   try {
-    const r = await api("POST", jobPath("/install"), { replace });
-    const d = r.data;
+    const r = await api("POST", jobPath("/install"), { replace: false, ...how });
+    if (r.status === 200) refreshCharts();   // the lists say "In Clone Hero"
     if (!here()) return;   // another song's screen by now: not its answer, nor its "Replace it"
-    if (r.status === 200) {
-      installMessage("Done. In Clone Hero, open Settings > General and press Scan Songs." + (d.note ? `\n(${d.note})` : ""),
-                     { open: true });
-    } else if (r.status === 409 && d.exists && d.ours) {
-      installMessage(replaceQuestion(d, "this song", d.windows_path || d.folder).replace(/^this/, "This"),
-                     { replace: true });
-    } else if (r.status === 409 && d.exists) {
-      installMessage(`A folder named like this song is in Clone Hero already (${d.windows_path || d.folder}), and songcharter did not make it, so it stays as it is. Rename or move it in Windows first, or save the zip.`,
-                     { error: true });
-    } else if (r.status === 403 && d.blocked) {
-      installMessage("Windows did not let songcharter finish writing into that folder. Security software, or OneDrive syncing it, can do that.\n" +
-                     "Try again in a moment, or save the zip and extract it there yourself." +
-                     (d.under_onedrive ? "\nYour Songs folder is inside OneDrive." : "") +
-                     (d.older ? `\nYour older chart is kept in ${d.older} for now: the next install moves it out of the Songs folder.` : ""),
-                     { error: true, zip: d.zip_url });
-    } else {
-      installMessage(d.error || `It could not be installed (${r.status}).`, { error: true });
+    if (r.status === 400 && r.data.songs) {   // the Songs folder went since the screen was opened: ask there
+      await loadCloneHero();
+      return;
     }
+    const says = installSays(r, "this song", { job, go: install, look: true, leave: installLine });
+    says.lines[0] = says.lines[0].replace(/^this/, "This");
+    installMessage({ ...says, open: r.status === 200 });
   } catch (x) {
-    if (here()) installMessage("songcharter does not answer: is it still running?", { error: true });
+    if (here()) installLine("songcharter does not answer: is it still running?", true);
   } finally {
     $("install").disabled = false;
-    $("replace").disabled = false;
   }
 }
 
@@ -2204,10 +2279,11 @@ async function exportZip() {
   }
 }
 
-// `job`: the chart's id (M8-13: a chart of Your charts); else the Done screen's own for "built"
+// `job`: the chart's id (M8-13: a chart of Your charts; for "replaced", the one whose install took it out of Clone
+// Hero); else the Done screen's own for "built"
 async function openFolder(what, where, job) {
   text(where, "").hidden = true;   // an earlier refusal goes once this one is asked
-  const id = what === "built" || what === "earlier" ? job || state.shown : null;
+  const id = what === "built" || what === "earlier" || what === "replaced" ? job || state.shown : null;
   try {
     const r = await api("POST", "/api/open", id ? { what, job: id } : { what });
     if (r.status === 200 && !r.data.opened) {
@@ -2231,9 +2307,10 @@ const CHARTS_OPEN = 6;   // a list this long or shorter is shown open; a longer 
 const AUDIO_WORDS = { one: "one audio file", split: "a sound file per instrument" };
 
 async function refreshCharts() {
+  const ask = ++state.chartsAsk;   // the last one asked is the one shown: an install and a look back may ask together
   let r;
   try { r = await api("GET", "/api/library"); } catch (e) { return; }
-  if (r.status === 200 && Array.isArray(r.data.charts)) setCharts(r.data.charts);
+  if (ask === state.chartsAsk && r.status === 200 && Array.isArray(r.data.charts)) setCharts(r.data.charts);
 }
 
 function setCharts(charts) {
@@ -2268,6 +2345,7 @@ function setCharts(charts) {
   }
   if (!state.chartsOwn) $("charts-fold").open = charts.length <= CHARTS_OPEN;   // until he opens or folds it himself
   state.charts = charts;
+  markQueue();
   const title = `Your charts (${charts.length})`;
   text($("charts-title"), title);
   text($("to-charts"), title);
@@ -2341,7 +2419,10 @@ function chartRow(c, versioned, was) {
   const li = make("li", c.readable ? (c.ok ? "ready" : "check_failed") : "unreadable");
   li.append(make("span", "queue-name", c.name));
   if (c.artist) li.append(" ", make("span", "chart-artist", c.artist));
-  li.append(" ", make("span", "queue-state", chartVerdict(c)));
+  const said = make("span", "queue-state", chartVerdict(c)), mark = make("span", "in-game");
+  sayMark(mark, c.clone_hero);
+  said.append(mark);
+  li.append(" ", said);
   const facts = [versioned || c.version > 1 ? `version ${c.version || 1}` : "", chartDate(c.time)];
   if (c.readable && c.audio) facts.push(AUDIO_WORDS[c.audio] || c.audio);
   if (c.stems) facts.push("stems saved");
@@ -2350,8 +2431,9 @@ function chartRow(c, versioned, was) {
   const msg = was && was.msg ? was.msg : make("span", "queue-msg small");
   if (!(was && was.msg)) msg.hidden = true;
   if (c.ok) {
-    actions.append(smallButton("Install", chartAction(msg, () => installFrom({ job: c.id, chart: c.name,
-                                                                                look: !!c.look }, msg)), "small-button"));
+    const e = { job: c.id, chart: c.name, look: !!c.look, go: (how) => go(how) };
+    const go = (how) => chartAction(msg, () => installFrom(e, msg, how))();
+    actions.append(smallButton("Install", () => go(), "small-button"));
   }
   actions.append(smallButton("Open", chartAction(msg, () => openFolder("built", msg, c.id))));
   if (c.stems) {
@@ -2719,8 +2801,8 @@ async function start() {
   $("note-close").addEventListener("click", () => noteLine(""));
   $("ch-form").addEventListener("submit", saveFolder);
   $("ch-change").addEventListener("click", () => renderCloneHero(true));
-  $("install").addEventListener("click", () => install(false));
-  $("replace").addEventListener("click", () => install(true));
+  $("ch-again").addEventListener("click", lookAgain);
+  $("install").addEventListener("click", () => install());
   $("zip").addEventListener("click", exportZip);
   $("stems-zip").addEventListener("click", () => exportStems());
   $("listen-part").addEventListener("change", listenLevels);
@@ -2739,6 +2821,7 @@ async function start() {
   $("charts-title").addEventListener("click", ownFold);
   $("again-drop-cancel").addEventListener("click", () => { endAgain(); dropError(""); });
   document.addEventListener("visibilitychange", visible);
+  window.addEventListener("focus", () => refreshCharts());   // back from Windows, where he may have deleted a chart
   show("drop-screen");
   let st;
   try {

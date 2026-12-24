@@ -426,7 +426,7 @@ def record_install(home: Path | str, target: Path, src: Path, chart: str | None)
     part = path.with_name(path.name + ".part")
     try:
         files = {p.name: file_sha256(p) for p in _chart_files(src)}
-        kept[str(target)] = {"chart": chart, "song": song_id(src) or (chart or "").partition(":")[0] or None,
+        kept[str(target)] = {"chart": chart, "song": (chart or "").partition(":")[0] or song_id(src),
                              "notes": files.get("notes.chart"), "stat": _stat(target), "files": files,
                              "time": round(time.time(), 1)}
         path.parent.mkdir(parents=True, exist_ok=True)
