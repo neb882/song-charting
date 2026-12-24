@@ -433,8 +433,8 @@ def test_the_form_offers_both_engines(web, monkeypatch, first):
     b.click('#choice input[value="best"]')
     tick(b, "engine", NEW)
     assert with_takes() == takes[NEW]
-    assert re.fullmatch(r"New charts on the CPU: about \d+ to \d+ minutes for this song\. That is a first estimate, "
-                        r"corrected while the song charts\.", b.text("#choice-cpu"))
+    assert re.fullmatch(r'"New" works on the CPU, not on the GPU: about \d+ to \d+ minutes for this song\. That is a first '
+                        r"estimate, corrected while the song charts\.", b.text("#choice-cpu"))
     tick(b, "engine", other)
     assert with_takes() == takes[other]
     b.click("#chart-top")
@@ -481,16 +481,17 @@ def test_without_its_files_new_cannot_be_ticked(web, monkeypatch, first):
 def test_the_drums_alone_leave_the_choice_grey_and_in_place(web):
     """The guitar and the bass unticked: the choice goes grey where it is, so nothing moves under the pointer, and the
     song goes without an engine; one of them ticked again, the choice is as it was (breaks: the form refused; the page
-    jumping as the box goes; the engine lost)."""
+    jumping as the box goes; "New" still said to take minutes; the engine lost)."""
     b = web.open()
     filled(web, "Glass Harbour")
     tick(b, "engine", NEW)
     at = "document.querySelector('#options input[name=instruments]').getBoundingClientRect().top + scrollY"
+    line = "document.getElementById('choice-cpu').checkVisibility({ visibilityProperty: true })"
     was = b.js(at)
     tick(b, "instruments", "guitar")
-    assert not b.js("document.getElementById('engine').disabled")   # the bass is still its own
+    assert not b.js("document.getElementById('engine').disabled") and b.js(line)   # the bass is still its own
     tick(b, "instruments", "bass")
-    assert b.js("document.getElementById('engine').disabled") and b.js(at) == was
+    assert b.js("document.getElementById('engine').disabled") and b.js(at) == was and not b.js(line)
     b.click("#chart-top")
     web.charting()
     options = sent(web, "Glass Harbour")
@@ -537,7 +538,9 @@ def test_a_song_the_new_engine_cannot_chart_goes_on_with_the_other(web):
     web.ended("Glass Harbour", "not_finished")
     button = "document.querySelector('#retry-row .retry-engine')"
     b.wait(button)
-    assert b.js(f"{button}.innerText") == "Chart it with the one from 0.5" and "found no beat in this song" in b.text("#done-text")
+    assert b.js("[...document.querySelectorAll('#retry-row button')].map((x) => [x.innerText, x.className])") == [
+        ["Chart it with the one from 0.5", "retry-engine"], ["Try again", "retry plain"]]   # the way on first
+    assert "found no beat in this song" in b.text("#done-text")
     web.not_ended("Glass Harbour")
     b.click("#retry-row .retry-engine")
     web.charting()

@@ -233,6 +233,7 @@ button.small-button, a.small-button { padding: 0.1rem 0.5rem; margin-top: 0; fon
 #lightbox-img { display: block; width: 100%; height: auto; background: #fff; border-radius: 4px; }
 footer { max-width: 52rem; margin: 0 auto; padding: 0.5rem 1.25rem 2rem; }
 [hidden] { display: none !important; }
+.place-kept { visibility: hidden; }   /* a line that is not true just now: its place stays, so nothing below it moves */
 
 /* the queue (M8-10): the Add songs strip under the stages, and the list under the progress screen */
 .drop.strip { padding: 0.5rem 0.75rem; margin-top: 0.75rem; }

@@ -611,8 +611,10 @@ function engineRow() {
   $("engine").disabled = !parts.includes("guitar") && !parts.includes("bass");
   $("choice").hidden = !takes || !c.gpu;
   $("choice-cpu").hidden = takes && !!c.gpu;
+  // the drums alone: the line about "New" is no longer true, and its place stays, so that nothing jumps
+  $("choice-cpu").classList.toggle("place-kept", !takes && $("engine").disabled);
   $("takes-label").hidden = !takes;
-  text($("choice-cpu"), !takes ? "New charts on the CPU" + (fresh && !c.many ?
+  text($("choice-cpu"), !takes ? `"New" works on the CPU${c.gpu ? ", not on the GPU" : ""}` + (fresh && !c.many ?
     `: ${fresh} for this song. That is a first estimate, corrected while the song charts.` : ".") :
     "This PC charts the guitar on the CPU, so it makes 1 guitar take" +
       (quick && !c.many ? `: ${quick} for this song.` : "."));
@@ -1703,7 +1705,8 @@ function renderQueue() {
 // Try again (a cancelled song: Chart it again): a song that did not finish, charted again in the row it has, with the
 // options and pictures the server's list keeps. On its row and on its Done screen (`where`), each with its message
 // and, for a song that had lyrics (never kept), a panel that asks for them. "On the CPU" only after a failure that was
-// the GPU's (the entry's `gpu`), and with the other engine where the new one could not (`other`). The parts stay the same elements while the song stays as it is.
+// the GPU's (the entry's `gpu`), and with the other engine where the new one could not (`other`): the way on that its
+// words name, so that button comes first. The parts stay the same elements while the song stays as it is.
 const RETRIED = new Set(["not_finished", "cancelled"]);
 
 function retryKey(e, where) { return `${where} ${JSON.stringify(e)}`; }
@@ -1716,14 +1719,14 @@ function retryParts(e, where) {
     panel: make("div", "chart-again") };
   r.msg.hidden = true;
   const words = e.state === "cancelled" ? "Chart it again" : "Try again", small = where === "row" ? " small-button" : "";
-  r.buttons = [smallButton(words, () => offerRetry(e, r, {}), `retry${small}`)];
+  r.buttons = [smallButton(words, () => offerRetry(e, r, {}), `retry${e.other ? " plain" : ""}${small}`)];
   if (e.gpu) {
     r.buttons.push(smallButton(`${words} on the CPU (slower)`, () => offerRetry(e, r, { device: "cpu" }),
       `retry-cpu plain${small}`));
   }
   if (e.other) {
-    r.buttons.push(smallButton(`Chart it with ${ENGINE_NAMES[e.other]}`, () => offerRetry(e, r, { engine: e.other }),
-      `retry-engine plain${small}`));
+    r.buttons.unshift(smallButton(`Chart it with ${ENGINE_NAMES[e.other]}`, () => offerRetry(e, r, { engine: e.other }),
+      `retry-engine${small}`));
   }
   state.retries.set(key, r);
   return r;
@@ -1788,7 +1791,7 @@ async function retry(e, r, o) {
       if (a.data.job) attach(true);
     } else if (a.status === 400 && a.data.drop && (adding() || state.up)) {   // what he is adding stays
       text(msg, `songcharter no longer has the song file of ${a.data.name || r.name} and will ask you for it. First ` +
-        `chart the song you are adding, then press ${r.buttons[0].textContent} on this one.`);
+        `chart the song you are adding, then press ${o.engine || !e.other ? r.buttons[0].textContent : r.buttons[1].textContent} on this one.`);
     } else if (a.status === 400 && a.data.drop) {
       text(msg, a.data.error);
       askForFile(e.id, { name: a.data.name || r.name, lyrics: o.lyrics,
