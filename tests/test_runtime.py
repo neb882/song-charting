@@ -764,7 +764,7 @@ def provider(server, monkeypatch):
     return libs
 
 
-def test_the_cuda_provider_comes_through_fetch_and_outlives_npm_ci(server, tmp_path, app, provider):
+def test_the_cuda_provider_comes_through_fetch_and_outlives_npm_ci(server, tmp_path, app, provider, monkeypatch):
     """Order 9: npm's own downloader neither resumed nor retried its 212 MB and said nothing when the line dropped. The
     package now comes through fetch (here over a line that drops), the two libraries out of it, checked, and it is
     deleted. They stay when npm ci empties node_modules: no second download."""
@@ -783,6 +783,7 @@ def test_the_cuda_provider_comes_through_fetch_and_outlives_npm_ci(server, tmp_p
     with pytest.raises(R.StepFailed, match="CUDA provider in node_modules is missing"):   # `check` links nothing
         R.step_provider(s)
     s.download = True
+    monkeypatch.setenv("SONGCHARTER_OFFLINE", "1")   # linking downloads nothing, so it is not refused
     R.step_provider(s)
     assert {p.name: p.read_bytes() for p in linked.iterdir()} == provider and len(server.requests) == 3
     (linked / "libonnxruntime_providers_cuda.so").unlink()   # replaced by another file: linked again

@@ -607,7 +607,8 @@ def step_provider(s: Setup) -> None:
         package.unlink(missing_ok=True)   # also one an install killed just here left
     for name, (sha, size) in PROVIDER.items():
         if not (_same_file(s.provider / name, linked / name) or file_ok(linked / name, sha, size)):
-            s.need("onnxruntime-node's CUDA provider in node_modules")
+            if not s.download:   # offline it is linked all the same: that downloads nothing
+                s.need("onnxruntime-node's CUDA provider in node_modules")
             _link(s.provider / name, linked / name)
 
 
