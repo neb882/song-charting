@@ -135,8 +135,12 @@
         "queue: the night's list outlives a bad file, a killed chart and a second start, and a song that did not finish has Try again; docs/reports/queue.md",
         "scorer-checks: the scorer, golden diff and CI's clip checked against known answers and planted faults; docs/reports/scorer-checks.md"
       ],
+<<<<<<< HEAD
       "baseline": "eval/baseline is the six songs' charts of f1b5934 read by today's scorer (2026-12-24); a kept golden run made earlier needs `python -m eval.golden rescore DIR` before a diff",
       "golden": "v0.5.1 against 729beaf, and against shuffle-swing with allin1-memory (sections rerun on both sides): the six references' notes.chart byte-identical"
+=======
+      "golden": "v0.5.1 against 729beaf, and against shuffle-swing with allin1-memory (sections rerun on both sides): the six references' notes.chart byte-identical; main with the queue (98a598c) against f1b5934, drums and sections charted fresh: byte-identical too"
+>>>>>>> origin/main
     }
   ],
   "golden": {
