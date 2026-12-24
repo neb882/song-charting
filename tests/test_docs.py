@@ -1,6 +1,7 @@
 """What a visitor and the player read first: README.md, docs/CHANGES.md, the guide's source, and the one sentence that
 says what the diagnostics zip holds. Whether the README's commands run is not checked here."""
 import re
+import tomllib
 from pathlib import Path
 
 from songcharter import cli, diagnostics
@@ -60,3 +61,14 @@ def test_changes_md_is_written_as_it_says():
         for line in lines:
             assert re.fullmatch(r"- [A-Z\"].{10,150}[.]", line), line
             assert not re.search(r"[`*_<>\[\]{}|]|https?:|curl|wget|\.py\b|\.sh\b", line), line
+
+
+def test_the_package_states_the_licence_of_every_module():
+    """The package's metadata (its licence expression) and the files agree: MIT, and what a module's first line says
+    instead. The expression is what tools read; the notice that explains it is installed with it."""
+    project = tomllib.loads(read("pyproject.toml"))["project"]
+    first = {p.name: p.open(encoding="utf-8").readline() for p in (ROOT / "songcharter").rglob("*.py")}
+    own = {n: line.split(":", 1)[1].strip() for n, line in first.items() if line.startswith("# SPDX-License-Identifier:")}
+    assert own == {"adtof.py": "CC-BY-NC-SA-4.0"}
+    assert set(project["license"].split(" AND ")) == {"MIT", *own.values()}
+    assert project["license-files"] == ["LICENSE", "packaging/NOTICE.txt"]

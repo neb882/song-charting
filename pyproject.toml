@@ -3,8 +3,8 @@ name = "songcharter"
 version = "0.5.1"
 description = "Make Clone Hero charts from audio"
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "MIT AND CC-BY-NC-SA-4.0"   # MIT, but for one file: engines/adtof.py (its first line, NOTICE.txt)
+license-files = ["LICENSE", "packaging/NOTICE.txt"]
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "numpy>=2.0",
