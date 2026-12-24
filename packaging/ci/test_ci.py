@@ -479,6 +479,7 @@ def test_a_push_of_docs_after_a_green_commit_takes_the_short_path(made_up):
     assert short and green[:7] in why and "docs/größe und mehr.md" in why
     made_up.commit(design="3")   # a second docs push: from the first one's green run, or from the code's
     assert scope(green)[0] and scope(green, made_up.git("rev-parse", "HEAD~1"))[0]
+    assert scope(green, made_up.git("rev-parse", "HEAD"))[0]   # passed on another branch: still a docs push here
 
 
 @pytest.mark.parametrize("name", ["code", "guide", "changes", "readme"])
