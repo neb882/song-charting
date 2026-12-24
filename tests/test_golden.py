@@ -223,6 +223,24 @@ def test_song_level_changes_are_unexpected_whatever_is_expected(tmp_path):
     assert code == 1 and js["unexpected"] == ["b: not compared: the build failed in both runs (exit 3)"]
 
 
+def test_a_new_kind_of_gate_issue_is_unexpected(tmp_path):
+    """A chart that warns passes the gate, so diff is where a new kind shows. More of a kind the old run had, and one
+    that went, are not flagged; an old summary that never recorded them is noted."""
+    def with_kinds(kinds):
+        return summary({"a": {**entry(), **({} if kinds is None else {"gate_kinds": kinds})}})
+
+    old = with_kinds({"warning:share": 1, "warning:ladder": 1})
+    code, md, js = diff(tmp_path, old, with_kinds({"warning:isDefaultBPM": 1, "warning:share": 3}), "guitar,bass,drums")
+    assert code == 1 and js["unexpected"] == ["a: the gate finds a new kind of issue: warning:isDefaultBPM"]
+    assert "**UNEXPECTED: the gate finds a new kind of issue: warning:isDefaultBPM.**" in md
+    assert diff(tmp_path, old, with_kinds({"warning:share": 3}), "none")[0] == 0
+    code, md, js = diff(tmp_path, with_kinds({}), with_kinds({"warning:share": 1}), "none")   # recorded: it had none
+    assert code == 1 and js["unexpected"] == ["a: the gate finds a new kind of issue: warning:share"]
+    assert "not compared" not in md
+    code, md, js = diff(tmp_path, with_kinds(None), old, "none")
+    assert code == 0 and "The old summary does not record the gate's kinds of issue: not compared." in md
+
+
 def test_a_delay_change_moves_every_part_and_a_new_part_is_a_change(tmp_path):
     old = summary({"a": entry()})
     code, md, js = diff(tmp_path, old, summary({"a": entry(delay=25)}), "bass")
@@ -287,6 +305,7 @@ class FakeChart:
         out.mkdir(parents=True)
         text = "".join((work / rel).read_text() for rel in self.FILES.values())
         (out / "notes.chart").write_text(text + ("all levels\n" if "--levels" in args else ""))
+        (out / "report.json").write_text(json.dumps({"gate": {"ok": True, "by_kind": {"warning:share": 2}}}))
         return 0
 
 
@@ -348,6 +367,7 @@ def test_run_makes_each_kept_folder_once_and_never_writes_into_it(tmp_path, refs
     assert first["songs"] == third["songs"] and third["options"]["rerun"] == ["bass"]
     assert list((work / G.RUNS).iterdir()) == []
     a = first["songs"]["song_a"]
+    assert a["gate_kinds"] == {"warning:share": 2}   # report.json's gate.by_kind
     assert a["exit"] == 0 and a["gate_ok"] and a["folder"] == "song_a" and a["scores"]["guitar"]["expert"]["f1_50"]
     assert a["parts"]["guitar"]["expert"]["onsets"] == 2 and "scores" not in first["songs"][G.TEST_SONG]
     on_disk = json.loads((tmp_path / "out" / "summary.json").read_text())

@@ -217,7 +217,7 @@ input file ──ffmpeg (bundled), gapless──► mix: 44.1 kHz stereo float32
 | `beatgrid.py` | The grid of §2.3: an internal Ellis-style DP tracker (`track_beats`, `TRACKER_MARGIN`) on local 20-s tempo periods (`local_periods`), a check for missed tempo changes (`stats["tempo_check"]`), an opt-in second stem for beats without drum evidence (`secondary=`, `onset_phase`) and a flag for uncertain downbeats (margin < 0.15). |
 | `importers.py` | `read_chart`, `read_mid`, `read_song`, `read_ini_modifiers`, following scan-chart's rules (HOPO thresholds and forcing, sustain cut-off, cymbal and tom markers, phrase overlaps); `hopo_forced` marks the notes the source forced. The parser-equivalence check passed, as a scratchpad script rather than a repo test: autochart 4, chartgen 4 and STRUM 12 tracks; worst onset difference 2.9·10⁻¹¹ ms; 0 flag, lane or sustain mismatches; sections and solos equal; STRUM's beats start at 0.0697 s with `time_offset=0.0697` [here, importer check]. |
 | `quantize.py` | Offset estimate per instrument; 1/16 plus 1/12 slots only, with a 1/32-grid source's odd 1/32s sent to the coarser slot (`odd_32nds`, §2.6); merge, separation and minimum spacing; per-difficulty chord limits; sustain rules (Easy floor 2 beats); HOPO policies (`source_hopo`, `forced_only`; §2.6 step 4); drums: one hit per pad per tick, a tom that collides with a cymbal moves to a free tom pad or is dropped; spans snapped and kept non-empty; taps kept. `QuantizeReport` counts the notes moved more than 25 ms (`moved_25ms`), information only. |
-| `reduce.py` | Nested Hard/Medium/Easy for 5-fret and drums; minimum gaps from time floors (no Standard/Dense preset); a thinning ladder; a below-Expert HOPO rule; Easy sustain floor 1.25 beats (2 for bass); star-power and solo coverage; `check_reductions` (5-fret Hard ≥ 0.90 of Expert onsets is an error). |
+| `reduce.py` | Nested Hard/Medium/Easy for 5-fret and drums; minimum gaps from time floors (no Standard/Dense preset); a thinning ladder; a below-Expert HOPO rule; Easy sustain floor 1.25 beats (2 for bass); star-power and solo coverage; `check_reductions` (5-fret Hard ≥ 0.90 of Expert onsets is a warning, §2.13, style notes). |
 | `starpower.py` | Star power, drum activation lanes (at section changes, in star-power gaps, then every 4 measures) and solos (on the "Solo" sections, or those of them a caller's test confirms, e.g. `stem_confirm`, or exactly the sections a person names; none unless asked), placed on Expert and fitted to every level (`fit_chart`); `check_phrases` (scan-chart's phrase checks, our rules, a `fillNoCrash` warning) (§2.10). |
 | `sections.py` | allin1 segments, or an imported chart's sections, on measure starts: merged, split and named (§2.5). |
 | `separate.py` | `separate`: one Demucs pass on the decoded array (htdemucs_6s by default, htdemucs_ft for M2), weights at a pinned Hugging Face revision with every file's SHA-256 checked, `random` and torch seeded right before the call; device auto takes CUDA only when a CUDA kernel runs (`cuda_works`: `is_available()` is also true on a GPU the torch build has no kernels for), else the CPU (reported); CUDA out of memory retried on the CPU (reported); a float32 WAV stem cache keyed by the samples and settings, a hit only when every stem its `info.json` lists is there and reads (§2.2). Optional dependency `songcharter[separate]`. |
@@ -245,7 +245,7 @@ input file ──ffmpeg (bundled), gapless──► mix: 44.1 kHz stereo float32
 | tempo-level HOPO exception | kept (§2.6 step 4): on the rigid grid, 11 of the 28 flips the quantizer writes on autochart's Expert fall inside its two half-tempo stretches, which hold 106 of its notes [here, quantizer check] | not as designed: assemble's default `hopo: "forced"` keeps only the states the source forced (§2.6 step 4); `timed.py`'s docstring is fixed | open: add the beat-period rule, or keep `forced` in its place; M2's HOPO κ decides |
 | chord limits | `quantize.py` applies the limits of whichever difficulty it receives; in the pipeline only Expert comes from a source, and the reducer builds the rest | same | none |
 | drum collisions | the cymbal stays; the tom moves to a free tom pad (yellow first), else it is dropped and counted (§2.9) | same | report the dropped count (M1) |
-| Hard threshold | error at 5-fret Hard ≥ 0.90 of Expert onsets (critique E3) | same | none |
+| Hard threshold | a warning at 5-fret Hard ≥ 0.90 of Expert onsets (critique E3; an error until 2026-12: §2.13, style notes) | same | none |
 | Easy sustain floor | 1.25 beats, 2 beats on bass (`reduce.py`) | `quantize.py` 2.0; `reduce.py` 1.25 / 2.0 | align `quantize.py` |
 | HOPOs below Expert | `reduce.py`'s rule (§2.11 step 9) | same | none |
 | lower-tier density | `reduce.py`'s time floors (§2.11 step 2) | same | none |
@@ -2236,10 +2236,11 @@ later than Expert.
     - each level differs from the one above.
 
     scan-chart's `difficultyNotReduced` only compares whole-track hashes, so it misses a Hard that is nearly Expert [here, critique]. Ratio checks therefore apply (§2.14, C11; `reduce.check_reductions` [code]):
-    - **error:** a 5-fret Hard (guitar or bass) at ≥ 0.90 of Expert's onsets (critique E3);
+    - **a warning** (`hardNotThinned`; an error until 2026-12, §2.13, style notes): a 5-fret Hard (guitar or bass) at
+      ≥ 0.90 of Expert's onsets (critique E3);
     - **warnings:** Hard outside 0.63–0.90, Medium outside 0.36–0.65, Easy outside 0.23–0.49.
 
-    Harmonix averages 0.75 / 0.47 / 0.28. Human guitar ladders run Easy 0.23–0.49, Medium 0.36–0.52, Hard 0.63–1.0; a human Hard can equal Expert (All the Small Things, 680 / 680), and whether that part is 8th-dominated is unverified [here, guitar audit]. Human bass ladders average 0.889 / 0.609 / 0.453 [here, drums/bass audit], so the human bass Hard sits just under the 0.90 error. An earlier draft's carve-out (fail only on 8th-dominated parts at ≥ 0.95) is dropped: no source supports it, and it was not checked against All the Small Things. Tuned in M2.
+    Harmonix averages 0.75 / 0.47 / 0.28. Human guitar ladders run Easy 0.23–0.49, Medium 0.36–0.52, Hard 0.63–1.0; a human Hard can equal Expert (All the Small Things, 680 / 680), and whether that part is 8th-dominated is unverified [here, guitar audit]. Human bass ladders average 0.889 / 0.609 / 0.453 [here, drums/bass audit], so the human bass Hard sits just under the 0.90 of `hardNotThinned`. An earlier draft's carve-out (fail only on 8th-dominated parts at ≥ 0.95) is dropped: no source supports it, and it was not checked against All the Small Things. Tuned in M2.
 
 **Drums:**
 1. **Collisions first** (§2.9).
@@ -2324,14 +2325,28 @@ later than Expert.
      the rule before M8-12. guitar.ogg, bass.ogg and drums.ogg are a build's own (replaced, not refused) only where
      its report.json's `audio_files` lists them, as a background is (M5-12): someone else's multitrack folder given
      as the output is refused.
-  2. scan-chart 8.0.3 (`node tools/scan-chart/scan.cjs <folder> --notes`): playable, and 0 chart issues except `noAlbumArt`.
+  2. scan-chart 8.0.3 (`node tools/scan-chart/scan.cjs <folder> --notes`): playable, and 0 issues except `noAlbumArt`
+     and the style notes (below).
   3. Self-check: scan-chart's parsed notes match what we wrote (count, ms ±1, HOPO/tap/cymbal flags).
   4. Encore rules: sustains ≥ 200 ms; sustain gaps ≥ 60 ms (target 85 ms); first note ≥ 2 s (`min_lead = 2.5 s` covers this and scan-chart's leading-silence check).
 - **Checked per track and difficulty:** `emptyStarPower`, `emptySoloSection`, and `noDrumActivationLanes` on every drum difficulty.
 - **As built** (`assemble.verify_folder`) [code]:
   - scan-chart 8.0.3 runs whenever node and `tools/scan-chart`'s `node_modules` are found. Every chart issue it
-    reports is an error, `isDefaultBPM` included. Where it reports the same (track, kind) as our own checks, ours is
+    reports is an error but the style notes. Where it reports the same (track, kind) as our own checks, ours is
     dropped; our stricter Encore issues stay. The self-check runs on scan-chart's parse and on our read-back.
+  - **Style notes only warn** (`reduce.STYLE_NOTES`, one table for `check_reductions`, `check_phrases`, `scan_rules` and
+    `scan_chart_issues`): `isDefaultBPM`, `noStarPower`, `noDrumActivationLanes`, `difficultyNotReduced`, `ladder` and
+    `hardNotThinned`. They break nothing in the game, and as errors they cost the person the whole song: one at a steady
+    120 BPM, one whose guitar holds a chord a measure, one with a sparse part and a lower level ticked [here, the audit
+    of v0.5.0, made-up songs through scan-chart]. A kind the table does not name stays an error, so one a new
+    scan-chart adds refuses the chart until it is looked at. A level whose notes cannot be thinned further is written
+    as it is, equal to the one above. One whose rules leave no note at all (three off-beat kicks on Medium and Easy) is
+    not in notes.chart: the song passes, and a line in report.json's `warnings` names the part and the level. The
+    summary repeats it, on the command line and on the page's Done screen under "What the build reported". Star power
+    falls back to measures with one onset on a guitar or bass part that would get no phrase and is long enough for
+    `noStarPower` (`place_star_power`); every other part's phrases are as before.
+    `golden diff` and `stress.py compare` flag a kind of issue the old run's gate did not find, warnings included, so a
+    developer still sees them.
   - Without node or `node_modules`, the gate warns `scanChartNotRun` and the Python re-implementation of scan-chart's
     rules (`scan_rules`) decides. `verify_folder(scan_chart=True)` makes that an error, but the CLI has no flag for
     it. §4.3 ships a pinned Node 22, so the friend's install runs the real scan-chart.
@@ -2445,7 +2460,7 @@ later than Expert.
 | C8 | phase offset | v1: no constant offset. Comparison: 14–18 ms. `beatgrid`: −22 ms. ADTOF: −1.5 to −6.8 ms against humans. | The offset belongs to the detector, and the numbers agree (guitar audit; `beatgrid` docstring). Keep −22 ms with `beatgrid`'s envelope, for drum stems only. Cross-check: median(beat − nearest ADTOF kick or snare) within +1.5 to +6.8 ms ± 5 ms (§5.6, task 2). Tonight `beatgrid` sat −3.0 to +3.0 ms from the human beats on three references, two of them in-sample [here, beatgrid run]. |
 | C9 | Demucs weight licence | Demucs README: "not clear", "likely" CC BY-NC. autochart's notices: MIT. | The most restrictive reading: non-commercial (comparison §7.3). |
 | C10 | HOPO and forced flags | v1: natural HOPOs only. Critique: keep the model's flags. `timed.py` carries the source's intent. | Keep the intent (critique G1), except where the source's tempo level was wrong (§2.6) [inference; 11 of autochart's 28 Expert flips fall in its half-tempo stretches, here, quantizer check]. Not in `quantize.py` yet. |
-| C11 | Hard reduction | Critique: Hard ≥ 0.9 of Expert is an M1 failure. Guitar audit: a human Hard can equal Expert. An earlier draft: fail only on 8th-dominated parts at ≥ 0.95 (no traceable source). | Thin by subdivision (critique E3; `reduce.py`'s ladder). Error at Hard ≥ 0.90 of Expert onsets on every 5-fret part (critique E3; `reduce.py`); warn outside 0.63–0.90; tune in M2. The check is on our reducer's output; the human 680 / 680 Hard shows that a human-like chart could still trip it. |
+| C11 | Hard reduction | Critique: Hard ≥ 0.9 of Expert is an M1 failure. Guitar audit: a human Hard can equal Expert. An earlier draft: fail only on 8th-dominated parts at ≥ 0.95 (no traceable source). | Thin by subdivision (critique E3; `reduce.py`'s ladder). Error at Hard ≥ 0.90 of Expert onsets on every 5-fret part (critique E3; `reduce.py`; a warning since 2026-12, §2.13); warn outside 0.63–0.90; tune in M2. The check is on our reducer's output; the human 680 / 680 Hard shows that a human-like chart could still trip it. |
 | C12 | sustain floor | v1: 0.5 beat. Critique: 0.75 beat. | max(200 ms, 0.75 beat) on Expert and Hard (critique E9). |
 | C13 | quality claims | v1: drums "good" at 0.844; Engine A κ 0.465. Critique: 0.813 held-out; Engine A unmeasured. | The critique's view. Keep the metrics apart: v1's pro-lane F (0.844 on excerpts, 0.813 held-out) is not `score.py`'s exact lane agreement (the whole pad set must match; cymbal flags ignored), on which ADTOF with `drummap2` gets 0.585 and STRUM 0.687 on whole songs [here, ADTOF test]. Engine A stays unmeasured until M2. |
 | C14 | stem-lag gate, pYIN time, determinism, FLAC cache, ffmpeg PATH | v1 vs critique | The critique's position on all five (E6, E10, G6, E12). The ADTOF test's lag-0 stems pass the new gate. Determinism also needs Demucs's random shift seeded (§2). |
@@ -2845,11 +2860,12 @@ v1's absolute targets, kept as information only:
 ### 3.4 Harness
 - **Exists** [code]:
   - `eval/scorer/score.py` (scan-chart parse through `eval/scorer/scan_notes.cjs`; onset P/R/F1 at ±50 and ±100 ms, density, chord/HOPO/tap/sustain shares, lane direction, exact lane agreement, drum per-pad F1, beat F1, scan-chart issues);
+  - `eval/scorer/feel.py`: hand and pad agreement, cymbals kept, repeats and raw lag, and the verdict between two engines (`eval/README.md`);
   - `eval/scorecard.py`; `eval/drive.sh`; `eval/gpu.sh` (check, start, status, results); `eval/build_refs.sh`; per-tool `setup.sh` and `run.sh` under `eval/tools/`;
   - `eval/golden.py`, the golden charts: songcharter's own charts of the reference set before and after a change (§3.6);
   - `eval/refs/` (`build_ref.py`, `offset_check.py`, `sng_unpack.py`, `strip_lyrics.py`).
 - **Fixes the harness still needs** (found with data in v1 or in this review; none is in the files yet [code]):
-  - un-flip Harmonix disco sections in both charts (19 % of Take Me Out's drums are disco-flagged; without the fix a correct chart scores class F 0.604);
+  - un-flip Harmonix disco sections in both charts (19 % of Take Me Out's drums are disco-flagged; without the fix a correct chart scores class F 0.604): `feel.py` does, `score.py`'s lane figures still do not;
   - drift-aware alignment (offset plus clock ratio), with weak alignments marked invalid;
   - F@25, global offset and grid phase;
   - scan-chart issues split into gate, note-level and feature gaps;
@@ -4104,7 +4120,7 @@ verification. "Contested" marks one that a verifier argued against; the fixer th
 - **Q19. Should bass get ladder targets of its own?** Bass uses the guitar targets (0.78 / 0.50 / 0.30); human bass
   ladders average 0.889 / 0.609 / 0.453 (§2.11). The verifiers' what-if with denser bass targets: bass F1 Hard 0.872 →
   0.891, Medium 0.840 → 0.898, Easy 0.779 → 0.821; the test song's bass does not change (0.836 / 0.565 / 0.355 either
-  way). A bass Hard must stay under the 0.90 `hardNotThinned` error, which 2 of the 4 human bass Hards reach. Also
+  way). A bass Hard must stay under the 0.90 of `hardNotThinned` (a warning since 2026-12, §2.13), which 2 of the 4 human bass Hards reach. Also
   open: should bass Medium drop chords, and should the 2-beat Easy bass sustain floor come down? **Recommendation:**
   bass targets of their own, with Hard kept under 0.90; tune in M2. **Decided: bass targets of their own** (the owner,
   2026-11-02; §2.11 step 3). Bass Medium chords and the Easy bass sustain floor stay open for M2.

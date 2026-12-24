@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-10",
+  "updated": "2026-12-23",
   "about": "The short state of the project. Read it first; DESIGN.md has the detail and the evidence. Update it when a milestone, a decision or a dead end lands.",
   "people": {
     "owner": "builds this; an RTX 5070 under WSL2 (eval/gpu.sh)",
@@ -114,6 +114,11 @@
         "the owner, 2026-11-09, on an advisor's review of the rules (\"I approve whatever you think is best\"; the orchestrator's choices): bars with one primary measure that sees the aim and a non-inferior F1@50, the worst song looked at, not a veto, inconclusive apart from refuted, a held-out set of 6-8 songs; friend releases only after he has played the last; determinism as reproducibility with the recorded configuration (the seed is configuration; \"Chart it differently\" in M8-14); lighter builders (targeted tests, CI on every branch, the reviewer alone breaks tests, a builder-effort trial); the advisor at plans and before a measurement closes anything; no \"use up the week\"; prepared for the owner to switch on: an eval WSL distro on his PC, merges through pull requests with CI required and branches deleted on merge; the app may keep pasted lyrics in its state folder until the song is charted; kept: private eval titles, no model names, nothing copyrighted committed (docs/PIPELINE.md, CLAUDE.md, process-v2)"
       ],
       "left_for_owner": "in order: (1) at v0.4.0's GPU check, the sections stage's memory figures from his charts' pipeline.json (numbers only), his WSL memory setting, and whether the friend's PC has 16 or 32 GB of RAM (5 minutes); (2) after v0.4.0 is published, M8-01's GPU takes of the three sets and the zip (about 30 minutes of his time, 2.5-8.5 hours of GPU unattended); (3) optional, after M8-02 part D, the thinning spike (2.5 hours of GPU, +1 hour for the references if an arm wins; recommended only if the GPU's fast windows are thin); (4) only if M8-02 raises them, the 4-take default (if 4 GPU takes beat one by under +0.005; recommended keep 4 unless the splice is no better than one take) and a veto on a device-scoped rule; (5) v0.5.0's gate: his GPU check (about 1.5 hours), the play test, approval and the release"
+    },
+    {
+      "id": "v0.5.1",
+      "status": "published 2026-12-24 01:16 UTC (pre-release, tag at 0e88225)",
+      "done": "One fix: scan-chart 8.0.3, since a git dependency of 8.0.1 was deleted by its owner and every new install of v0.1.0 to v0.5.0 stopped at the checker's step. The three assets are byte-identical to the build tested before the release. A weekly install canary (.github/workflows/install-canary.yml) installs the newest release as the friend does and charts a clip. Its first run on v0.5.1 passed 2026-12-23 (run 51481035438: clean Ubuntu 26.04, plain user, doctor OK, the clip charted on the CPU, gate OK). Not covered: an install under WSL2 on a PC with an NVIDIA card."
     }
   ],
   "golden": {
@@ -128,11 +133,27 @@
   "in_flight": [
     {
       "order": "M4-08 part B: the friend's PC",
-      "stage": "the owner sends the pre-release's link (2026-11-04), after part A's core set passed (docs/work-orders/M4-08-results.md); 2026-11-09: the friend, installing v0.4.0, got no Ubuntu from the guide's bare `wsl --install` after `wsl --update` (only \"WSL Settings\"): the guide now says `wsl --install -d Ubuntu` with a check and a way back (6f1e249); the owner can put the same fix on v0.4.0's release page (gh release edit, the install line unchanged)",
+      "stage": "the owner sends the pre-release's link (2026-11-04), after part A's core set passed (docs/work-orders/M4-08-results.md); 2026-11-09: the friend, installing v0.4.0, got no Ubuntu from the guide's bare `wsl --install` after `wsl --update` (only \"WSL Settings\"): the guide now says `wsl --install -d Ubuntu` with a check and a way back (6f1e249); the owner can put the same fix on v0.4.0's release page (gh release edit, the install line unchanged); 2026-12-23: v0.5.1 published, the first release a new install finishes on since scan-chart's dependency was deleted",
       "then": "the director reads the friend's diagnostics zip and notes, writes part B's results, and decides M4 done or the fix orders"
+    },
+    {
+      "order": "the final check stops rejecting good charts (branch gate-broken-only)",
+      "stage": "built at fadf81f, in review",
+      "then": "a golden baseline made with this code, a golden diff against v0.5.1, merge"
+    },
+    {
+      "order": "hand edits kept when a song is charted again (branch keep-earlier)",
+      "stage": "built at 66a0c90, CI green, in review",
+      "then": "keep edits made only in song.ini or the pictures too, merge after gate-broken-only"
+    },
+    {
+      "order": "the fair test: autochart's third engine against v0.5.0 on songs charted after its release",
+      "stage": "24 songs fixed, the rules written before any of them was charted; the runner is being finished",
+      "then": "the verdict, read once when both have charted all 24, goes to the owner: which parts come from the new engine"
     }
   ],
   "next": [
+    "The engine decision, the owner's, on the fair test: autochart's app of December 2026 charts guitar, bass and drums (a non-commercial licence, a visible credit). Until it is made, hold what it would replace: the CUDA determinism fix, the bass and drums engine work, the fast runs' cap. A build without WSL (branch win-native: its engine ran on GitHub's Windows machine; not tried on a real PC) waits for the same decision.",
     "The M9 plan (PROGRESS deferred: the CUDA determinism fix first, drum regularity on the drummer's verdict, the fast runs' grid cap as a played experiment, the timing shift, the Moonscraper handoff), read by an advisor before any build; per the process rules, the next friend release waits until he has played v0.5.0.",
     "M8 (v0.5.0, docs/work-orders/M8-00-plan.md): every build order of the plan is merged or closed (M8-02 closed M8-06 and M8-07; M8-03 closed M8-08 and M8-09), and the release gate's first run is done (the version 0.5.0, CI, the golden charts, the stress and 20-song sets against v0.4.0, the full review workflow and its fixes, two advisors). Added after it, for v0.5.0: M8-14, merged with its golden pair passed. v0.5.0 is published (2026-11-10). Left: the owner's own checks (a chart with Clone Hero open, memory=12GB with a 9+ minute song, the page in his browser, the play test), the friend's play and his diagnostics zip with ratings, the drummer's verdict on the two regular variants.",
     "M4: M4-08 part B, the friend's PC: he follows the guide alone, charts the test song with 1 take and with the defaults, charts a song of his own, installs it into Clone Hero and plays it, and sends the diagnostics zip saved after his last chart.",

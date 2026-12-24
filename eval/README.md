@@ -33,6 +33,22 @@ scan-chart, the parser Chorus Encore uses. Per instrument and difficulty, the sc
 
 `scorecard.py` summarizes everything as markdown.
 
+## Two engines compared (`scorer/feel.py`)
+
+Onset F1 is 1.000 for a human chart whose frets are shuffled, so it cannot choose between two engines. `feel.py`
+measures what it misses, on Expert: hand agreement beside its floor (guitar, bass), pad agreement with the disco flips
+resolved and the cymbals kept (drums), repeated measures, and the raw lag. Its docstring defines each one.
+
+```sh
+python eval/scorer/feel.py --ref REFS/<song>/ref --cand CHART_FOLDER --part guitar --json OUT.json
+python eval/scorer/feel.py compare --sc SC/*.json --f3 F3/*.json --set SET.json   # tables, a verdict part by part
+```
+
+`compare` averages an arm's files of the same song and part (its seeds). Give `--part` for a folder that holds one part:
+a part the chart lacks is marked missing. `compare` gives a part no verdict while any chart of it is missing: a song only
+one arm has, a seed too few, or, with `--set`, a song neither arm has. `--out <song>/<part>` leaves out a song its engine
+crashed on twice, and the report says so.
+
 ## Golden charts (`golden.py`)
 
 songcharter's own charts of the reference set, built before and after a change, so that a change which moves a chart
@@ -93,7 +109,8 @@ solo would move.
 - **`diff`** compares two summaries. `--expect` names the parts the change was meant to touch: `none`, or parts and
   `part:difficulty` pairs. A part and difficulty whose hash changed, appeared or vanished is "changed" when it is
   expected and UNEXPECTED when it is not. So is a song that is missing from either summary, whose build failed, or
-  whose gate changed, and, for the runs as a whole, an engine rerun in one run only, an engine whose kept output is
+  whose gate changed or finds a kind of issue it did not find in the old run (a warning passes the gate, so it shows
+  here), and, for the runs as a whole, an engine rerun in one run only, an engine whose kept output is
   another commit's, and sections from different backends (named above the verdict). `report.md` and `report.json`
   (beside the new summary unless `--out` says otherwise) give a table per song (status, onsets old → new, F1@50 old →
   new), the F1 pooled over the songs per part and difficulty, and which engines ran. Exit 0, or 1 when anything is
@@ -155,7 +172,8 @@ python eval/stress.py align break /path/to/a/file/of/the/song.mp3               
   `silent_onsets`, and `songcharter.preview`'s flags with the kept folder's stems). Repeat consistency (the feel
   note's 4) is not measured yet (M5-99).
 - **`stress.py compare OLD NEW`** (stress_scores.json files or the run folders holding them) puts every number of
-  ours side by side and exits 1 when any part's F1@50 against the primary chart falls by more than 0.01 or is gone:
+  ours side by side and exits 1 when any part's F1@50 against the primary chart falls by more than 0.01 or is gone,
+  or when a song's gate finds a new kind of issue:
   the stress check of `docs/work-orders/M5-00-plan.md` section 7.
 - **`stress.py lyrics ID [--run RUN_DIR]`** reads the words of the primary package's lyric events in memory, charts
   the song's input.wav with them through `songcharter.pipeline` in process (1 take, CPU, no preview) into a temporary

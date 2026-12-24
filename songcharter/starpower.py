@@ -20,6 +20,8 @@ Star power (every 5-fret part and drums), `place_star_power`:
      On drums none near a fill (see the fills).
   4. Score of a measure: +2 a sustain starts in it, +2 it opens a section, +1 its first onset is on the downbeat,
      plus the caller's bonus (DESIGN's +1 for lead-like playing), plus min(onsets, 8) / 8. It needs 2 onsets.
+     Only a guitar or bass part that would get no phrase that way, and is long enough for scan-chart's noStarPower,
+     takes measures with 1 (it holds one chord a measure).
   5. Placement: the eligible measures split into K equal windows; at most one phrase per window, starts at least 24
      beats apart (Harmonix: median 8 measures between phrases, p10 4.5). Of all such sets the one with the most
      phrases, then the highest total score, then the phrases nearest their window centres, then the earliest: an
@@ -90,8 +92,9 @@ Lower difficulties, `fit_phrases`: Expert's phrases on every level, as human cha
 
 `check_phrases` re-checks one instrument's tracks: scan-chart's emptyStarPower, noStarPower, emptySoloSection and
 noDrumActivationLanes, and our rules (a fill ends on a note of its level, fills keep clear of star power, phrases do
-not overlap, and once star power can be used every gap between two phrases holds a fill); it warns when fewer than
-half of the Expert fills end on a crash, which points at the source's cymbal labels more often than at the music.
+not overlap, and once star power can be used every gap between two phrases holds a fill); noStarPower and
+noDrumActivationLanes only warn (reduce.STYLE_NOTES). It also warns when fewer than half of the Expert fills end on a
+crash, which points at the source's cymbal labels more often than at the music.
 """
 from __future__ import annotations
 
@@ -226,8 +229,9 @@ def place_star_power(expert: Track, tempo: TempoMap, sections: Sequence[int] = (
     bonus:    extra score for a phrase [start, end), e.g. +1 where the part plays lead.
     allowed:  a phrase [start, end) is only placed where this returns True (schedule_drums keeps it off fills).
     record:   filled with rule 1's numbers (report.json's phrases.<part>.star_power_count): "rules" (StarPowerRules'
-              values), "span_beats" and "span_seconds" (first to last Expert onset), "counted_beats" (the beats,
-              at most span_seconds x max_bpm / 60) and "target" (K, or `count`); the counts are None without onsets.
+              values; min_onsets 1 where rule 4 fell back to it), "span_beats" and "span_seconds" (first to last
+              Expert onset), "counted_beats" (the beats, at most span_seconds x max_bpm / 60) and "target" (K, or
+              `count`); the counts are None without onsets.
     """
     onsets = _onsets(expert)
     res = tempo.resolution
@@ -253,17 +257,26 @@ def place_star_power(expert: Track, tempo: TempoMap, sections: Sequence[int] = (
     k = min(k, n)
     sustained = sorted({nt.tick for nt in expert.notes if getattr(nt, "length", 0) > 0})
     opens = set(sections)
-    cands = []
-    for i in range(lo, hi + 1):
-        m, e = bars.starts[i], bars.end(i)
-        inside = _between(onsets, m, e)
-        if len(inside) < rules.min_onsets or (allowed is not None and not allowed(inside[0], e)):
-            continue
-        s = inside[0]
-        score = (2 * bool(_between(sustained, m, e)) + 2 * (m in opens) + (s == m)
-                 + min(len(inside), 8) / 8 + (bonus(s, e) if bonus else 0.0))
-        w = min(k - 1, (i - lo) * k // n)
-        cands.append(_Candidate(s, e, score, w, abs(i + 0.5 - (lo + (w + 0.5) * n / k))))
+
+    def candidates(min_onsets: int) -> list[_Candidate]:
+        cands = []
+        for i in range(lo, hi + 1):
+            m, e = bars.starts[i], bars.end(i)
+            inside = _between(onsets, m, e)
+            if len(inside) < min_onsets or (allowed is not None and not allowed(inside[0], e)):
+                continue
+            s = inside[0]
+            score = (2 * bool(_between(sustained, m, e)) + 2 * (m in opens) + (s == m)
+                     + min(len(inside), 8) / 8 + (bonus(s, e) if bonus else 0.0))
+            w = min(k - 1, (i - lo) * k // n)
+            cands.append(_Candidate(s, e, score, w, abs(i + 0.5 - (lo + (w + 0.5) * n / k))))
+        return cands
+
+    cands = candidates(rules.min_onsets)
+    if not cands and not expert.is_drums and _long(onsets, tempo):   # else scan-chart's noStarPower
+        cands = candidates(1)
+        if record is not None:
+            record["rules"]["min_onsets"] = 1
     chosen = _choose(cands, round(rules.min_start_gap * res))
     return [Phrase(c.start, c.end - c.start, STAR_POWER) for c in chosen]
 
@@ -784,7 +797,7 @@ def fill_crash_share(track: Track, tempo: TempoMap) -> float | None:
 
 def check_phrases(tracks: Sequence[Track], tempo: TempoMap, *, fill_rules: FillRules = FILL_RULES) -> list[Issue]:
     """Problems with the phrases of one instrument's tracks (any difficulties). Errors are scan-chart chart issues or
-    break our rules; warnings flag weaker placement."""
+    break our rules; warnings flag weaker placement and what is only style (reduce.STYLE_NOTES)."""
     issues: list[Issue] = []
     for tr in tracks:
         level = tr.difficulty

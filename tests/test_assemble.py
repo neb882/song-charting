@@ -5,6 +5,7 @@ import io
 import hashlib
 import json
 import math
+import re
 import shutil
 import sys
 from dataclasses import asdict, replace
@@ -25,7 +26,7 @@ from songcharter.assemble import (CLIP_MARGIN_S, HOPO_RULES, OCTAVE_MAX_BPM, OCT
 from songcharter.beatgrid import ONSET_TO_BEAT_MS, BeatGrid, OnsetFeatures
 from songcharter.chart import (DRUM_ACTIVATION, STAR_POWER, Chart, DrumHit, FretNote, Phrase, SongInfo, Track,
                                write_chart)
-from songcharter.cli import main
+from songcharter.cli import _summary, main
 from songcharter.errors import InputError, ToolError
 from songcharter.importers import read_chart, read_song
 from songcharter.quantize import RUN_CHORD_S, SnapGrid, play_states, quantize_part
@@ -658,12 +659,11 @@ def test_scan_rules_song_level():
     hits = [TimedHit(3 + 0.5 * k, 1) for k in range(200)]
     parts = [TimedPart("guitar", "expert", long), TimedPart("guitar", "hard", list(long)),
              TimedPart("bass", "hard", long[:10]), TimedPart("drums", "expert", hits, [TimedSpan(10, 11)])]
-    kinds = _kinds(scan_rules(_song(parts, sections=())))
-    assert (None, None, "noSections") in kinds
-    assert ("guitar", "expert", "noStarPower") in kinds
-    assert ("guitar", "hard", "difficultyNotReduced") in kinds
-    assert ("bass", None, "noExpert") in kinds
-    assert ("drums", "expert", "noDrumActivationLanes") in kinds
+    issues = scan_rules(_song(parts, sections=()), tempo=TempoMap(192, [Tempo(0, 120000)]))
+    assert _kinds(issues) == [("bass", None, "noExpert"), (None, None, "noSections")]
+    assert {(i.instrument, i.difficulty, i.kind) for i in issues if not i.error} == {   # style, not a broken chart
+        (None, None, "isDefaultBPM"), ("guitar", "expert", "noStarPower"), ("guitar", "hard", "noStarPower"),
+        ("guitar", "hard", "difficultyNotReduced"), ("drums", "expert", "noDrumActivationLanes")}
     assert _kinds(scan_rules(_song([]))) == [(None, None, "noNotes")]
 
 
@@ -803,7 +803,7 @@ def test_scan_rules_agree_with_scan_chart(built, tmp_path):
             shutil.copy(result.folder / f, folder / f)
         scan = {(i.instrument, i.difficulty, i.kind) for i in scan_chart_issues(run_scan_chart(folder, command))}
         ours = {(i.instrument, i.difficulty, i.kind) for i in scan_rules(read_chart(folder / "notes.chart"),
-                                                                       tempo=result.chart.tempo) if i.error}
+                                                                       tempo=result.chart.tempo)}
         return scan, {k for k in ours if k[2] not in ours_only}
 
     assert both("clean", text) == (set(), set())
@@ -2444,3 +2444,189 @@ def test_a_halved_songs_words_keep_the_first_grids_slots_and_its_pass_skips_the_
     assert len(ticks) == 6 and all(t % (res // 8) == 0 for t in ticks)
     assert sum(t % (res // 4) != 0 for t in ticks) == 3  # 40.25, 40.75 and 41.25: the halved grid's odd 1/32s
     assert [tm.tick_to_sec(t) - pad for t in ticks] == pytest.approx(list(sung), abs=0.012)
+
+
+# ------------------------------------------------------------------------------- ordinary songs the gate must pass
+
+def _gate_kinds(result, error):
+    return {(i.instrument, i.kind) for i in result.issues if i.error == error}
+
+
+def test_a_steady_120_bpm_song_passes(built, tmp_path, monkeypatch):
+    """A song to a 120 BPM click: one 120 BPM marker and one 4/4 is its true map, so scan-chart's hint that it may not
+    be mapped (isDefaultBPM) is a warning. The grid's beats are put on the click the audio was made to (the real pass
+    leaves them up to a few ms off, which can write a second marker)."""
+    _scan_chart()
+    root, *_ = built
+    real = assemble_module.beat_grid
+
+    def on_the_click(*args, **kwargs):
+        g = real(*args, **kwargs)
+        return replace(g, beats=beat(np.round((g.beats - FIRST) / PERIOD)))
+
+    monkeypatch.setattr(assemble_module, "beat_grid", on_the_click)
+    result = assemble(parse_config(CONFIG, root, tmp_path / "out"))
+    assert result.chart.tempo.tempos == [Tempo(0, 120000)] and len(result.chart.tempo.time_signatures) == 1
+    assert result.ok and result.folder == tmp_path / "out", _gate_kinds(result, True)
+    assert result.report["gate"]["scan_chart"]["ran"] and result.report["gate"]["by_kind"]["warning:isDefaultBPM"] == 1
+
+
+SLOW_PERIOD, SLOW_SECONDS = 0.6, 150.0   # 100 BPM: 62 measures
+
+
+@pytest.fixture(scope="module")
+def slow_song(tmp_path_factory):
+    """A 100 BPM song's drums, and build(name, tracks): assemble() on it with tool charts of `tracks`, every level."""
+    root = tmp_path_factory.mktemp("slow")
+    beats = FIRST + np.arange(int((SLOW_SECONDS - 1.0) / SLOW_PERIOD)) * SLOW_PERIOD
+    drums = fast_drums(beats=beats, seconds=SLOW_SECONDS)
+    A.write_wav(drums, root / "mix.wav")
+    A.write_wav(drums, root / "drums.wav")
+    segments = [[0.0, 0.5, "start"], [0.5, 48.5, "verse"], [48.5, 96.5, "chorus"], [96.5, SLOW_SECONDS, "verse"]]
+    (root / "allin1.json").write_text(json.dumps({"segments": segments, "downbeats": list(beats[::4])}),
+                                      encoding="utf-8")
+
+    def build(name, tracks):
+        (root / name).mkdir()
+        parts = []
+        for t in tracks:
+            source = root / name / f"{t.instrument}.chart"
+            source.write_text(write_chart(Chart(SongInfo("tool", "tool"), TempoMap(480, [Tempo(0, 100000)]), [], [t])),
+                              encoding="utf-8", newline="")
+            parts.append({"instrument": assemble_module.PART_INSTRUMENT[t.instrument], "source": str(source)})
+        return assemble(parse_config({**CONFIG, "parts": parts}, root, root / name / "out"))
+
+    return build
+
+
+def slow_tick(k: float) -> int:
+    """Beat k of slow_song on its tool charts' 100 BPM map."""
+    return round(480 * (k + FIRST / SLOW_PERIOD))
+
+
+HELD_CHORDS = [FretNote(slow_tick(4 * m), ((0, 1), (1, 2), (2, 3), (0, 2))[m % 4], round(480 * 3.4))
+               for m in range(2, 60)]   # 58, one a measure over 137 s
+
+
+def test_a_part_that_holds_one_chord_a_measure_passes_with_star_power(slow_song):
+    """No measure has two onsets, so star power falls back to measures with one (starpower.place_star_power), and the
+    levels below equal Expert: nothing can be thinned."""
+    _scan_chart()
+    result = slow_song("held", [Track("Expert", "Single", HELD_CHORDS)])
+    assert result.ok, _gate_kinds(result, True)
+    gate, onsets = result.report["gate"], {}
+    for t in result.chart.tracks:
+        onsets[t.difficulty] = len(t.notes)
+        assert [p for p in t.phrases if p.kind == STAR_POWER], t.name
+    assert gate["scan_chart"]["ran"] and onsets == {"Expert": 58, "Hard": 58, "Medium": 58, "Easy": 58}
+    assert ("guitar", "noStarPower") not in _gate_kinds(result, False)
+    assert {("guitar", k) for k in ("ladder", "hardNotThinned", "difficultyNotReduced")} <= _gate_kinds(result, False)
+    assert result.report["phrases"]["guitar"]["star_power_count"]["rules"]["min_onsets"] == 1
+
+
+def test_sparse_parts_pass_with_every_level(slow_song):
+    """Six guitar notes, a bass that holds quarter notes, and a kick on 1 with a snare on 3: no level can be thinned
+    below the one above it somewhere, which is a warning. Every level is written, those that equal the one above too."""
+    _scan_chart()
+    guitar = [FretNote(slow_tick(4 * m), (m % 3,)) for m in (6, 11, 19, 27, 33, 40)]
+    bass = [FretNote(slow_tick(k), (k // 4 % 4,), 480 - 68) for k in range(8, 190)]   # to 85 ms before the next
+    kit = [DrumHit(slow_tick(4 * m + b), b // 2) for m in range(2, 58) for b in (0, 2)]
+    result = slow_song("sparse", [Track("Expert", "Single", guitar), Track("Expert", "DoubleBass", bass),
+                                  Track("Expert", "Drums", kit)])
+    assert result.ok, _gate_kinds(result, True)
+    assert result.report["gate"]["scan_chart"]["ran"]
+    onsets = {i: {d: s["onsets"] for d, s in t.items()} for i, t in result.report["tracks"].items()}
+    assert onsets["guitar"] == {"expert": 6, "hard": 6, "medium": 6, "easy": 6}
+    assert onsets["bass"]["hard"] == onsets["bass"]["expert"] == 182
+    assert onsets["drums"]["medium"] == onsets["drums"]["hard"] and len(onsets["drums"]) == 4
+    assert {(i, "ladder") for i in ("guitar", "bass", "drums")} <= _gate_kinds(result, False)
+
+
+def test_a_level_that_comes_out_empty_is_named_in_a_warning(slow_song):
+    """Three off-beat kicks: Medium and Easy keep no kick off the beat, so both are missing from notes.chart. The song
+    passes and says so, in report.json and on the summary. So does a part with nothing left (a bass past the end)."""
+    result = slow_song("empty", [Track("Expert", "Drums", [DrumHit(slow_tick(4 * m + 1.5), 0) for m in (6, 20, 40)]),
+                                 Track("Expert", "DoubleBass", [FretNote(slow_tick(400 + k), (1,)) for k in range(3)])])
+    assert result.ok, _gate_kinds(result, True)
+    assert set(read_chart(result.folder / "notes.chart").parts) == {("drums", "expert"), ("drums", "hard")}
+    lines = ["bass: no notes are left in this part, so it is not in the chart",
+             "drums: no Medium level, none of the part's notes fit it",
+             "drums: no Easy level, none of the part's notes fit it"]
+    warnings = json.loads((result.folder / "report.json").read_text(encoding="utf-8"))["warnings"]
+    assert sorted(w for w in warnings if "no notes are left" in w or " level, " in w) == sorted(lines)
+    assert {f"  warning: {w}" for w in lines} <= set(_summary(result).splitlines())
+
+
+def test_a_lost_tempo_map_refuses(slow_song):
+    """isDefaultBPM only warns, so the self-check is what refuses a chart whose tempo map was lost: a song at 100 BPM
+    whose written file holds one 120 BPM marker."""
+    result = slow_song("lost", [Track("Expert", "Single", HELD_CHORDS)])
+    assert result.ok
+    path = result.folder / "notes.chart"
+    lost, n = re.subn(r"\[SyncTrack\]\r\n\{.*?\}", "[SyncTrack]\r\n{\r\n  0 = TS 4\r\n  0 = B 120000\r\n}",
+                      path.read_bytes().decode("utf-8"), flags=re.DOTALL)
+    assert n == 1
+    path.write_text(lost, encoding="utf-8", newline="")
+    issues = verify_folder(result.folder, result.chart, result.lead.pad_seconds)
+    assert {i.kind for i in issues if i.error} == {"selfCheck"}
+    assert ("isDefaultBPM", False) in {(i.kind, i.error) for i in issues}
+
+
+def test_a_scan_chart_that_fails_refuses(built, monkeypatch):
+    """scan-chart is there and does not finish: nothing it checks was checked."""
+    _, result, _ = built
+
+    def fails(folder, command):
+        raise RuntimeError("made up")
+
+    monkeypatch.setattr(assemble_module, "find_scan_chart", lambda: (["node", "scan.cjs"], "8.0.3"))
+    monkeypatch.setattr(assemble_module, "run_scan_chart", fails)
+    record = {}
+    issues = verify_folder(result.folder, result.chart, result.lead.pad_seconds, record=record)
+    assert [(i.kind, i.message) for i in issues if i.error] == [
+        ("scanChartFailed", "scan-chart did not finish: made up")]
+    assert record["scan_chart"] == {"ran": False, "version": "8.0.3", "reason": "made up"}
+
+
+def test_an_onset_expert_does_not_have_refuses_on_our_ladder_and_warns_on_a_sources(built, tmp_path, monkeypatch):
+    """notNested: a chart's own Hard may hold a note its Expert does not; one our reducer made may not."""
+    root, *_ = built
+    song = read_chart(root / "tool" / "notes.chart")
+    hard = sorted(song.parts["guitar", "hard"].notes, key=lambda n: n.time)
+    tm = TempoMap(480, [Tempo(0, 60000)])
+    extra = round(tm.sec_to_tick(hard[40].time)) + 60   # a 16th after a Hard note: Expert has 8ths there
+    text = (root / "tool" / "notes.chart").read_bytes().decode("utf-8")
+    source = tmp_path / "notes.chart"
+    source.write_text(_edit_track(text, "HardSingle", lambda lines: [*lines, f"{extra} = N 1 0"]), encoding="utf-8",
+                      newline="")
+    real = assemble_module.reduce_level
+
+    def adds_an_onset(upper, level, tempo, **kwargs):
+        out = real(upper, level, tempo, **kwargs)
+        if level == "Hard" and out.instrument == "DoubleBass":
+            out.notes.append(FretNote(out.notes[-1].tick + 2 * tempo.resolution, (1,)))
+        return out
+
+    monkeypatch.setattr(assemble_module, "reduce_level", adds_an_onset)
+    guitar, bass, drums = CONFIG["parts"]
+    result = assemble(parse_config({**CONFIG, "parts": [{**guitar, "source": str(source)}, bass, drums],
+                                    "output": str(tmp_path / "out")}, root))
+    found = {(i.instrument, i.difficulty, i.error) for i in result.issues if i.kind == "notNested"}
+    assert {("guitar", "hard", False), ("bass", "hard", True)} <= found
+    assert {inst for inst, _, error in found if error} == {"bass"}
+    assert not result.ok and result.folder == failed_folder(tmp_path / "out")
+
+
+def test_an_unknown_scan_chart_issue_refuses(built, monkeypatch):
+    """A kind the table of style notes (reduce.STYLE_NOTES) does not name is an error, so one a new scan-chart adds
+    cannot slip through; a style note beside it stays a warning."""
+    command = _scan_chart()
+    _, result, _ = built
+    data = run_scan_chart(result.folder, command)
+    data["chartIssues"] += [{"chartIssue": "madeUpKind", "description": "made up"},
+                            {"instrument": "guitar", "difficulty": "expert", "noteIssue": "madeUpNote",
+                             "description": "[0:12.5] made up"}, {"chartIssue": "isDefaultBPM", "description": ""}]
+    monkeypatch.setattr(assemble_module, "run_scan_chart", lambda folder, command: data)
+    issues = verify_folder(result.folder, result.chart, result.lead.pad_seconds)
+    assert [(i.kind, i.error) for i in issues] == [("madeUpKind", True), ("madeUpNote", True),
+                                                   ("isDefaultBPM", False)]

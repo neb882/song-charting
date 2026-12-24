@@ -33,10 +33,10 @@ Shared machinery:
      tempo (Hard 1/16, 1/12, 1/8 or 1/4 note with 160 ms; Medium 1/8, 1/4, 1/2 with 300 ms; Easy 1/4, 1/2, 1/1 with
      500 ms; the floors are about the shortest Harmonix gaps per level). At 142 BPM that is 1/8, 1/4 and 1/2 notes.
      Then the ladder, with these shares of Expert onsets (target, ceiling, floor, limit): Hard 0.78 / 0.80 / 0.55 /
-     0.90 (the critique's 0.75-0.8; Harmonix 0.75; a Hard at 0.9 or more is an error in `check_reductions`), Medium
+     0.90 (the critique's 0.75-0.8; Harmonix 0.75; `check_reductions` warns of a Hard at 0.9 or more), Medium
      0.50 / 0.58 / 0.33 / 0.65, Easy 0.30 / 0.36 / 0.20 / 0.49 (Harmonix 0.47 and 0.28; limits: DESIGN's bands).
      Bass has its own, denser ladder (DESIGN 9 Q19; the human bass ladders average 0.889 / 0.609 / 0.453): Hard 0.86 /
-     0.88 / 0.62 / 0.90 (its limit keeps it under the 0.90 error), Medium 0.60 / 0.66 / 0.40 / 0.75, Easy 0.45 / 0.50
+     0.88 / 0.62 / 0.90 (its limit keeps it under that 0.90), Medium 0.60 / 0.66 / 0.40 / 0.75, Easy 0.45 / 0.50
      / 0.25 / 0.60. A note whose sustain survives on the level (trimmed against the next upper onset) is never thinned
      by the ladder.
   2. Lanes, contour-preserving. Hard keeps all five lanes, Medium uses G R Y B and Easy G R Y. Every onset's low lane
@@ -843,24 +843,37 @@ def onset_ticks(track: Track) -> list[int]:
 
 # ------------------------------------------------------------------------------------------------ checks
 
+# the issues that note a chart's style and break nothing: warnings wherever they are found (check_reductions,
+# starpower.check_phrases, assemble's scan_rules and scan_chart_issues). A song may really be at a steady 120 BPM, and
+# a held or sparse part has nothing to thin. A kind not named here is an error unless its check says otherwise, so one
+# a new scan-chart adds refuses the chart until somebody has looked at it
+STYLE_NOTES = frozenset({"isDefaultBPM", "noStarPower", "noDrumActivationLanes", "difficultyNotReduced", "ladder",
+                         "hardNotThinned"})
+
+
 @dataclass(frozen=True)
 class Issue:
     difficulty: str
     kind: str
     message: str
     tick: int | None = None
-    error: bool = True
+    error: bool | None = None   # None: whether STYLE_NOTES does not name the kind
+
+    def __post_init__(self):
+        if self.error is None:
+            object.__setattr__(self, "error", self.kind not in STYLE_NOTES)
 
 
 # shares of Expert onsets outside these only warn (DESIGN 2.11; drums: Harmonix p10-p90)
 FRET_BANDS = {"Hard": (0.63, 0.90), "Medium": (0.36, 0.65), "Easy": (0.23, 0.49)}
 DRUM_BANDS = {"Hard": (0.62, 0.98), "Medium": (0.39, 0.85), "Easy": (0.30, 0.71)}
-HARD_SHARE_LIMIT = 0.90  # 5-fret Hard at this share of Expert onsets or more is an error (the critique)
+HARD_SHARE_LIMIT = 0.90  # 5-fret Hard at this share of Expert onsets or more is hardNotThinned (the critique)
 
 
 def check_reductions(tracks: Sequence[Track], tempo: TempoMap) -> list[Issue]:
     """Problems in one instrument's ladder (its Expert and any lower tracks). Errors break Clone Hero's or our rules;
-    warnings flag shares of Expert onsets outside the usual bands."""
+    warnings flag shares of Expert onsets outside the usual bands and a level that could not be thinned (a held or
+    sparse part's, kept as it is: STYLE_NOTES)."""
     by = {t.difficulty: t for t in tracks}
     if "Expert" not in by:
         return [Issue("Expert", "noExpert", "no Expert track")]

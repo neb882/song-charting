@@ -131,6 +131,31 @@ def test_star_power_needs_two_onsets_and_obeys_allowed_and_bonus():
     assert blocked and not 8 * M <= blocked[0].tick < 11 * M
 
 
+def test_a_part_of_one_onset_a_measure_gets_star_power_only_as_a_fallback():
+    """No measure with two onsets: a long guitar or bass part (scan-chart's noStarPower: over 50 onsets and 60 s) takes
+    measures with one. One measure with two, a shorter part, and drums get what they always did."""
+    tm = const_map()
+    held = [FretNote(m * M, (m % 3,), 3 * RES) for m in range(1, 61)]
+    for inst in ("Single", "DoubleBass"):
+        record = {}
+        sp = place_star_power(Track("Expert", inst, held), tm, record=record)
+        assert len(sp) == record["target"] == 6 and record["rules"]["min_onsets"] == 1
+        assert all(p.length == M and 5 * M <= p.tick <= 52 * M for p in sp)   # rules 2, 3 and 5 as ever
+        assert all(b.tick - a.tick >= 24 * RES for a, b in zip(sp, sp[1:]))
+    record = {}
+    pair = held + [FretNote(30 * M + 2 * RES, (3,))]
+    assert [p.tick for p in place_star_power(Track("Expert", "Single", pair), tm, record=record)] == [30 * M]
+    assert record["rules"]["min_onsets"] == 2
+    assert place_star_power(Track("Expert", "Single", held[:50]), tm) == []
+    rests = [n for n in held if n.tick // M % 7 != 3]          # a measure in seven holds nothing: never a phrase
+    sp = place_star_power(Track("Expert", "Single", rests), tm)
+    assert len(sp) >= 4 and {p.tick for p in sp} <= {n.tick for n in rests}
+    fast = TempoMap.from_beats(np.arange(1200) * 0.25)         # a measure a second: over 50 onsets, under 60 s
+    assert place_star_power(Track("Expert", "Single", held[:59]), fast) == []
+    assert place_star_power(Track("Expert", "Single", held + [FretNote(m * M, (0,)) for m in (61, 62)]), fast)
+    assert place_star_power(Track("Expert", "Drums", [DrumHit(n.tick, 1) for n in held]), tm) == []
+
+
 def test_short_or_empty_parts_get_no_star_power():
     tm = const_map()
     assert place_star_power(guitar(10), tm) == []
@@ -768,7 +793,7 @@ def test_check_phrases_flags_what_scan_chart_and_our_rules_reject():
     notes = drums(40).notes
     on = set(h.tick for h in notes)
     issues = check_phrases([Track("Expert", "Drums", notes, [Phrase(10 * M, M, STAR_POWER)])], tm)
-    assert [i.kind for i in issues] == ["noDrumActivationLanes"]
+    assert [(i.kind, i.error) for i in issues] == [("noDrumActivationLanes", False)]
     bad = Track("Expert", "Drums", [h for h in notes if not 20 * M <= h.tick < 21 * M], [
         Phrase(20 * M, M, STAR_POWER),                        # empty
         Phrase(25 * M, M - 1, DRUM_ACTIVATION),               # does not end on a note
@@ -781,7 +806,7 @@ def test_check_phrases_flags_what_scan_chart_and_our_rules_reject():
     assert ("fillOverlapsStarPower", True) in kinds_
     assert ("fillNearStarPower", False) in kinds_
     gtr = guitar(40)
-    assert [i.kind for i in check_phrases([gtr], tm)] == ["noStarPower"]
+    assert [(i.kind, i.error) for i in check_phrases([gtr], tm)] == [("noStarPower", False)]
     solo = Track("Expert", "Single", gtr.notes, [Phrase(10 * M, M, STAR_POWER), Phrase(10 * M + 96, M, STAR_POWER)],
                  [(50 * M, 52 * M)])
     assert sorted(i.kind for i in check_phrases([solo], tm)) == ["emptySoloSection", "starPowerOverlap"]
