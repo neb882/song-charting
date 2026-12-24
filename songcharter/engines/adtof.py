@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: CC-BY-NC-SA-4.0
 """Drums from ADTOF's Frame_RNN (Zehren et al. 2023), run as our own PyTorch module (DESIGN.md 2.9, Goal 2).
 
     result = generate(mix, drums, "work/drums")   # mix and drum stem: float32 (2, n) at 44.1 kHz, sample-aligned
