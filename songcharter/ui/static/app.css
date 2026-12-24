@@ -247,7 +247,7 @@ footer { max-width: 52rem; margin: 0 auto; padding: 0.5rem 1.25rem 2rem; }
 .queue-actions { display: inline-flex; flex-wrap: wrap; gap: 0.4rem; margin-left: 0.5rem; vertical-align: middle; }
 .queue-msg { display: block; }
 .queue-msg button, .queue-msg a.button { margin: 0.35rem 0 0 0.4rem; }
-#install-buttons { display: contents; }
+#install-buttons > * { margin-right: 0.4rem; }
 .queue-list li .queue-state .in-game { color: var(--ok); }
 
 /* your charts (M8-13): every chart in the library, under the drop zone (and the queue), folded when long */

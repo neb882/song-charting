@@ -1750,7 +1750,7 @@ async function installFrom(e, msg, how) {
 function installSays(r, name, o) {
   const d = r.data || {}, lines = [], buttons = [];
   const small = o.small ? " small-button" : "";
-  const button = (label, f, cls) => buttons.push(smallButton(label, f, `${cls || ""}${small}`.trim()));
+  const button = (label, f, cls) => buttons.push(smallButton(label, f, `${cls || "main"}${small}`));
   const zip = () => {
     const a = make("a", `button${small}`, "Save the zip");
     a.href = d.zip_url;
@@ -1803,7 +1803,7 @@ function installSays(r, name, o) {
     button("Try again", () => o.go());
     if (d.zip_url) zip();
   } else {
-    lines.push(d.error || `It could not be installed (${r.status}).`);
+    lines.push((d.error || `It could not be installed (${r.status})`).replace(/[^.]$/, "$&."));
   }
   if (r.status !== 200 && d.older) {
     lines.push(`Your older chart is kept in ${d.older} for now: the next install moves it out of the Songs folder.`);
