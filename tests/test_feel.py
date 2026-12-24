@@ -358,34 +358,118 @@ def test_compare_averages_the_seeds_and_reads_the_verdict_with_and_without_flagg
           for k, h, lane in ((1, 0.59, 0.4), (2, 0.61, 0.4), (3, 0.57, 0.57), (4, 0.3, 0.6), (5, 0.3, 0.3))
           for s in (0, 1)]
     f3.append(saved(tmp_path / "bass5", "f05", 0.5, lane=0.7, part="bass", warnings=["weak audio alignment"]))
-    f3.append(saved(tmp_path / "f36", "f06", 0.5))
     F.main(["compare", "--sc", *sc, "--f3", *f3])
     out = capsys.readouterr().out
     assert "exact lane above 0.60 on guitar or bass): f04, f05\n" in out
     assert "warning, F3: f05: weak audio alignment" in out
-    assert "warning: f06 guitar is only in F3 and is left out" in out and "| f06" not in out
-    assert "warning: f06 guitar has 1 of 2 runs in F3" in out
+    assert "runs a song: SC 1, F3 2\n" in out and "## guitar, 5 of 5 songs" in out
     assert "| f01 | 0.900 / 0.900 (0.900 0.900) | 0.500 / 0.600 (0.590 0.610) |" in out and "| f04 (flagged) |" in out
     assert "guitar, all songs: CANNOT TELL. Broken guards: none\n" in out
     assert "guitar, without flagged songs: ADOPT F3. Broken guards: none\n" in out
     assert ("\nguitar: **CANNOT TELL: the two readings differ "
             "(all songs: CANNOT TELL; without flagged songs: ADOPT F3)**") in out
     assert "- hand (decides), F3 minus SC: mean +0.1000, 3 songs, 95 % t [+0.0503, +0.1497]" in out
-    assert "NO VERDICT" not in out
+    assert "guitar: **NO VERDICT" not in out and "bass: **NO VERDICT**, charts missing: SC f05 (0 of 1 runs)" in out
 
 
-def test_compare_gives_no_verdict_while_a_chart_is_missing(tmp_path, capsys):
-    gone = {"missing": True, "f1_50": 0.0, "hand": {"f1": 0.0}, "floor": 0.0}
-    sc = [saved(tmp_path / f"sc{k}", f"f0{k}", 0.3) for k in (1, 2, 3)]
-    (tmp_path / "sc2").write_text(json.dumps({"song": "f02", "warnings": [], "parts": {"guitar": gone}}))
-    f3 = [saved(tmp_path / f"f3{k}", f"f0{k}", 0.5) for k in (1, 2, 3)]
+@pytest.mark.parametrize("f3, flag, both, one", [
+    # f1 to f4 clean, f5 and f6 flagged: the clean ones cannot tell, the flagged ones alone would decide
+    ([0.52, 0.49, 0.53, 0.47, 0.9, 0.9], (5, 6), "CANNOT TELL", "CANNOT TELL"),
+    ([0.62, 0.58, 0.64, 0.49, 0.6, 0.61], (1, 2, 3), "ADOPT F3", "CANNOT TELL"),
+    ([0.38, 0.42, 0.36, 0.51, 0.4, 0.39], (1, 2, 3), "KEEP SC", "CANNOT TELL"),
+    ([0.62, 0.58, 0.64, 0.61, 0.6, 0.61], (1, 2, 3), "ADOPT F3", "ADOPT F3"),
+    ([0.38, 0.42, 0.36, 0.41, 0.4, 0.39], (1, 2, 3), "KEEP SC", "KEEP SC"),
+])
+def test_a_verdict_stands_only_with_and_without_the_flagged_songs(tmp_path, capsys, f3, flag, both, one):
+    songs = range(1, 7)
+    sc = [saved(tmp_path / f"sc{k}", f"f{k}", 0.5) for k in songs]
+    new = [saved(tmp_path / f"f3{k}", f"f{k}", h, lane=0.7 if k in flag else 0.4) for k, h in zip(songs, f3)]
+    F.main(["compare", "--sc", *sc, "--f3", *new])
+    out = capsys.readouterr().out
+    assert f"guitar, all songs: {both}." in out and f"guitar, without flagged songs: {one}." in out
+    last = out.rstrip().splitlines()[-1]
+    assert last == (f"guitar: **{both}**" if both == one else "guitar: **CANNOT TELL: the two readings differ "
+                    f"(all songs: {both}; without flagged songs: {one})**")
+
+
+def lacking(path, song, part="guitar"):
+    """A chart without the part, as the measure command writes it."""
+    m = {"missing": True, "f1_50": 0.0, "hand": {"f1": 0.0}, "floor": 0.0}
+    path.write_text(json.dumps({"song": song, "warnings": [], "parts": {part: m}}))
+    return str(path)
+
+
+@pytest.mark.parametrize("arm, seeds, how", [
+    ("SC", (0,), "part"), ("SC", (0,), "file"), ("F3", (0,), "part"), ("F3", (1,), "part"), ("F3", (1,), "file"),
+    ("F3", (0, 1), "part"), ("F3", (0, 1), "file"), ("both", (0, 1), "file")])
+def test_a_missing_chart_gives_its_part_no_verdict_until_it_is_named_out(tmp_path, capsys, arm, seeds, how):
+    """The part is missing in the chart, or the chart was never made and has no file; in one seed or in both. Without
+    it every reading would be ADOPT."""
+    def made(which, k, seed, hand):
+        path = tmp_path / f"{which}{k}{seed}"
+        if k == 2 and arm in (which, "both") and seed in seeds:
+            return [] if how == "file" else [lacking(path, "f2")]
+        return [saved(path, f"f{k}", hand)]
+    sc = sum((made("SC", k, 0, 0.3) for k in (1, 2, 3, 4)), [])
+    f3 = sum((made("F3", k, s, 0.5) for k in (1, 2, 3, 4) for s in (0, 1)), [])
+    sc += [saved(tmp_path / f"bs{k}", f"f{k}", 0.3, f1=0.7, part="bass") for k in (1, 2, 3)]
+    f3 += [saved(tmp_path / f"bf{k}{s}", f"f{k}", 0.5, part="bass") for k in (1, 2, 3) for s in (0, 1)]
+    want = tmp_path / "set.json"
+    want.write_text(json.dumps({"labels": {
+        **{f"f{k}": {"parts": ["guitar", "bass"] if k < 4 else ["guitar"]} for k in (1, 2, 3, 4)},
+        "f9": {"parts": ["guitar"], "spare": True}}}))
+    F.main(["compare", "--set", str(want), "--sc", *sc, "--f3", *f3])
+    out = capsys.readouterr().out
+    named = (["SC f2 (0 of 1 runs)"] if arm != "F3" else []) + (
+        [f"F3 f2 ({2 - len(seeds)} of 2 runs)"] if arm != "SC" else [])
+    assert f"\nguitar: **NO VERDICT**, charts missing: {', '.join(named)}\n" in out
+    assert out.count("guitar: **") == 1 and "guitar, all songs" not in out      # and nothing after it
+    assert "## guitar, 3 of 4 songs" in out and "| f2 | 0.900 / 0.900" not in out.split("## bass")[0]
+    assert "\nbass: **ADOPT F3**\n" in out                                      # the next part still has its own
+    F.main(["compare", "--set", str(want), "--sc", *sc, "--f3", *f3, "--out", "f2/guitar"])
+    out = capsys.readouterr().out
+    assert "1 left out, an engine crashed on it twice: f2\n" in out and "\nguitar: **ADOPT F3**\n" in out
+    assert "mean +0.2000, 3 songs" in out
+
+
+def test_the_set_says_which_songs_count(tmp_path, capsys):
+    sc = [saved(tmp_path / f"sc{k}", f"f{k}", 0.3) for k in (1, 2, 3, 4)]
+    f3 = [saved(tmp_path / f"f3{k}", f"f{k}", 0.5) for k in (1, 2, 3, 4)]
+    want = tmp_path / "set.json"
+    want.write_text(json.dumps({"labels": {f"f{k}": {"parts": ["guitar"]} for k in (1, 2, 3)}}))
+    F.main(["compare", "--set", str(want), "--sc", *sc, "--f3", *f3, "--out", "f7/bass"])
+    out = capsys.readouterr().out
+    assert "warning: f4 guitar is not in the set and is left out" in out and "| f4 |" not in out
+    assert "warning: --out f7/bass names nothing here" in out and "\nguitar: **ADOPT F3**\n" in out
+    with pytest.raises(SystemExit):
+        F.main(["compare", "--sc", *sc, "--f3", *f3, "--out", "f7"])
+
+
+def test_a_song_is_flagged_by_the_seeds_that_have_the_part(tmp_path, capsys):
+    sc = [saved(tmp_path / f"sc{k}", f"f{k}", 0.3) for k in (1, 2, 3)]
+    f3 = [saved(tmp_path / f"f3{k}{s}", f"f{k}", 0.5, lane=0.9 if k == 1 else 0.6) for k in (1, 2, 3) for s in (0, 1)]
+    lacking(tmp_path / "f311", "f1")
+    F.main(["compare", "--sc", *sc, "--f3", *f3])
+    assert "exact lane above 0.60 on guitar or bass): f1\n" in capsys.readouterr().out     # and 0.60 itself is not
+
+
+def test_an_unmarked_human_drum_chart_leaves_the_drums(tmp_path, capsys):
+    ref = scan_of("drums", made_up_drums())
+    assert F.part_measures(ref, ref, "drums")["marked"] is True
+    assert F.part_measures({**ref, "drumType": 0}, ref, "drums")["marked"] is False
+
+    def drums(name, song, marked, pads):
+        m = {"missing": False, "marked": marked, "f1_50": 0.9, "pads": {"f1": pads},
+             "repeats": {"kept": None, "human": 0, "extra": 0},
+             "cymbals": {k: {"kept": 0.9} for k in ("hihat", "ride", "crash")},
+             "lag": {"median_ms": 0.0, "slope_ms_per_min": 0.0}}
+        (tmp_path / name).write_text(json.dumps({"song": song, "warnings": [], "parts": {"drums": m}}))
+        return str(tmp_path / name)
+    sc = [drums(f"sc{k}", f"f{k}", k != 2, 0.5) for k in (1, 2, 3, 4)]
+    f3 = [drums(f"f3{k}", f"f{k}", k != 2, 0.0 if k == 2 else 0.6) for k in (1, 2, 3, 4)]
     F.main(["compare", "--sc", *sc, "--f3", *f3])
     out = capsys.readouterr().out
-    assert "\nguitar: **NO VERDICT**, charts missing: SC f02\n" in out and "ADOPT" not in out
-    assert "warning, SC: f02: guitar is missing in the chart" in out
-    F.main(["compare", "--sc", sc[0], sc[2], "--f3", *f3])   # the file left out: the song is out of both arms
-    out = capsys.readouterr().out
-    assert "warning: f02 guitar is only in F3 and is left out" in out and "\nguitar: **ADOPT F3**\n" in out
+    assert "1 left out, the human marks no cymbals: f2\n" in out and "\ndrums: **ADOPT F3**\n" in out
 
 
 def test_a_cymbal_counts_only_where_every_run_of_both_arms_has_it(tmp_path, capsys):
@@ -403,3 +487,4 @@ def test_a_cymbal_counts_only_where_every_run_of_both_arms_has_it(tmp_path, caps
     out = capsys.readouterr().out
     assert "- crash kept (guard, not below -0.05), F3 minus SC: mean +0.0000, 2 songs" in out
     assert "drums, all songs: CANNOT TELL. Broken guards: none. Not measured: ride kept\n" in out
+    assert "\ndrums: **CANNOT TELL** (not measured: ride kept)\n" in out

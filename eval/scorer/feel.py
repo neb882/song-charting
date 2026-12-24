@@ -3,7 +3,7 @@
 
 usage:
   python feel.py --ref <refs/ID/ref> --cand <chart folder> [--part guitar|bass|drums] [--pad-seconds X] --json OUT
-  python feel.py compare --sc JSON... --f3 JSON...
+  python feel.py compare --sc JSON... --f3 JSON... [--set SET.json] [--out <song>/<part>...]
 
 Expert only. Both charts are read, and the candidate's audio is aligned with <refs/ID>/input.wav, by score.py's own
 functions. Without --part, every part the reference has is measured. A part the candidate lacks scores 0: give --part
@@ -28,9 +28,12 @@ The pairing under every measure but F1@50: the audio's offset removed, then onse
 
 compare takes both arms' files for all songs; several files of one song and part in an arm are its seeds and are
 averaged; a measure one of them lacks is not compared on that song. It prints the tables and, part by part, the verdict
-by RULE and GUARDS over all songs and again without the songs flagged as contaminated (F3's exact_lane above 0.60 on guitar
-or bass): the last line, in bold, stands only where the two agree. A part missing in any chart gets no verdict; a song
-left out of an arm (its engine crashed) is named and left out of both.
+by RULE and GUARDS over all songs and again without the songs flagged as contaminated (F3's exact_lane above 0.60 on
+guitar or bass): the last line, in bold, stands only where the two agree.
+  No verdict on a part while a chart of it is missing: a song only one arm has, a run fewer than the arm's others, a
+  part the chart lacks, and with --set ({"labels": {song: {"parts": [...]}}}, what the human charted) a song neither
+  arm has. --out names a song whose engine crashed twice on a part: it leaves both arms there, and the report says so.
+  A human drum chart that marks no cymbals leaves the drums, named: every right cymbal would count as wrong.
 """
 import argparse
 import bisect
@@ -203,7 +206,8 @@ def part_measures(rsc, csc, part, lag_ms=0.0, pad_s=0.0):
             (max(n['ms'] + (n.get('msLength') or 0) for n in notes) + rs) / 1000.0)
     ro, co = S.onsets(rtr[key], rs, part), S.onsets(ctr[key], cs, part)
     inside = [o for o in co if span[0] - S.SPAN_MARGIN <= o['t'] <= span[1] + S.SPAN_MARGIN]
-    old = S.track_metrics(ro, inside, part, span, rsc.get('drumType') == 1, csc.get('drumType') == 1)
+    marked = rsc.get('drumType') == 1
+    old = S.track_metrics(ro, inside, part, span, marked, csc.get('drumType') == 1)
     out = {'missing': False, 'f1_50': old['onset_50ms']['f1'], 'n_ref': len(ro), 'n_cand': len(co),
            'n_cand_outside_ref': len(co) - len(inside)}
     rn, cn = rtr[key], ctr[key]
@@ -214,6 +218,7 @@ def part_measures(rsc, csc, part, lag_ms=0.0, pad_s=0.0):
     pairs = pair(rt, ct)
     out['n_pairs'] = len(pairs)
     if part == 'drums':
+        out['marked'] = marked
         out['pads'], out['cymbals'] = pads(ro, co, pairs), cymbals(ro, co, pairs)
     else:
         out['exact_lane'] = old['exact_lane_agreement']['value']
@@ -289,6 +294,8 @@ def measure_main(argv):
         m = part_measures(rsc, csc, part, lag_ms, pad_s)
         if m:
             out['parts'][part] = m
+            if not m.get('marked', True):
+                warns.append("the human's drums mark no cymbals: pads and cymbals mean nothing here")
         if m or a.part:
             print('%s %s' % (out['song'], line(part, m)))
     for w in warns:
@@ -358,37 +365,57 @@ def load(files):
         warns += ['%s: %s' % (j['song'], w) for w in j['warnings']]
         for part, m in j['parts'].items():
             runs.setdefault((j['song'], part), []).append(m)
-            if m['missing']:
-                warns.append('%s: %s is missing in the chart: chart it, or leave the file out' % (j['song'], part))
     return runs, warns
 
 
 def values(ms, measure):
     """The measure in each run (None where a run has none), and their mean, None unless every run has it."""
-    v = [None if m['missing'] and measure not in ('f1_50', 'hand', 'pads', 'floor') else READ[measure](m) for m in ms]
+    v = [READ[measure](m) for m in ms]
     return v, None if None in v else float(np.mean(v))
 
 
-def compare(sc_files, f3_files):
-    """The report's lines."""
+def contaminated(ms):
+    """Is the mean exact lane of the runs that have one above FLAG_LANE?"""
+    lanes = [m['exact_lane'] for m in ms if not m['missing'] and m['exact_lane'] is not None]
+    return bool(lanes) and np.mean(lanes) > FLAG_LANE
+
+
+def compare(sc_files, f3_files, charted=None, crashed=()):
+    """The report's lines. charted: {(song, part)} the human charted, or None for what the files hold; crashed: the
+    (song, part) pairs left out."""
     (sc, w1), (f3, w2) = load(sc_files), load(f3_files)
+    arms = {'SC': sc, 'F3': f3}
     out = ['warning, SC: ' + w for w in w1] + ['warning, F3: ' + w for w in w2]
-    for arm, mine, other in (('SC', sc, f3), ('F3', f3, sc)):
-        out += ['warning: %s %s is only in %s and is left out' % (*k, arm) for k in sorted(mine) if k not in other]
-        most = max(map(len, mine.values()), default=0)
-        out += ['warning: %s %s has %d of %d runs in %s' % (*k, len(v), most, arm)
-                for k, v in sorted(mine.items()) if len(v) < most]
-    both = [k for k in sorted(sc) if k in f3]
-    flagged = sorted({s for (s, part), ms in f3.items() if part != 'drums'
-                      and (values(ms, 'exact lane')[1] or 0) > FLAG_LANE})
+    most = {arm: max(map(len, runs.values()), default=1) for arm, runs in arms.items()}
+    every = set(sc) | set(f3)
+    if charted is not None:
+        out += ['warning: %s %s is not in the set and is left out' % k for k in sorted(every - charted)]
+        every = charted
+    out += ['warning: --out %s/%s names nothing here' % k for k in sorted(set(crashed) - every)]
+    out.append('runs a song: SC %(SC)d, F3 %(F3)d' % most)
+    flagged = sorted({s for (s, part), ms in f3.items() if part != 'drums' and contaminated(ms)})
     out.append("flagged as contaminated (F3's exact lane above %.2f on guitar or bass): %s"
                % (FLAG_LANE, ', '.join(flagged) or 'none'))
     for part in S.INSTRUMENTS:
-        songs = [s for s, p in both if p == part]
-        if not songs:
+        total = sorted(s for s, p in every if p == part)
+        if not total:
             continue
-        out += ['', '## %s, %d songs (F3: the mean, then each run)' % (part, len(songs)), '',
-                '| song | %s |' % ' | '.join('%s: SC / F3' % c for c in COLUMNS[part]),
+        crash = [s for s in total if (s, part) in crashed]
+        unmarked = [s for s in total if not all(m.get('marked', True) for runs in arms.values()
+                                                for m in runs.get((s, part), []))]
+        gone = {}
+        for s in total:
+            if s not in crash + unmarked:
+                got = {arm: sum(not m['missing'] for m in runs.get((s, part), [])) for arm, runs in arms.items()}
+                gone[s] = ['%s %s (%d of %d runs)' % (arm, s, n, most[arm]) for arm, n in got.items()
+                           if n < most[arm]]
+        songs = [s for s in gone if not gone[s]]
+        out += ['', '## %s, %d of %d songs (F3: the mean, then each run)' % (part, len(songs), len(total))]
+        if crash:
+            out += ['', '%d left out, an engine crashed on it twice: %s' % (len(crash), ', '.join(crash))]
+        if unmarked:
+            out += ['', '%d left out, the human marks no cymbals: %s' % (len(unmarked), ', '.join(unmarked))]
+        out += ['', '| song | %s |' % ' | '.join('%s: SC / F3' % c for c in COLUMNS[part]),
                 '|%s' % ('---|' * (1 + len(COLUMNS[part])))]
         d = {s: {} for s in songs}
         for s in songs:
@@ -399,20 +426,19 @@ def compare(sc_files, f3_files):
                     d[s][c] = b - a
                 cells.append('%s / %s (%s)' % (shown(a), shown(b), ' '.join(shown(x) for x in runs)))
             out.append('| %s%s | %s |' % (s, ' (flagged)' if s in flagged else '', ' | '.join(cells)))
-        gone = ['%s %s' % (arm, s) for s in songs for arm, runs in (('SC', sc), ('F3', f3))
-                if any(m['missing'] for m in runs[s, part])]
-        if gone:
-            out += ['', '%s: **NO VERDICT**, charts missing: %s' % (part, ', '.join(gone))]
+        if any(gone.values()):
+            out += ['', '%s: **NO VERDICT**, charts missing: %s' % (part, ', '.join(sum(gone.values(), [])))]
             continue
-        words = []
+        words, blind = [], []
         for name, chosen in (('all songs', songs), ('without flagged songs', [s for s in songs if s not in flagged])):
             col = {c: [d[s][c] for s in chosen if c in d[s]] for c in COLUMNS[part]}
             decides, guards = RULE[part][0], GUARDS[part]
             word, broken = verdict(part, col)
             words.append(word)
-            blind = [g for g in guards if not col[g]]
-            out += ['', '%s, %s: %s. Broken guards: %s%s' % (
-                part, name, word, ', '.join(broken) or 'none', '. Not measured: ' + ', '.join(blind) if blind else '')]
+            unseen = [g for g in guards if not col[g]]
+            blind += [g for g in unseen if g not in blind]
+            said = '. Not measured: ' + ', '.join(unseen) if unseen else ''
+            out += ['', '%s, %s: %s. Broken guards: %s%s' % (part, name, word, ', '.join(broken) or 'none', said)]
             for c in [decides, *guards]:
                 ci, bs = interval(col[c]), bootstrap(col[c])
                 out.append('- %s (%s), F3 minus SC: %s' % (
@@ -421,8 +447,15 @@ def compare(sc_files, f3_files):
                         np.mean(col[c]), len(col[c]), *('[%+.4f, %+.4f]' % x if x else '-' for x in (ci, bs)))))
         final = words[0] if words[0] == words[1] else (
             'CANNOT TELL: the two readings differ (all songs: %s; without flagged songs: %s)' % tuple(words))
-        out += ['', '%s: **%s**' % (part, final)]
+        out += ['', '%s: **%s**%s' % (part, final, ' (not measured: %s)' % ', '.join(blind) if blind else '')]
     return out
+
+
+def song_part(text):
+    song, _, part = text.rpartition('/')
+    if not song or part not in S.INSTRUMENTS:
+        raise argparse.ArgumentTypeError('%r is not <song>/<guitar|bass|drums>' % text)
+    return song, part
 
 
 def main(argv=None):
@@ -432,8 +465,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog='feel.py compare')
     ap.add_argument('--sc', nargs='+', required=True, metavar='JSON', help="songcharter's files")
     ap.add_argument('--f3', nargs='+', required=True, metavar='JSON', help="the other engine's files, every seed's")
+    ap.add_argument('--set', metavar='SET.json', help='what the human charted: a song neither arm has is missed too')
+    ap.add_argument('--out', nargs='+', type=song_part, default=[], metavar='SONG/PART',
+                    help='an engine crashed twice on it: left out of both arms, and said')
     a = ap.parse_args(argv[1:])
-    print('\n'.join(compare(a.sc, a.f3)))
+    charted = None
+    if a.set:
+        with open(a.set, encoding='utf-8') as f:
+            charted = {(s, p) for s, v in json.load(f)['labels'].items() if not v.get('spare') for p in v['parts']}
+    print('\n'.join(compare(a.sc, a.f3, charted, set(a.out))))
 
 
 if __name__ == '__main__':

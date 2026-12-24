@@ -41,11 +41,13 @@ resolved and the cymbals kept (drums), repeated measures, and the raw lag. Its d
 
 ```sh
 python eval/scorer/feel.py --ref REFS/<song>/ref --cand CHART_FOLDER --part guitar --json OUT.json
-python eval/scorer/feel.py compare --sc SC/*.json --f3 F3/*.json   # the tables, and a verdict part by part
+python eval/scorer/feel.py compare --sc SC/*.json --f3 F3/*.json --set SET.json   # tables, a verdict part by part
 ```
 
 `compare` averages an arm's files of the same song and part (its seeds). Give `--part` for a folder that holds one part:
-a part the chart lacks is marked missing, and `compare` gives that part no verdict until it is charted or left out.
+a part the chart lacks is marked missing. `compare` gives a part no verdict while any chart of it is missing: a song only
+one arm has, a seed too few, or, with `--set`, a song neither arm has. `--out <song>/<part>` leaves out a song its engine
+crashed on twice, and the report says so.
 
 ## Golden charts (`golden.py`)
 
