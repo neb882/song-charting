@@ -3,19 +3,23 @@ finished, --from-shortcut waiting for Enter after a failure (in a real child pro
 uninstall's two answers in a temporary home."""
 import json
 import os
+import shlex
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from songcharter import cli, launch, wsl, wslsetup
+from songcharter import __version__, cli, launch, wsl, wslsetup
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = {"home": "/h", "node": "/h/runtime/node/bin/node", "autochart": "/h/runtime/autochart",
            "allin1_python": "/h/runtime/allin1/bin/python", "scan_chart": "/h/runtime/scan-chart/scan.cjs",
-           "ffmpeg": "/h/runtime/env/ffmpeg", "hf_home": "/c/songcharter/models/hf", "models_complete": True}
+           "ffmpeg": "/h/runtime/env/ffmpeg", "hf_home": "/c/songcharter/models/hf", "models_complete": True,
+           "songcharter": __version__}
 
 
 def test_environment_fills_in_what_the_person_has_not_set():
@@ -36,6 +40,9 @@ def test_environment_fills_in_what_the_person_has_not_set():
     env = launch.environment({**RUNTIME, "allin1_python": None, "models_complete": False}, {"PATH": "/bin"})
     assert "SONGCHARTER_ALLIN1_PYTHON" not in env   # the memory rule left allin1 out: the librosa fallback
     assert "HF_HUB_OFFLINE" not in env and "SONGCHARTER_OFFLINE" not in env
+    for other in ("0.0.9", None):   # an update that was stopped: what the new version adds can still come from the hub
+        env = launch.environment({**RUNTIME, "songcharter": other}, {"PATH": "/bin"})
+        assert "HF_HUB_OFFLINE" not in env and env["SONGCHARTER_ALLIN1_PYTHON"] == "/h/runtime/allin1/bin/python"
     for mine in ("0", "1"):   # the person's own value stays
         assert launch.environment(RUNTIME, {"SONGCHARTER_OFFLINE": mine})["SONGCHARTER_OFFLINE"] == mine
 
@@ -168,7 +175,9 @@ def installed(tmp_path, monkeypatch):
              home / "runtime" / "autochart" / "models" / "m.onnx": 4000, home / "bin" / "uv": 500,
              home / "runtime" / "uv-cache" / "archive-v0" / "w": 5000,
              home / "library" / "a" / "notes.chart": 600, home / "uploads" / "u" / "song.mp3": 700,
-             home / "exports" / "x.zip": 100, home / "logs" / "ui.log": 10, home / "doctor.json": 10,
+             home / "exports" / "x.zip": 100,
+             home / "replaced" / "20260101-120000" / "a" / "notes.chart": 300,
+             home / "logs" / "ui.log": 10, home / "doctor.json": 10,
              user / ".cache" / "uv" / "archive-v0" / "w": 5000,
              user / ".cache" / "songcharter" / "models" / "hf" / "f": 800,
              user / ".cache" / "songcharter" / "work" / "song-1" / "stems.npy": 9000,
@@ -189,8 +198,15 @@ def run_uninstall(args, answers):
         asked.append((question, default))
         return answers.pop(0)
 
-    assert launch.uninstall(args, ask=ask, say=said.append) == 0
+    assert launch.uninstall(args, ask=ask, say=said.append, running=lambda: None) == 0
     return said, asked
+
+
+def run_rm(line, user):
+    """The printed line, run as it is; only inside the test's own home."""
+    rm, flags, *paths = shlex.split(line)
+    assert (rm, flags) == ("rm", "-rf") and paths and all(Path(p).is_relative_to(user) for p in paths), line
+    subprocess.run(["bash", "-c", line], check=True)
 
 
 def test_uninstall_no_keeps_the_downloads(installed):
@@ -202,15 +218,32 @@ def test_uninstall_no_keeps_the_downloads(installed):
     for kept in (home / "runtime" / "runtime.json", home / "runtime" / "env" / "lib" / "torch.so", home / "bin" / "uv",
                  home / "runtime" / "uv-cache" / "archive-v0" / "w", cache / "uv" / "archive-v0" / "w",
                  cache / "songcharter" / "models" / "hf" / "f",
-                 cache / "songcharter" / "work" / "song-1" / "stems.npy", home / "library" / "a" / "notes.chart"):
+                 cache / "songcharter" / "work" / "song-1" / "stems.npy", home / "library" / "a" / "notes.chart",
+                 home / "replaced" / "20260101-120000" / "a" / "notes.chart"):
         assert kept.is_file(), kept
     [(question, default)] = asked
     assert default is False and question.startswith(
         "Also delete the downloads (Python packages, Node, autochart and its models: about 0.0 GB) and your song "
-        "caches and library (0.0 GB)?")
+        "caches, your charts and their earlier versions (0.0 GB)?")
     assert "[y/N]" in question and f"kept {home / 'runtime'} and {cache / 'songcharter' / 'models'}: a reinstall " \
         "reuses them, and downloads only install.sh and the app (about 1 MB)" in said
+    # the one line that deletes the rest, run as a person would: all that is left but the charts and the earlier ones an
+    # install into Clone Hero moved out, some edited by hand; where both are is said
+    [line] = [x for x in said if "type this line in Ubuntu: " in x]
+    assert f"Your charts stay in {home / 'library'}" in said
+    assert f"The earlier versions of your charts stay in {home / 'replaced'}" in said
+    run_rm(line.partition("type this line in Ubuntu: ")[2], user)
+    assert sorted(p.name for p in home.iterdir()) == ["library", "replaced"] and not (cache / "songcharter").exists()
+    assert (home / "replaced" / "20260101-120000" / "a" / "notes.chart").is_file()
+    assert (home / "library" / "a" / "notes.chart").is_file() and (cache / "uv" / "archive-v0" / "w").is_file()
     assert said[-1].startswith("To remove everything, if this Ubuntu holds nothing else: wsl --unregister Ubuntu")
+
+
+def test_uninstall_names_only_the_chart_folders_there_are(installed):
+    user, home = installed
+    launch.shutil.rmtree(home / "replaced")
+    said, _ = run_uninstall([], [False])
+    assert f"Your charts stay in {home / 'library'}" in said and not any("earlier" in x for x in said)
 
 
 def test_uninstall_yes_deletes_everything_and_sizes_the_question(installed, monkeypatch):
@@ -218,13 +251,88 @@ def test_uninstall_yes_deletes_everything_and_sizes_the_question(installed, monk
     sizes = []
     monkeypatch.setattr(launch, "du", lambda paths: sizes.append(sorted(p.name for p in paths)) or 2_500_000_000)
     said, asked = run_uninstall([], [True])
-    assert sizes == [["models", "runtime"], ["exports", "library", "uploads", "work"]]   # uv's cache is in runtime/
-    assert "about 2.5 GB) and your song caches and library (2.5 GB)?" in asked[0][0]
+    assert sizes == [["models", "runtime"], ["exports", "library", "replaced", "uploads", "work"]]   # uv's cache is in runtime/
+    assert "about 2.5 GB) and your song caches, your charts and their earlier versions (2.5 GB)?" in asked[0][0]
     cache = user / ".cache"
     for gone in (home, cache / "songcharter", user / ".local" / "bin" / "songcharter"):
         assert not gone.exists(), gone
     assert (user / ".local" / "bin").is_dir()   # only our launcher goes
     assert (cache / "uv" / "archive-v0" / "w").is_file()   # and never another project's uv cache
+
+
+def test_uninstall_changes_nothing_while_songcharter_runs(installed, monkeypatch, capsys):
+    """The page may be charting, and uninstall would delete the program under it. A server busy with a chart answers
+    late (here after 1 s): install.sh waits 3 s for each port, and so does this."""
+    from songcharter.ui import server
+    assert launch.PORTS == server.PORTS
+    assert f"\nUI_TIMEOUT_S={launch.HELLO_TIMEOUT_S} " in (ROOT / "packaging" / "linux" / "install.sh").read_text(
+        encoding="utf-8")
+    user, home = installed
+    before = sorted(p for p in user.rglob("*"))
+
+    class Hello(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            assert self.path == "/api/hello"
+            time.sleep(1)
+            body = json.dumps({"app": "songcharter", "version": __version__}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Hello)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    monkeypatch.setattr(launch, "PORTS", [httpd.server_address[1]])
+    try:
+        assert launch.uninstall(["--yes"], ask=lambda q, d: pytest.fail(q)) == 2
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    assert capsys.readouterr().err == ("songcharter: songcharter is still running: close the songcharter window first, "
+                                       "then type this again. Nothing was changed.\n")
+    assert sorted(p for p in user.rglob("*")) == before
+    assert launch.uninstall(["--yes"], ask=lambda q, d: pytest.fail(q)) == 0 and not home.exists()   # closed: it goes
+
+
+def test_uninstall_runs_on_the_standard_library_alone(installed):
+    """An install closed in the middle of an update may have lost any package: -S leaves site-packages out. Its look
+    at the ports too, with no port of this machine's asked."""
+    user, home = installed
+    code = ("import sys; from songcharter import launch; launch.PORTS = [0, 1]; assert launch._running() is None; "
+            "sys.exit(launch.main(['uninstall', '--yes']))")
+    p = subprocess.run([sys.executable, "-PS", "-c", code], capture_output=True, text=True, timeout=60,
+                       env={"HOME": str(user), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(ROOT)})
+    assert p.returncode == 0 and "songcharter is uninstalled." in p.stdout and not home.exists(), p.stderr
+
+
+@pytest.mark.parametrize("stuck, words", [("uploads", "then type songcharter uninstall again"),
+                                          ("runtime", "type this line, which deletes the rest: rm -rf ")])
+def test_an_uninstall_that_cannot_delete_a_file_can_be_done_again(installed, monkeypatch, capsys, stuck, words):
+    """The command goes last. While its Python is whole it can be typed again; once runtime/ was begun it may not run,
+    so the line that deletes the rest is printed."""
+    user, home = installed
+    real, launcher = launch.shutil.rmtree, user / ".local" / "bin" / "songcharter"
+
+    def rmtree(path, *a, **kw):
+        if Path(path).name == stuck or (stuck == "runtime" and Path(path) == home):
+            raise PermissionError(13, "Permission denied", str(home / stuck))
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(launch.shutil, "rmtree", rmtree)
+    assert launch.uninstall(["--yes"], say=lambda s: None, running=lambda: None) == 2
+    err = capsys.readouterr().err
+    assert words in err and f"{home / stuck} could not be deleted (Permission denied)" in err
+    assert launcher.is_file() and (home / "runtime" / "env" / "lib" / "torch.so").is_file()
+    monkeypatch.setattr(launch.shutil, "rmtree", real)
+    if stuck == "runtime":
+        run_rm(err.partition("deletes the rest: ")[2], user)
+    else:
+        assert launch.uninstall(["--yes"], say=lambda s: None, running=lambda: None) == 0
+    assert not home.exists() and not launcher.exists()
 
 
 def test_du_counts_a_hardlinked_file_once(tmp_path):

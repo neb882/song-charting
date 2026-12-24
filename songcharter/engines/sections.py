@@ -335,7 +335,8 @@ def checkpoint_paths(model: str, download: Callable[..., str] | None = None) -> 
         path = Path(download(ALLIN1_REPO, file, revision=ALLIN1_REVISION))
         got = _sha256(path)
         if got != sha:
-            raise RuntimeError(f"allin1 {file} has SHA-256 {got}, not the pinned {sha}; delete it and run again")
+            raise RuntimeError(f"allin1 {file} is damaged (SHA-256 {got}, not the pinned {sha}): close songcharter and "
+                               "paste the install line again, which downloads it again (from a checkout: delete it)")
         out.append(path)
     return out
 

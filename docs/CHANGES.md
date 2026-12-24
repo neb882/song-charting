@@ -14,7 +14,7 @@ newest entry at the top of the release's guide as "What's new", and refuses to b
 - Shuffled songs keep their swing: notes land where the band plays them, not on straight lines.
 - Finding a song's sections takes less than half the memory, so long songs fit on a 16 GB PC.
 - The page keeps the song you are looking at open while others finish, and takes songs dropped anywhere on it.
-- An install whose connection keeps dropping goes on where it stopped, and says so when a file is gone for good.
+- An install that lost its connection or was closed halfway goes on, and is put right, when you paste the line again.
 
 ## 0.5.1
 

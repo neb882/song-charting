@@ -4,8 +4,14 @@
 #   2. packaging/release/build.sh's assets, given to the install as a folder (--from);
 #   3. in `docker run ubuntu:26.04`, after `apt-get install -y curl ca-certificates git xz-utils` (the WSL image's
 #      tools) and `useradd -m friend`, as friend:
-#      - the install with --lane auto, killed during its uv sync, then run again: exit 0, and the cpu lane with "no
-#        NVIDIA GPU found" (the runner has no nvidia-smi);
+#      - the install with --lane auto, killed during its uv sync's downloads;
+#      - run again and killed (SIGKILL) while uv links the packages, between its "Prepared" and "Installed": uv is held
+#        (SIGSTOP) every few milliseconds until a package's files are half there and uv would take it for installed;
+#      - run again: exit 0, the half package installed again without a download, every file of both environments there,
+#        and the cpu lane with "no NVIDIA GPU found" (the runner has no nvidia-smi);
+#      - pasted again on a terminal and the terminal closed at step 7: nothing of the install runs on (its lock is free);
+#      - pasted again on a terminal (`script`): nothing in runtime/ changes but what each run writes, nothing is
+#        downloaded, the look at the files takes a few seconds, and the diagnostics zip has the run's log, cleaned;
 #      - `songcharter doctor` exits 0;
 #      - the clip ($CI_CLIP), charted on the CPU, passes check_gate.py;
 #      - uninstall answering No, then the install again: exit 0, with no download (no uv "Downloading" line, no fetch
@@ -95,9 +101,44 @@ tail -n 1 /tmp/install-1.log | grep -q "failed: .*Run the same command again to 
 echo "killed during the uv sync: exit $code"'
 keep /tmp/install-1.log
 
-friend "the install again" '
+# what of an environment's packages is not whole, by the install's own look at them
+DAMAGED='
+home=$HOME/.local/share/songcharter
+damaged() { PYTHONPATH=$(echo "$home"/app/*) "$home/runtime/$1/bin/python" -PS -m songcharter.runtime packages "$home/runtime/$1"; }'
+friend "the install again, killed while uv links the packages" "$DAMAGED"'
+UV_CONCURRENT_INSTALLS=1 setsid bash /dist/install.sh --from /dist --lane auto --yes >/tmp/install-killed.log 2>&1 &
+pid=$!
+bad="" held=0
+until compgen -G "$home/runtime/env/lib/python3*/site-packages/*.dist-info" >/dev/null; do
+  kill -0 "$pid" 2>/dev/null || { tail -n 20 /tmp/install-killed.log; echo "30-install: no package was linked"; exit 1; }
+  sleep 0.01
+done
+while ! grep -qE "^Installed [0-9]+ packages" /tmp/install-killed.log && kill -STOP -- "-$pid" 2>/dev/null; do
+  held=$((held + 1))
+  bad=$(damaged env)
+  [ -z "$bad" ] || break
+  kill -CONT -- "-$pid"
+  sleep 0.005
+done
+kill -KILL -- "-$pid"
+code=0
+wait "$pid" || code=$?
+grep -qE "^Prepared [0-9]+ packages" /tmp/install-killed.log || { echo "30-install: killed before uv had prepared the packages"; exit 1; }
+if grep -qE "^Installed [0-9]+ packages" /tmp/install-killed.log; then echo "30-install: uv was done before a package was half there"; exit 1; fi
+[ -n "$bad" ] && [ "$code" -eq 137 ] || { echo "30-install: not killed with a package half there"; exit 1; }
+echo "killed between Prepared and Installed (exit $code, held $held times), half there: $bad"'
+keep /tmp/install-killed.log
+
+friend "the install again" "$DAMAGED"'
 bash /dist/install.sh --from /dist --lane auto --yes >/tmp/install-2.log 2>&1 || { tail -n 40 /tmp/install-2.log; exit 1; }
 tail -n 4 /tmp/install-2.log
+grep "^songcharter.s environment: an earlier install was stopped before it was whole; installing again: " /tmp/install-2.log
+sed -n "/^songcharter.s environment: /,/^allin1.s environment: /p" /tmp/install-2.log >/tmp/repair.txt
+if grep -n "Download" /tmp/repair.txt; then echo "30-install: the repair downloaded"; exit 1; fi
+for env in env allin1; do
+  bad=$(damaged "$env")
+  [ -z "$bad" ] || { echo "30-install: not whole after the repair: $env: $bad"; exit 1; }
+done
 grep -q "\"lane\": \"cpu\"" ~/.local/share/songcharter/runtime/runtime.json
 grep -q "\"lane_reason\": \"no NVIDIA GPU found\"" ~/.local/share/songcharter/runtime/runtime.json
 du -sh ~/.local/share/songcharter ~/.cache/songcharter
@@ -106,6 +147,64 @@ du -sh ~/.local/share/songcharter/runtime/uv-cache   # in the home: its own du, 
 keep /tmp/install-2.log /home/friend/.local/share/songcharter/runtime/runtime.json \
   /home/friend/.local/share/songcharter/doctor.json
 quiet "$art/install-2.log"
+
+friend "the window closed while it installs" "$DAMAGED"'
+lock=$home/runtime/state/install.lock
+script -qefc "bash /dist/install.sh --from /dist --lane auto --yes" /dev/null </dev/null >/tmp/install-closed.txt 2>&1 &
+window=$!
+until grep -q "== \[7/10\]" /tmp/install-closed.txt; do
+  kill -0 "$window" 2>/dev/null || { tail -n 20 /tmp/install-closed.txt; echo "30-install: it never reached step 7"; exit 1; }
+  sleep 0.05
+done
+if flock -n "$lock" true; then echo "30-install: a running install does not hold its lock"; exit 1; fi
+kill -KILL "$window"   # the terminal goes with it
+start=$(date +%s%N)
+flock -w 10 "$lock" true || { echo "30-install: the install runs on after its window was closed"; exit 1; }
+log=$(echo "$home"/logs/install-*.log)
+[ -s "$log" ]
+if grep -a "is installed" "$log"; then echo "30-install: the install went on to its end"; exit 1; fi
+echo "all of it ended $((($(date +%s%N) - start) / 1000000)) ms after the window ($(script --version))"
+rm "$log"'
+
+friend "the line pasted again on a terminal" "$DAMAGED"'
+files() { find "$home/runtime" -name __pycache__ -prune -o -path "$home/runtime/state" -prune -o -type f \
+  -printf "%P %s %i %T@\n" | sort; }
+files >/tmp/files-1.txt
+start=$SECONDS
+code=0
+script -qefc "stty cols 90; bash /dist/install.sh --from /dist --lane auto --yes" /dev/null </dev/null >/tmp/install-tty.txt || code=$?
+[ "$code" -eq 0 ] || { tail -n 40 /tmp/install-tty.txt; exit 1; }
+echo "a healthy install pasted again: $((SECONDS - start)) s in all"
+files >/tmp/files-2.txt
+echo "$(wc -l </tmp/files-1.txt) files; changed:"
+{ diff /tmp/files-1.txt /tmp/files-2.txt || true; } | sed -n "s/^[<>] //p" | cut -d" " -f1 | sort -u | tee /tmp/changed.txt
+# what each run writes: our two notes, uv in its cache, and `uv python install` two marks of its Python
+if grep -vE "^(runtime\.json|uv-cache\.key|uv-cache/.*|(env|allin1)/\.lock|python/[^/]*/(BUILD|lib/python3[^/]*/EXTERNALLY-MANAGED))$" \
+  /tmp/changed.txt; then
+  echo "30-install: the healthy install changed the files above"
+  exit 1
+fi
+if grep -naE "installing again|cache: emptied|Download(ing|ed) |^fetch " /tmp/install-tty.txt; then
+  echo "30-install: the healthy install did the above again"
+  exit 1
+fi
+start=$(date +%s%N)
+damaged env
+damaged allin1
+ms=$((($(date +%s%N) - start) / 1000000))
+echo "the look at both environments: $ms ms"
+[ "$ms" -lt 10000 ]
+log=$(echo "$home"/logs/install-*.log)
+[ -s "$log" ]
+~/.local/bin/songcharter diagnostics --out /tmp/diagnostics.zip >/dev/null
+"$home/runtime/env/bin/python" - "logs/${log##*/}" <<PY
+import os, sys, zipfile
+text = zipfile.ZipFile("/tmp/diagnostics.zip").read(sys.argv[1]).decode()
+assert "== [7/10] The environments" in text and "is installed" in text, text
+assert not [c for c in text if ord(c) < 32 and c != "\n"] and os.environ["HOME"] not in text, text
+print("the diagnostics zip has the log, cleaned:", len(text), "characters")
+PY'
+keep /tmp/install-tty.txt /tmp/changed.txt
 
 friend "doctor" '~/.local/bin/songcharter doctor --json /tmp/doctor-full.json'
 keep /tmp/doctor-full.json

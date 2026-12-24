@@ -12,24 +12,30 @@ being imported instead.
   * **The environment** (`environment`): where songcharter finds Node, scan-chart, autochart, allin1's Python, ffmpeg
     and the models, Node's folder first on PATH (assemble finds scan-chart's node there), the hub quiet (no progress
     bars, no warnings: M5-08), and, once the install's models are in, the hub offline (HF_HUB_OFFLINE=1), so a launch
-    with no network works. SONGCHARTER_OFFLINE is
+    with no network works. Not when runtime.json is another version's (`finished`: an update that was stopped after the
+    new code was in): songcharter starts all the same, a box on the page and doctor say to paste the install line
+    again, and a model the new version added can still come from the hub. SONGCHARTER_OFFLINE is
     left unset: the lyrics aligner's weights, which the install does not fetch, download on the first song with
     lyrics (engines/lyrics.weights_path), and ADTOF's would come again if deleted. Each of songcharter's own
     downloads is pinned and hash-checked and made only when its file is missing: a file already there never goes back
     to the network. A variable the person set wins (SONGCHARTER_OFFLINE=1 forbids those downloads), but for PATH.
   * **--from-shortcut.** The shortcut's window closes when the command ends, so on any non-zero exit the error stays
     on the screen with "Press Enter to close this window" (a launch failure must never just close the window).
-  * **uninstall** removes the shortcut, the launcher, the app and runtime/state, then asks once whether the
-    downloads and the song caches and library go too (No keeps runtime/, which holds uv's cache, runtime/uv-cache,
-    and the models, so a reinstall downloads only install.sh and the app, about 1 MB; none of it with install.sh's
-    --from). It counts and deletes only songcharter's own folders: never the person's ~/.cache/uv, which other uv
+  * **uninstall** changes nothing while a songcharter server answers on the page's ports (exit 2). It removes the
+    shortcut, the app and runtime/state, then asks once whether the downloads, the song caches and the charts go too
+    (No keeps runtime/, which holds uv's cache, runtime/uv-cache, and the models, so a reinstall downloads only
+    install.sh and the app, about 1 MB, none of it with install.sh's --from; it prints the one line that deletes what
+    is left, and where the charts are). The launcher goes last, so an uninstall that was stopped can be run again; a
+    file that cannot be deleted ends it with a plain line, the launcher kept (exit 2). It counts and deletes only songcharter's own folders: never the person's ~/.cache/uv, which other uv
     projects share. It offers to restore the .wslconfig songcharter backed up, and never deletes .wslconfig. `--yes`
     answers yes to both questions.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -42,6 +48,10 @@ LAUNCHER = Path("~/.local/bin/songcharter")
 LAUNCHER_MARK = "songcharter.launch"   # in our launcher: uninstall deletes only a launcher that has it
 FROM_SHORTCUT = "--from-shortcut"
 GB = 10 ** 9
+# the page's ports (ui.server.PORTS) and the wait for each one's answer, install.sh's: a server busy with a chart is
+# slow. Asked here with the standard library alone: ui.server needs packages an install that broke may have lost
+PORTS = range(8765, 8785)
+HELLO_TIMEOUT_S = 3
 
 
 def home_dir() -> Path:
@@ -62,6 +72,12 @@ def load_runtime(home: Path) -> dict | None:
         return None
 
 
+def finished(runtime: Mapping) -> bool:
+    """Whether the install that wrote runtime.json (its last file but doctor.json) was this version's."""
+    from . import __version__
+    return runtime.get("songcharter") == __version__
+
+
 def environment(runtime: Mapping, base: Mapping[str, str] | None = None) -> dict[str, str]:
     """`base` (os.environ) with what the install's runtime.json says: SONGCHARTER_HOME, SONGCHARTER_NODE,
     SONGCHARTER_AUTOCHART, SONGCHARTER_ALLIN1_PYTHON (only when it is not null: the memory rule),
@@ -70,9 +86,9 @@ def environment(runtime: Mapping, base: Mapping[str, str] | None = None) -> dict
     requests" warning, which the hub logs at warning level; its errors still show, and still raise), PYTHONUTF8=1,
     PYTHONSAFEPATH=1 (a child Python, such as the UI's chart job, imports songcharter from the install, never from a
     songcharter/ folder in the current one), MPLCONFIGDIR in songcharter's cache (the preview's matplotlib keeps its font cache there, not
-    in ~/.cache/matplotlib and ~/.config/matplotlib, which uninstall would leave), and, when models_complete,
-    HF_HUB_OFFLINE=1 (never SONGCHARTER_OFFLINE: the module docstring); each only where `base` has no value of its
-    own. PATH gets Node's folder first."""
+    in ~/.cache/matplotlib and ~/.config/matplotlib, which uninstall would leave), and, when models_complete and the
+    install is this version's (`finished`), HF_HUB_OFFLINE=1 (never SONGCHARTER_OFFLINE: the module docstring);
+    each only where `base` has no value of its own. PATH gets Node's folder first."""
     from .cache import user_cache
     env = dict(os.environ if base is None else base)
     values = {"SONGCHARTER_HOME": runtime.get("home"), "SONGCHARTER_NODE": runtime.get("node"),
@@ -82,7 +98,7 @@ def environment(runtime: Mapping, base: Mapping[str, str] | None = None) -> dict
               "HF_HOME": runtime.get("hf_home"), "HF_HUB_DISABLE_SYMLINKS_WARNING": "1",
               "HF_HUB_DISABLE_PROGRESS_BARS": "1", "HF_HUB_VERBOSITY": "error", "PYTHONUTF8": "1",
               "PYTHONSAFEPATH": "1", "MPLCONFIGDIR": user_cache() / "matplotlib"}
-    if runtime.get("models_complete"):
+    if runtime.get("models_complete") and finished(runtime):
         values["HF_HUB_OFFLINE"] = "1"
     for key, value in values.items():
         if value is not None:
@@ -175,14 +191,47 @@ def _ours(launcher: Path) -> bool:
         return False
 
 
-def uninstall(args: list[str], *, ask: Callable[[str, bool], bool] = _ask,
-              say: Callable[[str], None] = print) -> int:
-    """`songcharter uninstall [--yes]` (module docstring); 0, or 2 for bad usage."""
+def _running() -> tuple[int, dict] | None:
+    """The first of the page's ports where a songcharter server answers /api/hello, with its answer, if any."""
+    for port in PORTS:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=HELLO_TIMEOUT_S)
+        try:
+            c.request("GET", "/api/hello")
+            hello = json.loads(c.getresponse().read(65536))
+        except (OSError, ValueError, http.client.HTTPException):   # nothing there, or not songcharter
+            continue
+        finally:
+            c.close()
+        if isinstance(hello, dict) and hello.get("app") == "songcharter":
+            return port, hello
+    return None
+
+
+def uninstall(args: list[str], *, ask: Callable[[str, bool], bool] = _ask, say: Callable[[str], None] = print,
+              running: Callable[[], tuple[int, dict] | None] = _running) -> int:
+    """`songcharter uninstall [--yes]` (module docstring); 0, or 2 for bad usage, a songcharter that is running, or a
+    file that could not be deleted."""
     unknown = [a for a in args if a not in ("--yes", FROM_SHORTCUT)]
     if unknown:
         print(f"usage: songcharter uninstall [--yes] (not {' '.join(unknown)})", file=sys.stderr)
         return 2
-    yes = "--yes" in args
+    if running() is not None:
+        print("songcharter: songcharter is still running: close the songcharter window first, then type this again. "
+              "Nothing was changed.", file=sys.stderr)
+        return 2
+    try:
+        return _uninstall("--yes" in args, ask, say)
+    except OSError as e:
+        print(f"songcharter: uninstall stopped: {_undeleted(e)}. Restart the PC, then type songcharter uninstall "
+              "again.", file=sys.stderr)
+        return 2
+
+
+def _undeleted(e: OSError) -> str:
+    return f"{e.filename or 'a file'} could not be deleted ({e.strerror or type(e).__name__})"
+
+
+def _uninstall(yes: bool, ask: Callable[[str, bool], bool], say: Callable[[str], None]) -> int:
     from . import wsl, wslsetup
     from .cache import user_cache
     home, launcher = home_dir(), LAUNCHER.expanduser()
@@ -190,24 +239,41 @@ def uninstall(args: list[str], *, ask: Callable[[str, bool], bool] = _ask,
     windows = wslsetup.windows_side() if wsl.is_wsl() else None
     if windows and windows.get("shortcut") is not None:
         _remove(windows["shortcut"], say)
-    if _ours(launcher):
-        _remove(launcher, say)
     for path in (home / "app", home / "runtime" / "state"):
         _remove(path, say)
 
     runtime, models, cache = home / "runtime", user_cache() / "models", user_cache()
     downloads = du([runtime, models])   # runtime/ holds uv's cache too (install.sh's runtime/uv-cache)
+    charts = [home / "library", home / "replaced"]   # replaced/: what an install into Clone Hero moved out
     songs = du([*(p for p in (cache.iterdir() if cache.is_dir() else []) if p != models),
-                home / "library", home / "uploads", home / "exports"])
+                *charts, home / "uploads", home / "exports"])
     question = (f"Also delete the downloads (Python packages, Node, autochart and its models: about "
-                f"{downloads / GB:.1f} GB) and your song caches and library ({songs / GB:.1f} GB)? A reinstall reuses "
-                "the downloads if you keep them. [y/N]")
+                f"{downloads / GB:.1f} GB) and your song caches, your charts and their earlier versions "
+                f"({songs / GB:.1f} GB)? A reinstall reuses the downloads if you keep them. [y/N]")
     if yes or ask(question, False):
-        for path in (home, cache):
-            _remove(path, say)
+        # this Python is in runtime/: it goes last, so that a stop before it leaves a songcharter that can uninstall
+        _remove(cache, say)
+        for path in sorted(home.iterdir()) if home.is_dir() else []:
+            if path != runtime:
+                _remove(path, say)
+        try:
+            _remove(home, say)
+        except OSError as e:   # part of this Python may be gone, so songcharter cannot be asked again
+            print(f"songcharter: uninstall stopped: {_undeleted(e)}. Restart the PC, open Ubuntu and type this line, "
+                  f"which deletes the rest: rm -rf {shlex.quote(str(home))} {shlex.quote(str(launcher))}",
+                  file=sys.stderr)
+            return 2
     else:
         say(f"kept {runtime} and {models}: a reinstall reuses them, and downloads only install.sh and the app "
             "(about 1 MB)")
+        rest = [p for p in (sorted(home.iterdir()) if home.is_dir() else []) if p not in charts] + [cache]
+        say("To delete that too, but not your charts, type this line in Ubuntu: rm -rf "
+            + " ".join(shlex.quote(str(p)) for p in rest if p.exists()))
+        for folder, what in zip(charts, ("Your charts", "The earlier versions of your charts")):
+            if folder.is_dir():
+                say(f"{what} stay in {folder}")
+    if _ours(launcher):   # last: until here the command still works
+        _remove(launcher, say)
 
     backups = (windows or {}).get("backups") or []
     if backups:

@@ -149,7 +149,7 @@ def test_doctor_gives_the_same_reason(tmp_path, monkeypatch):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     monkeypatch.setattr(D, "WSL_NVIDIA_SMI", tmp_path / "none")
     fake_smi(tmp_path, monkeypatch, BLOCKED)
-    monkeypatch.setattr(D, "components", lambda full=True: {})
+    monkeypatch.setattr(D, "components", lambda full=True, models=True: {})
     r = D.report(full=False)
     assert r["gpu"] is None and r["gpu_error"] == ("nvidia-smi failed (exit 255): Failed to initialize NVML: GPU access "
                                                    "blocked by the operating system")
@@ -355,9 +355,57 @@ def test_the_report_reads_the_installs_lane(tmp_path, monkeypatch):
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "runtime.json").write_text(json.dumps({"lane": "cpu", "lane_reason": "asked for with "
                                                                    "--lane cpu", "home": "/h"}), encoding="utf-8")
-    assert D._install() == {"lane": "cpu", "lane_reason": "asked for with --lane cpu"}
+    assert D._install() == {"lane": "cpu", "lane_reason": "asked for with --lane cpu", "songcharter": None}
     (tmp_path / "runtime" / "runtime.json").write_text("{", encoding="utf-8")
     assert D._install() is None
+
+
+def test_an_update_that_did_not_finish_is_a_problem():
+    """runtime.json, which an install writes last, is another version's than the code."""
+    def problems(theirs):
+        return D.findings(base_report(songcharter="0.6.0", install={"lane": "cpu", "songcharter": theirs}))[0]
+
+    assert problems("0.5.1") == [D.UNFINISHED] and "paste the install line again" in D.UNFINISHED
+    assert problems("0.6.0") == [] and problems(None) == []   # a doctor.json from before this says nothing of it
+
+
+def test_packages_and_models_that_are_not_there_are_problems():
+    """Without torch, demucs or librosa no song can be charted: it was a note ("CPU mode: torch is not installed"), or
+    nothing, and doctor said OK."""
+    comps = base_report()["components"]
+    r = base_report(torch={"installed": False, "error": "No module named 'torch'"}, install={"lane": "cpu"},
+                    device={"chosen": "cpu", "reason": D.NO_TORCH},
+                    components={**comps, "demucs": {"ok": False, "error": "No module named 'torch'"}})
+    problems, notes = D.findings(r)
+    assert problems == ["torch and demucs cannot be loaded, and no song can be charted without: close songcharter and "
+                        "paste the install line again"]
+    assert not any("CPU mode" in n for n in notes)
+    problems, _ = D.findings(base_report(components={**comps, "librosa": {"ok": False}}))
+    assert problems == ["librosa cannot be loaded, and no song can be charted without: install songcharter's packages "
+                        "again"]   # a checkout
+    problems, _ = D.findings(base_report(components={**comps, "models": {"ok": False, "error": "the drum model"}}))
+    assert problems == ["model files are missing or damaged (the drum model): close songcharter and paste the install "
+                        "line again, which downloads them again"]
+    assert D.findings(base_report(components={**comps, "models": {"ok": True}}, torch={"installed": True})) == ([], [])
+
+
+def test_doctor_checks_the_models_of_an_install_only(tmp_path, monkeypatch):
+    """Not from a checkout, not with --quick, not when the install has just made them; a look that fails is a problem,
+    not a crash."""
+    from songcharter import runtime
+    for name in ("_ffmpeg", "_node", "_scan_chart", "_allin1"):
+        monkeypatch.setattr(D, name, lambda: {"ok": True})
+    monkeypatch.setattr(runtime, "bad_models", lambda home: ["the drum model"] if home == tmp_path else [])
+    monkeypatch.delenv("SONGCHARTER_HOME", raising=False)
+    assert "models" not in D.components(full=True)
+    (tmp_path / "runtime").mkdir()
+    (tmp_path / "runtime" / "runtime.json").write_text('{"lane": "cpu"}', encoding="utf-8")
+    monkeypatch.setenv("SONGCHARTER_HOME", str(tmp_path))
+    assert D.components(full=True)["models"] == {"ok": False, "error": "the drum model"}
+    assert "models" not in D.components(full=False) and "models" not in D.components(full=True, models=False)
+    monkeypatch.setattr(runtime, "bad_models", lambda home: 1 / 0)
+    assert D.components(full=True)["models"] == {"ok": False, "error": "they could not be checked: ZeroDivisionError: "
+                                                                       "division by zero"}
 
 
 def test_wsl_memory_against_wslconfig():
