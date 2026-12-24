@@ -27,6 +27,8 @@
       - in autochart's scratch folder, its separation's mel tables: engine-cache\\features\\fretformer_demucs_v1\\
         <64 hex>\\demucs_default\\stems_htdemucs_6s\\audio_<26 hex>\\mel-tables.bin (188: our driver's engine-cache
         layout, and the engine's own stem folder name, which it cuts to 32 characters on Windows).
+    The new engine (fretformer3.py) keeps its own under f3\\<8 hex>-cpu3 there, 2 characters deeper (190, 258 with the
+    profile below), and its charts in the work folder's f3\\ (short: under the take's report).
     Inside the work folder, as <work>\\guitar\\work, that scratch would run to 319 characters with a profile of
     C:\\Users\\<20 characters>\\AppData\\Local and a 40-character name. In <cache>\\ac\\<8 hex> the deepest file
     there is 256 characters, and the work folder's 182. But autochart writes each of these files through a staging
@@ -91,6 +93,8 @@ _MEL_FOLDER = ("engine-cache\\features\\fretformer_demucs_v1\\" + "f" * 64 + "\\
 DEEPEST = {
     "work": "guitar\\seed_20260609\\autochart_run\\expert_full_song_report.json",
     "scratch": _MEL_FOLDER + "\\mel-tables.bin",
+    "scratch, new engine": ("f3\\" + "f" * 8 + "-cpu3\\features\\fretformer_demucs_v1\\" + "f" * 64
+                            + "\\demucs_default\\stems_mel_stems\\" + ("audio_" + "f" * 64)[:32] + "\\mel-tables.bin"),
     "staging": _MEL_FOLDER + "\\.mel-tables.bin.tmp-" + "4" * 10 + "-" + "-".join("f" * n for n in (8, 4, 4, 4, 12)),
 }
 

@@ -552,13 +552,6 @@ def test_the_list_names_every_file_the_program_loads():
     assert {f"{F.APP}/{p.relative_to(app).as_posix()}" for p in found} | read == set(F.APP_FILES)
 
 
-def test_it_is_not_offered_anywhere_yet():
-    """Until order 4 wires it in, no other module of the app knows it: a release from main has today's engine alone."""
-    for path in (ROOT / "songcharter").rglob("*.py"):
-        if path.name != "fretformer3.py":
-            assert "fretformer3" not in path.read_text(encoding="utf-8"), path.name
-
-
 @pytest.mark.parametrize("bad", [{"parts": ()}, {"parts": ("guitar", "guitar")}, {"parts": ("keys",)}, {"seed": -1},
                                  {"seed": True}, {"device": "cuda"}, {"threads": 0}])
 def test_a_call_that_cannot_be_right_is_refused(stand, bad):

@@ -1,5 +1,5 @@
 """Guitar and bass (and drums, if they are chosen) from Fretformer 3, dvar0/autochart's newer engine, run as a separate
-program (DESIGN.md 2.7, "The new engine"). Not the default, and not offered anywhere yet.
+program (DESIGN.md 2.7, "The new engine"). Not the default: `songcharter chart --engine fretformer3` runs it (pipeline.py).
 
 One `generate` call makes one song's parts: Python writes the job the engine's own app would write, runs the engine's own
 command (`node engine/bin/autochart-engine.cjs generate --job ...`) once a part, and keeps what came out. No AGPL code is
@@ -7,7 +7,8 @@ imported; the one line of JavaScript of ours that runs beside it sets the thread
 
   * **Where it is.** Beside today's engine, in the same folder ($SONGCHARTER_AUTOCHART): the app's files in `src3/`, the
     models in `models3/`, and the one `node_modules` both use. `needed(parts)` is the one list of the files a run needs;
-    `find_install` says which of them are missing. autochart.py, its driver and its folders are not touched: their
+    `find_install` says which of them are missing, and `ready` also asks the install, as names alone do not show an old
+    program that an update left. autochart.py, its driver and its folders are not touched: their
     hashes key the takes people have.
   * **Input.** The gapless decode, work/decode.wav, which today's engine reads too, so times are seconds of our decode.
   * **Settings.** fretformer3_settings.json: the values the engine's app builds at its defaults, as the fair test of
@@ -33,7 +34,9 @@ imported; the one line of JavaScript of ours that runs beside it sets the thread
   * **What can go wrong** ends as an error with one thing to do: `NoBeatFound` (an InputError), or `EngineError` (a
     ToolError) with its `reason`: "missing" (files of the engine), "stopped" (from outside, most likely for memory),
     "timeout", "disk", "beats" (parts with different ones) and "failed". Nothing falls back to another engine by itself.
-    A part without notes (a song with no bass) is no error: it is in `Song.empty`, with a warning.
+    A part without notes (a song with no bass) is no error: it is in `Song.empty`, with a warning. `NoNotesFound` is for
+    the caller that is left with no part at all. The words name the other engine as the page does; `for_terminal` says
+    them for the command line.
 """
 from __future__ import annotations
 
@@ -53,6 +56,7 @@ from typing import Callable, Mapping, Sequence
 from .. import audio as A
 from ..errors import InputError, ToolError
 from ..importers import _chart_sections, _Clock, _decode, _parse_chart, read_song
+from ..launch import finished, load_runtime
 from .autochart import REPO_INSTALL, sha256
 
 SOURCE = "fretformer3"           # what beats.json and the record call this engine
@@ -69,6 +73,7 @@ FIRST_SEED = 1                   # the engine's seed for the app's seed 0
 BEAT_DETECTOR = "md_beat_this_v1_onnx"   # timing.json's name for the beat finder the settings ask for
 TAKE = "take.json"
 OLD_ENGINE = '"The one from 0.5"'        # the page's name for today's engine
+OLD_OPTION = "--engine fretformer2"      # and the command line's (for_terminal)
 
 # The files a run on the processor needs, in the engine folder. The installer's list is checked against `needed`.
 # (The beat finder loads its two _cpu files on the processor, but does not start without the other two beside them.
@@ -130,6 +135,19 @@ class NoBeatFound(InputError):
     def __init__(self) -> None:
         super().__init__(f"The new engine found no beat in this song, so it cannot chart it. Choose {OLD_ENGINE} and "
                          "chart it again.")
+
+
+class NoNotesFound(InputError):
+    """A song in which the engine hears beats and writes no note for any part asked for, such as one long tone."""
+
+    def __init__(self, parts: Sequence[str]) -> None:
+        super().__init__(f"The new engine found no {' and no '.join(parts)} notes in this song, so there is nothing to "
+                         f"chart. Choose {OLD_ENGINE} and chart it again.")
+
+
+def for_terminal(text: str) -> str:
+    """An error's words for somebody who typed the command: the page's choice by the option that makes it."""
+    return text.replace(f"Choose {OLD_ENGINE}", f"Add {OLD_OPTION}").replace(f"choose {OLD_ENGINE}", f"add {OLD_OPTION}")
 
 
 @dataclass(frozen=True)
@@ -202,9 +220,9 @@ def _missing(root: Path, parts: Sequence[str]) -> list[str]:
 
 def _incomplete(missing: Sequence[str], part: str | None = None) -> EngineError:
     n = len(missing)
-    error = EngineError("missing", f"The new engine is not complete on this computer: {n} of its files "
+    error = EngineError("missing", f"The new engine is not complete on this computer: {n or 'some'} of its files "
                                    f"{'is' if n == 1 else 'are'} missing. Close songcharter and paste the install line "
-                                   "again, which downloads them.", part)
+                                   f"again, which downloads them. To chart a song now, choose {OLD_ENGINE}.", part)
     error.missing = list(missing)
     return error
 
@@ -219,6 +237,23 @@ def find_install(root: Path | str | None = None, node: str | None = None,
     if missing:
         raise _incomplete(missing)
     return Install(node, root.resolve())
+
+
+def ready(parts: Sequence[str] = ("guitar", "bass")) -> Install:
+    """`find_install`, and what the install says of itself: runtime.json's `engine3` ("ready"), when the engine folder is
+    that install's ($SONGCHARTER_HOME, which the launcher sets). After an update whose last step gave way the files can
+    all be there by name with the old program among them; the same goes for a runtime.json that another version wrote (an
+    update that was stopped). Not from an install, or a folder of the person's own: the names decide."""
+    home = os.environ.get("SONGCHARTER_HOME")
+    runtime = load_runtime(Path(home)) if home else None
+    root = Path(os.environ.get("SONGCHARTER_AUTOCHART") or REPO_INSTALL)
+    if isinstance(runtime, dict) and runtime.get("autochart") and Path(runtime["autochart"]).resolve() == root.resolve():
+        state = runtime.get("engine3")
+        if isinstance(state, dict) and not state.get("ready"):
+            raise _incomplete(list(state.get("missing") or []))
+        if not finished(runtime):
+            raise _incomplete([])
+    return find_install(root, parts=parts)
 
 
 def _text_sha(value) -> str:
@@ -257,8 +292,8 @@ def part_key(input_sha: str, part: str, seed: int, device: str, threads: int, in
 
 def cache_folder(scratch: Path, installed: dict, device: str, threads: int) -> Path:
     """The engine's own cache (stem tables and beats) under `scratch`: another install, device or thread count has one
-    of its own (the module docstring)."""
-    return scratch / "f3" / f"{installed['install'][:12]}-{device}{threads}"
+    of its own (the module docstring). Short names: the files below it are as deep as Windows allows (cache.DEEPEST)."""
+    return scratch / "f3" / f"{installed['install'][:8]}-{device}{threads}"
 
 
 def job(install: Install, audio: Path, input_sha: str, part: str, seed: int, output: Path, cache: Path,
