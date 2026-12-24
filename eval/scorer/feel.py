@@ -17,7 +17,7 @@ The pairing under every measure but F1@50: the audio's offset removed, then onse
               fret (open = -1) goes the same way in both. F1 = 2 x hits / (human + candidate transitions).
               floor: the same for the candidate's times with one fret held
   pads        drums. F1 over single hits: the paired onset holds the same pad with the same cymbal flag, both charts as
-              heard (heard())
+              heard (scan_notes.cjs resolves the disco flips)
   cymbals     drums. Of the human's hi-hat (yellow), ride (blue) and crash (green) hits paired one cymbal to one, the
               share on the same cymbal; none for a chart with under 10 such pairs of that cymbal
   repeats     of the human's measures that are exactly the one before (eval/m8/lanes-drums/measure.py's definition: each
@@ -97,18 +97,6 @@ def hand(ro, co, pairs):
 
 def one_fret(co):
     return [{**o, 'lanes': [0]} for o in co]
-
-
-def heard(notes):
-    """Drum notes with the disco-flip sections as heard. scan-chart flags red and yellow notes there 'disco': the red is
-    the hi-hat and the yellow, tom or cymbal, is the snare. 'discoNoflip' notes are already as heard."""
-    out = []
-    for n in notes:
-        if 'disco' in n['flags'] and n['type'] in ('redDrum', 'yellowDrum'):
-            red = n['type'] == 'redDrum'
-            n = {**n, 'type': 'yellowDrum' if red else 'redDrum', 'flags': ['cymbal'] if red else []}
-        out.append(n)
-    return out
 
 
 def pads(ro, co, pairs):
@@ -211,9 +199,6 @@ def part_measures(rsc, csc, part, lag_ms=0.0, pad_s=0.0):
     out = {'missing': False, 'f1_50': old['onset_50ms']['f1'], 'n_ref': len(ro), 'n_cand': len(co),
            'n_cand_outside_ref': len(co) - len(inside)}
     rn, cn = rtr[key], ctr[key]
-    if part == 'drums':
-        rn, cn = heard(rn), heard(cn)
-        ro, co = S.onsets(rn, rs, part), S.onsets(cn, cs, part)
     rt, ct = [o['t'] for o in ro], [o['t'] for o in co]
     pairs = pair(rt, ct)
     out['n_pairs'] = len(pairs)

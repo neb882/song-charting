@@ -7,7 +7,11 @@
 //  - each track also carries its star power phrases and solo sections (starPower, solos: tick, length, ms, msLength),
 //  - each track also carries its hash, scan-chart's calculateTrackHash (the hash Chorus Encore gives a track: the
 //    resolution, tempos, time signatures, star power, solos, flex lanes, drum fills and every note's tick, length,
-//    type and flags) of this parse.
+//    type and flags) of this parse,
+//  - the drums are printed as heard. In a disco-flip section (`[mix 3 drums0d]`) the human writes the hi-hat red and
+//    the snare yellow, and scan-chart gives the notes as written with the flag `disco`: here that red is the
+//    yellow cymbal and that yellow (tom or cymbal) the red drum, `rawType` and `rawFlags` keep what was written, and
+//    the track's discoFlipped counts such notes. `discoNoflip` notes are already as heard. The hash is the raw parse's.
 // Sections, lyrics and vocal tracks are NOT printed.
 // scan-chart is the one installed in tools/scan-chart, or beside $SONGCHARTER_SCAN_CHART (a scan.cjs) when it is set.
 const path = require('path'), fs = require('fs');
@@ -40,15 +44,25 @@ if (cands.length) {
     const p = sc.parseChartFile(chartFile.data, /\.mid$/i.test(chartFile.fileName) ? 'mid' : 'chart', mods);
     const types = Object.fromEntries(Object.entries(sc.noteTypes).map(([k, v]) => [v, k]));
     const flags = n => Object.entries(sc.noteFlags).filter(([, v]) => v && (n & v)).map(([k]) => k);
+    const swap = { redDrum: ['yellowDrum', ['cymbal']], yellowDrum: ['redDrum', ['tom']] };
+    const heard = n => {
+      if (!n.flags.includes('disco') || !swap[n.type]) return n;
+      const [type, kind] = swap[n.type];
+      const kept = n.flags.filter(f => !['disco', 'tom', 'cymbal'].includes(f));
+      return { ...n, type, flags: [...kept, ...kind], rawType: n.type, rawFlags: n.flags };
+    };
     const phrases = list => (list || []).map(x => ({ tick: x.tick, length: x.length, ms: x.msTime, msLength: x.msLength }));
     out.resolution = p.resolution;
     out.tempos = p.tempos; out.timeSignatures = p.timeSignatures;
-    out.tracks = p.trackData.map(t => ({
-      instrument: t.instrument, difficulty: t.difficulty, hash: sc.calculateTrackHash(p, t.instrument, t.difficulty).hash,
-      notes: t.noteEventGroups.flatMap(g => g.map(n => ({ tick: n.tick, ms: n.msTime, type: types[n.type], length: n.length,
-        msLength: n.msLength, flags: flags(n.flags) }))),
-      starPower: phrases(t.starPowerSections), solos: phrases(t.soloSections),
-    }));
+    out.tracks = p.trackData.map(t => {
+      const notes = t.noteEventGroups.flatMap(g => g.map(n => heard({ tick: n.tick, ms: n.msTime, type: types[n.type],
+        length: n.length, msLength: n.msLength, flags: flags(n.flags) })));
+      return {
+        instrument: t.instrument, difficulty: t.difficulty, hash: sc.calculateTrackHash(p, t.instrument, t.difficulty).hash,
+        notes, discoFlipped: notes.filter(n => n.rawType).length,
+        starPower: phrases(t.starPowerSections), solos: phrases(t.soloSections),
+      };
+    });
   } catch (e) { out.parseError = String(e && e.message || e); }
 }
 console.log(JSON.stringify(out));

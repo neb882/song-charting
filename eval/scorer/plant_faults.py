@@ -22,6 +22,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 SCORE = "eval/scorer/score.py"
+SCAN = "eval/scorer/scan_notes.cjs"
 SCORER_TESTS = ("tests/test_scorer.py",)
 
 
@@ -52,6 +53,10 @@ FAULTS = [
     Fault("cymbals always agree", SCORE, "ag = sum(rc[i] == cc[j] for i, j in pp)", "ag = len(pp)"),
     Fault("pads matched at 200 ms", SCORE, "pp = match(rp, cp, 0.050)", "pp = match(rp, cp, 0.200)"),
     Fault("beats matched at 200 ms", SCORE, "BEAT_TOL = 0.070", "BEAT_TOL = 0.200"),
+    # disco flips
+    Fault("a disco flip left as written", SCAN, "if (!n.flags.includes('disco') || !swap[n.type]) return n;", "return n;"),
+    Fault("a noflip section flipped too", SCAN, "!n.flags.includes('disco')", "!n.flags.some(f => /^disco/.test(f))"),
+    Fault("a flipped hi-hat is a tom", SCAN, "['yellowDrum', ['cymbal']]", "['yellowDrum', ['tom']]"),
 ]
 
 

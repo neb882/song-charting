@@ -178,9 +178,7 @@ def rows():
 
 
 ROWS = {name: row for name, *row in rows()}
-WRONG = {"itself, with a disco flip": "the raw pads are counted",
-         "the human's disco flip written as heard": "the raw pads are compared",
-         "every note 60 ms late": "the 60 ms are not taken off before the cymbals are compared",
+WRONG = {"every note 60 ms late": "the 60 ms are not taken off before the cymbals are compared",
          "one more note inside the run": "each note is compared with the first one within 100 ms, not the nearest",
          "a metronome of green 8ths": "the same"}
 
@@ -192,6 +190,31 @@ def test_each_edited_copy_gives_its_hand_worked_answer(score, name):
     if "silence" in more:
         more = {"audio": noise(10, more.pop("silence")), **more}
     assert small(score(text, **more)) == want
+
+
+def test_a_disco_flip_is_read_as_heard_and_what_was_written_is_kept(score, tmp_path):
+    """In the section a red is the hi-hat, and a yellow, tom or cymbal, the snare. After it, and in a section marked
+    noflip, the notes stand as written."""
+    text = chart_text(guitar=None, bass=None, drums={2000: "KS", 2500: "Y", 3000: "y", 3500: "b", 4500: "S", 5500: "Sy"})
+    text = text.replace("  2000 = N 0 0", "  1900 = E [mix_3_drums0d]\n  2000 = N 0 0").replace(
+        "  4500 =", "  4000 = E [mix_3_drums0]\n  4500 =").replace("  5500 = N 1", "  5000 = E [mix_3_drums0dnoflip]\n  5500 = N 1")
+    d = SC.scan(str(folder(tmp_path / "x", text)))
+    t, = d["tracks"]
+    assert [(n["tick"], n["type"], n["flags"], n.get("rawType"), n.get("rawFlags")) for n in t["notes"]] == [
+        (2000, "kick", [], None, None), (2000, "yellowDrum", ["cymbal"], "redDrum", ["tom", "disco"]),
+        (2500, "redDrum", ["tom"], "yellowDrum", ["tom", "disco"]),
+        (3000, "redDrum", ["tom"], "yellowDrum", ["cymbal", "disco"]), (3500, "blueDrum", ["cymbal"], None, None),
+        (4500, "redDrum", ["tom"], None, None), (5500, "redDrum", ["tom", "discoNoflip"], None, None),
+        (5500, "yellowDrum", ["cymbal", "discoNoflip"], None, None)]
+    assert t["discoFlipped"] == SC.disco_flips(d) == 3
+
+
+def test_the_flipped_notes_are_counted_and_printed(score):
+    """The made-up song's section holds 6 hi-hats and 2 snares; its 2 kicks stand as they are."""
+    d = score(chart_text(), ref="flipped")
+    assert d["disco_flipped_notes"] == {"ref": 8, "cand": 0}
+    assert "disco-flipped drum notes read as heard: 8 ref, 0 cand" in d["summary"]
+    assert "disco" not in score(chart_text())["summary"]
 
 
 @pytest.mark.parametrize("fault", PF.FAULTS, ids=[f.name for f in PF.FAULTS])

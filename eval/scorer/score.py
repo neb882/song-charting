@@ -18,7 +18,8 @@ What it does
      otherwise the .chart [Song] Offset (s); this is how YARG / scan-chart read them.
         note time in input.wav timeline = scan-chart msTime + delay - lag
   2. Both charts are parsed with scan_notes.cjs (scan-chart 8.0.3, the parser Chorus Encore uses, given the
-     song.ini chart modifiers as Clone Hero would).
+     song.ini chart modifiers as Clone Hero would). Drum notes in a disco-flip section are read as heard
+     (scan_notes.cjs says how; disco_flipped_notes counts them in each chart's Expert drums).
   3. Metrics for every (instrument, difficulty) in guitar/bass/drums that has notes in both charts, restricted
      to the time span the reference chart covers (first ref note .. last ref note end, +-100 ms):
        onset P/R/F1 at +-50 and +-100 ms (one-to-one matching by time, a chord = one onset),
@@ -221,6 +222,12 @@ def tracks_by_key(sc):
         if t['instrument'] in INSTRUMENTS and t['difficulty'] in DIFFS and t['notes']:
             out[(t['instrument'], t['difficulty'])] = t['notes']
     return out
+
+
+def disco_flips(sc):
+    """The Expert drum notes scan_notes.cjs turned to what is heard (written with a disco flip)."""
+    return sum(t.get('discoFlipped') or 0 for t in sc.get('tracks') or []
+               if (t['instrument'], t['difficulty']) == ('drums', 'expert'))
 
 
 def phrases_by_key(sc):
@@ -654,6 +661,7 @@ def main(argv=None):
     cand_pro = csc.get('drumType') == 1
     if 2 in (rsc.get('drumType'), csc.get('drumType')):
         warns.append('five-lane drums present: lanes compared as kick/red/yellow/blue/green as scan-chart types them')
+    flips = {'ref': disco_flips(rsc), 'cand': disco_flips(csc)}
     tracks = {}
     for ins in INSTRUMENTS:
         for dif in DIFFS:
@@ -683,6 +691,7 @@ def main(argv=None):
         'cand_scan': issue_summary(csc),
         'cand_drum_type': csc.get('drumType'), 'ref_drum_type': rsc.get('drumType'),
         'cand_chart_file': csc.get('chartFile'),
+        'disco_flipped_notes': flips,
         'notes': ['drum onsets include 2x-kick (doubleKick) notes',
                   'lane metrics use the +-100 ms onset matching; chords use the mean lane for direction',
                   'guitar lanes: open=-1, green..orange=0..4; drum lanes: kick, red, yellow, blue, green = 0..4'],
@@ -702,6 +711,8 @@ def main(argv=None):
         parts.append('beatF1 %.3f err %.1f ms' % (tempo['beat_f1_70ms']['f1'], tempo['beat_median_abs_err_ms']))
     cs = out['cand_scan']
     parts.append('playable %s, %d chart issues' % (cs['playable'], cs['n_chart_issues']))
+    if any(flips.values()):
+        parts.append('disco-flipped drum notes read as heard: %(ref)d ref, %(cand)d cand' % flips)
     if missing:
         parts.append('missing %s' % ','.join(missing))
     out['summary'] = ' | '.join(parts)
