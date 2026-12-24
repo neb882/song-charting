@@ -7,8 +7,9 @@ It follows DESIGN.md §2.6 with the critique's corrections (CRITIQUE.json):
   1. **Offset.** A tool can run consistently early or late (on the test song STRUM sits about 30 ms and chartgen
      about 50 ms behind human beat-line placement). `estimate_offset` measures that constant against our grid from
      the circular mean of the note phases: within an 8th note, which is unambiguous for offsets within +-a 16th, and
-     within a 16th for precision, then the median residual. A part is shifted by -offset before snapping when the
-     phases make the estimate certain (`QuantizeRules.applies`).
+     within a 16th for precision, then the median residual; or within a 1/12 (a third of a beat), for a part
+     in triplets or a shuffle, whose notes agree better there and then fit the slots better. A part is shifted by
+     -offset before snapping when the phases make the estimate certain (`QuantizeRules.applies`).
   2. **Grid.** Every beat is straight (1/16 slots) or triplet (1/12 slots: 8th-note triplets). A beat goes triplet
      only inside a run of notes that fits triplets clearly better; `SnapGrid.from_ticks` spells out the rule. A note
      snaps to the nearer slot, the coarser line winning near the midpoint (`SnapGrid`); a note that a source on a
@@ -124,9 +125,15 @@ class QuantizeRules:
     grid32_reach: float = 0.25          # its notes on odd 1/32s take the coarser slot this close (in slots) to the
                                         # midpoint between two of ours (SnapGrid.snap)
     separate: float = 0.75              # onsets on one lane at least this many slots apart never share a tick
-    min_concentration: float = 0.1      # apply a measured offset when the 16th-note phases are this concentrated,
-    min_evidence: float = 16.0          # n·R² is at least this (so its standard error is under 1/36 of a 16th),
+    min_concentration: float = 0.1      # apply a measured offset when its note phases are this concentrated,
+    min_evidence: float = 16.0          # n·R² is at least this (so its standard error is under 1/36 of a line),
     max_offset_s: float = 0.060         # and it is no larger than this
+    offset_triplet_margin: float = 0.05  # with triplet slots, the offset is read from the 1/12-note phases when they
+                                        # are this much more concentrated than a straight part's (estimate_offset)
+    offset_triplet_fit: float = 0.75    # and the notes then snap with at most this x the mean squared error they have
+                                        # under the 16th level's offset, or no more and within sigma_s (RMS)
+    offset_beat_ratio: float = 1.5      # a 1/12-level offset moves a whole 1/12 across zero when that puts more than
+                                        # this x as many onsets on beat lines
     source_hopo: bool = True            # reproduce the source's HOPO/strum states (False: natural HOPOs only)
     forced_only: bool = False           # with source_hopo, only the states the source forced (TimedNote.hopo_forced)
     taps: bool = True                   # keep taps (False: none; a source tap then takes its own HOPO state)
@@ -141,8 +148,9 @@ class QuantizeRules:
     def applies(self, offset: float, concentration: float, n_onsets: int) -> bool:
         """Whether a measured offset is trustworthy enough to shift a part by.
 
-        n·R² is the Rayleigh statistic of the 16th-note phases: random phases give about 1 (16 has p ~ 1e-7), and
-        the circular standard error of their mean is at most 1/sqrt(2·n·R²) radians, 3 ms at 142 BPM for 16.
+        n·R² is the Rayleigh statistic of the note phases at the level the offset was read from (16ths or 1/12s):
+        random phases give about 1 (16 has p ~ 1e-7), and the circular standard error of their mean is at most
+        1/sqrt(2·n·R²) radians, 3 ms at 142 BPM for 16 on 16ths.
         """
         return (concentration >= self.min_concentration and n_onsets * concentration ** 2 >= self.min_evidence
                 and abs(offset) <= self.max_offset_s)
@@ -158,7 +166,7 @@ class QuantizeReport:
     instrument: str
     difficulty: str
     measured_offset: float = 0.0  # estimate_offset on this part, seconds (positive: the source is late)
-    concentration: float = 0.0    # its 16th-note phase concentration (0..1)
+    concentration: float = 0.0    # its note phases' concentration at the level it was read from (0..1)
     offset: float = 0.0           # seconds subtracted from every time before snapping (0 = no shift)
     notes_in: int = 0
     notes_out: int = 0
@@ -188,10 +196,11 @@ class QuantizeReport:
     spans_dropped: int = 0        # star power, solo or fill spans left with no notes
 
 
-def estimate_offset(times, tempo_map: TempoMap, pad_seconds: float = 0.0) -> tuple[float, float]:
+def estimate_offset(times, tempo_map: TempoMap, pad_seconds: float = 0.0,
+                    rules: QuantizeRules = RULES) -> tuple[float, float]:
     """A source's constant timing offset against our grid, and how concentrated its note phases are.
 
-    times: onsets in seconds of the input audio (duplicates count once).
+    times: onsets in seconds of the input audio (duplicates count once). rules: the part's, for its triplet slots.
     Returns (offset, concentration). offset is in seconds, positive when the notes sit late: subtract it.
 
     The circular mean of the phases within a 16th gives the offset up to a whole 16th. The circular mean within an
@@ -200,13 +209,38 @@ def estimate_offset(times, tempo_map: TempoMap, pad_seconds: float = 0.0) -> tup
     When it is not significant (Rayleigh n·R² < 9: as many notes on odd 16ths as on 8ths) the branch nearest zero is
     taken. The median residual to the implied 16th lines refines the result. concentration is the 16th-level mean
     resultant length: 1 when every note sits the same distance from a 16th line, about 0 when they ignore the grid.
+
+    A shuffle's swung 8ths, at 2/3 of the beat, sit a third of a 16th before a 16th line, which the 16th level reads
+    as a part about a sixth of a 16th early (-18 to -29 ms at 92 to 128 BPM), enough to lose its triplets. So the
+    phases are measured within a 1/12 (a third of a beat) too, where 0, 1/3 and 2/3 of the beat agree, and that level
+    gives the offset (its lines, its concentration) when it passes two tests. Its concentration is more than
+    `rules.offset_triplet_margin` above c16^(9/16), c16 the 16th level's. That power is what notes on beat lines alone
+    show there: timing jitter lowers a level's concentration by exp(-k²·const), k lines a beat, so
+    plain quarters are always more concentrated on the wider 1/12s, by up to 0.2 at 200 BPM with 15 ms of jitter, and
+    a margin on c16 itself would read them there. And the part, moved by it, snaps with at most
+    `rules.offset_triplet_fit` (3/4) of the mean squared error it has when moved by the 16th level's, or with no
+    larger one (to (1 ms)²) that is within `rules.sigma_s` (20 ms RMS: the notes do sit on the slots, as in a shuffle
+    with many plain quarters, which fits nearly as well under both, or one with no lag, whose 16th-level offset is too
+    large to apply). An offset that `rules.applies` refuses counts as none. This is for a light
+    swing (upbeats at about 0.59 of the beat): it is concentrated at the 1/12 level too, but moved by its offset there
+    many of its beats stay straight, the upbeat on 1/2 or 3/4 from beat to beat. A part with no triplet slots
+    (rules.triplet 0) is never read at the 1/12 level.
+
+    The 1/12 level's own branch: past half a 1/12 (50 ms at 200 BPM) its phase comes out on the other side of zero. The
+    offset a whole 1/12 across zero is taken when `rules.offset_beat_ratio` says so and it is within max_offset_s,
+    which it can be above 167 BPM only. A pure shuffle has as many notes on the beat either way, so there the phase's
+    own branch stays, wrong for a lag past half a 1/12.
     """
     t = np.unique(np.asarray(times, dtype=np.float64)) + pad_seconds
     if len(t) == 0:
         return 0.0, 0.0
     res = tempo_map.resolution
-    eighth, sixteenth = res / 2, res / 4
+    eighth, sixteenth, twelfth = res / 2, res / 4, res / 3
     x = tempo_map.secs_to_ticks(t)
+
+    def refined(fine, line):
+        return float(np.median(t - tempo_map.ticks_to_secs(np.round((x - fine) / line) * line)))
+
     z16 = np.mean(np.exp(2j * np.pi * x / sixteenth))
     fine = np.angle(z16) / (2 * np.pi) * sixteenth  # ticks, within +-1/32
     on = np.abs((x - fine + sixteenth / 2) % sixteenth - sixteenth / 2) <= sixteenth / 4
@@ -214,8 +248,27 @@ def estimate_offset(times, tempo_map: TempoMap, pad_seconds: float = 0.0) -> tup
     if on.sum() * abs(z8) ** 2 >= 9:
         coarse = np.angle(z8) / (2 * np.pi) * eighth  # ticks, within +-1/16
         fine += sixteenth * round((coarse - fine) / sixteenth)
-    lines = np.round((x - fine) / sixteenth) * sixteenth
-    return float(np.median(t - tempo_map.ticks_to_secs(lines))), float(abs(z16))
+    straight = refined(fine, sixteenth), float(abs(z16))
+    z12 = np.mean(np.exp(2j * np.pi * x / twelfth)) if rules.triplet else 0
+    if abs(z12) <= abs(z16) ** (9 / 16) + rules.offset_triplet_margin:
+        return straight
+
+    fine = np.angle(z12) / (2 * np.pi) * twelfth  # ticks, within +-1/24 (62 ms at 160 BPM)
+    third = np.round((x - fine) / twelfth) % 3    # 0: the onset is on a beat line if the offset is `fine` ...
+    other, across = (1, twelfth) if fine < 0 else (2, -twelfth)  # ... `other`: if it is a 1/12 across zero
+    swung = refined(fine, twelfth)
+    if np.sum(third == other) > rules.offset_beat_ratio * np.sum(third == 0):
+        moved = refined(fine + across, twelfth)
+        swung = moved if abs(moved) <= rules.max_offset_s else swung
+    swung = swung, float(abs(z12))
+
+    def misfit(offset, concentration):  # the part's mean squared snap error, moved by what a caller would apply
+        ticks = tempo_map.secs_to_ticks(t - (offset if rules.applies(offset, concentration, len(t)) else 0.0))
+        grid = SnapGrid.from_ticks(ticks, tempo_map, rules)
+        return np.mean((tempo_map.ticks_to_secs([grid.snap(k) for k in ticks]) - tempo_map.ticks_to_secs(ticks)) ** 2)
+
+    a, b = misfit(*swung), misfit(*straight)
+    return swung if a <= max(rules.offset_triplet_fit * b, min(b + 1e-6, rules.sigma_s ** 2)) else straight  # (1 ms)²
 
 
 def odd_32nds(times, beats, rules: QuantizeRules = RULES) -> np.ndarray:
@@ -519,7 +572,7 @@ def quantize_part(part: TimedPart, tempo_map: TempoMap, pad_seconds: float = 0.0
     notes = sorted(part.notes, key=lambda n: (n.time, n.pad) if drums else n.time)
     rep = QuantizeReport(part.instrument, part.difficulty, notes_in=len(notes))
     times = np.array([n.time for n in notes], dtype=np.float64)
-    rep.measured_offset, rep.concentration = estimate_offset(times, tempo_map, pad_seconds)
+    rep.measured_offset, rep.concentration = estimate_offset(times, tempo_map, pad_seconds, rules)
     if offset is None:
         offset = rep.measured_offset if rules.applies(rep.measured_offset, rep.concentration,
                                                       len(np.unique(times))) else 0.0
@@ -583,7 +636,7 @@ def quantize_song(song: TimedSong, tempo_map: TempoMap, pad_seconds: float = 0.0
         else:
             ref = parts.get("expert") or max(parts.values(), key=lambda p: len(p.notes))
             times = [n.time for n in ref.notes]
-            m, c = estimate_offset(times, tempo_map, pad_seconds)
+            m, c = estimate_offset(times, tempo_map, pad_seconds, rules)
             off = m if rules.applies(m, c, len(set(times))) else 0.0
         for d in DIFFICULTIES:
             if d in parts:

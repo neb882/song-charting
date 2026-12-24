@@ -130,6 +130,151 @@ def test_measured_offset_is_removed_before_snapping():
 
 
 
+def phrase(bpm, figure, lag_ms, jitter_ms, seed, beats=160):
+    """A made-up part on a constant map: figure(beat) gives each beat's onsets (fractions of it); every onset is
+    lag_ms late with normal jitter. Returns (map, the true positions in beats, the times)."""
+    tm = const_map(bpm, beats + 8)
+    rng = np.random.default_rng(seed)
+    pos = [b + f for b in range(4, beats) for f in figure(b)]
+    return tm, pos, [at(tm, p, lag_ms + rng.normal(0, jitter_ms)) for p in pos]
+
+
+SHUFFLES = {"shuffle": lambda b: (0, 2 / 3), "plain quarters every other beat": lambda b: (0, 2 / 3) if b % 2 else (0,),
+            "a triplet every 4th beat": lambda b: (0, 1 / 3, 2 / 3) if b % 4 == 3 else (0, 2 / 3)}
+STRAIGHT = {"8ths": lambda b: (0, 1 / 2), "16ths": lambda b: (0, 1 / 4, 1 / 2, 3 / 4),
+            "gallop": lambda b: (0, 1 / 2, 3 / 4), "reverse gallop": lambda b: (0, 1 / 4, 1 / 2),
+            "3-3-2": lambda b: (1 / 2,) if b % 2 else (0, 3 / 4), "dotted": lambda b: (0, 3 / 4),
+            "8ths with triplet fills": lambda b: (0, 1 / 3, 2 / 3) if b % 4 == 3 else (0, 1 / 2),
+            "quarters with an 8th in 8 beats": lambda b: (0, 1 / 2) if b % 8 == 7 else (0,)}
+AT_16THS = replace(RULES, triplet=0)  # no triplet slots: the offset is read at the 16th level
+
+
+@pytest.mark.parametrize("name", SHUFFLES)
+@pytest.mark.parametrize("bpm", (90, 100, 110, 120, 130, 140))
+def test_a_shuffle_keeps_its_swing(name, bpm):
+    """0 and 2/3 of the beat are one phase at the 1/12-note level; at the 16th level they read as a part 18 to 29 ms
+    early, and shifted by that its swung 8ths leave their triplet slots."""
+    for lag in (-5, 0, 5, 10, 15, 20):
+        for seed in range(10):
+            tm, pos, times = phrase(bpm, SHUFFLES[name], lag, 5, seed)
+            track, rep = quantize_part(part([TimedNote(t, (i % 4,)) for i, t in enumerate(times)]), tm, PAD)
+            assert rep.offset == pytest.approx(lag / 1000, abs=0.002), (lag, seed)
+            got = np.array([n.tick for n in track.notes])
+            ms = tm.tick_to_sec(1) * 1000
+            off = [np.abs(got - p * RES).min() * ms > 20 for p in pos]
+            assert np.mean(off) < 0.05, (lag, seed)
+
+
+def test_a_slow_shuffle_with_no_lag_measures_none():
+    # the 16th level reads 0.18 s here, too much to apply, so the notes end the same either way; the report and the
+    # warning should still have the right figure
+    tm, _, times = phrase(70, SHUFFLES["shuffle"], 0, 3, seed=1, beats=50)
+    assert not RULES.applies(*estimate_offset(times, tm, PAD, AT_16THS), len(times))
+    assert estimate_offset(times, tm, PAD) == (pytest.approx(0, abs=0.001), pytest.approx(1, abs=0.01))
+
+
+def test_an_offset_too_large_to_apply_is_compared_as_none():
+    # upbeats at 0.6: 73 ms at the 16th level would fit the slots better than 17 ms at the 12ths, if it were applied
+    tm, _, times = phrase(90, lambda b: (0, 0.6), 40, 3, seed=1, beats=60)
+    assert estimate_offset(times, tm, PAD, AT_16THS)[0] > RULES.max_offset_s
+    off, conc = estimate_offset(times, tm, PAD)
+    assert off == pytest.approx(0.017, abs=0.003) and RULES.applies(off, conc, len(times))
+
+
+def test_a_very_late_or_early_shuffles_offset_is_found():
+    for lag in (-50, 50):  # most of the way to the midpoint between two 1/12s, 71 ms at 140 BPM
+        for seed in range(5):
+            tm, _, times = phrase(140, SHUFFLES["shuffle"], lag, 5, seed)
+            assert estimate_offset(times, tm, PAD)[0] == pytest.approx(lag / 1000, abs=0.002), (lag, seed)
+
+
+@pytest.mark.parametrize("name", STRAIGHT)
+def test_a_straight_parts_offset_is_read_at_the_16th_level(name):
+    for bpm in (80, 110, 140, 200):
+        for lag in (-20, 0, 20, 45):
+            for jitter in (5, 15):
+                tm, _, times = phrase(bpm, STRAIGHT[name], lag, jitter, seed=bpm + lag)
+                want = estimate_offset(times, tm, PAD, AT_16THS)
+                assert estimate_offset(times, tm, PAD) == want, (bpm, lag, jitter)
+
+
+def test_jitter_alone_does_not_send_fast_quarters_to_the_12ths():
+    # the same jitter lowers the 16th level's concentration more than the wider 1/12s': 0.45 against 0.64 here. At
+    # 200 BPM a 1/12 is 100 ms, so there 55 ms late would read as 45 ms early
+    for seed in range(5):
+        tm, _, times = phrase(200, lambda b: (0,), 55, 15, seed, beats=300)
+        x = tm.secs_to_ticks(np.array(times) + PAD)
+        c16, c12 = (abs(np.mean(np.exp(2j * np.pi * x / (RES / k)))) for k in (4, 3))
+        assert c12 > c16 + RULES.offset_triplet_margin
+        off, conc = estimate_offset(times, tm, PAD)
+        assert off == pytest.approx(0.055, abs=0.005) and conc == pytest.approx(c16)
+
+
+@pytest.mark.parametrize("bpm", (70, 80, 90, 100))
+def test_a_light_swings_upbeats_end_no_further_from_where_they_were_played(bpm):
+    """Upbeats at 0.58 to 0.62 of the beat have no slot. Their phases gather at the 1/12-note level too, but moved by
+    that offset a part at 0.59 lost its 1/2s to a mix of 1/2 and 3/4. The 16th level's offset is the yardstick."""
+    for swing in (0.58, 0.59, 0.60, 0.61, 0.62):
+        ms = {RULES: [], AT_16THS: []}
+        for lag in (0, 10, 20):
+            for seed in range(3):
+                tm, pos, times = phrase(bpm, lambda b: (0, swing), lag, 5, seed, beats=90)
+                p = part([TimedNote(t, (i % 4,)) for i, t in enumerate(times)])
+                for rules in ms:
+                    off, conc = estimate_offset(times, tm, PAD, rules)
+                    track, _ = quantize_part(p, tm, PAD, off if RULES.applies(off, conc, len(times)) else 0.0)
+                    got = np.array([n.tick for n in track.notes])
+                    up = [q * RES for q in pos if q % 1]
+                    ms[rules].append(np.mean([np.abs(got - u).min() for u in up]) * tm.tick_to_sec(1) * 1000)
+                    if swing <= 0.59 and rules is RULES:  # and there every upbeat keeps its 1/2
+                        assert np.mean(got % RES == RES // 2) > 0.49, (swing, lag, seed)
+        assert np.mean(ms[RULES]) <= np.mean(ms[AT_16THS]) + 1, swing
+        if swing == 0.62:  # near enough to 2/3 that the 1/12 level helps
+            assert np.mean(ms[RULES]) < 0.85 * np.mean(ms[AT_16THS])
+
+
+@pytest.mark.parametrize("name, figure", [
+    ("a triplet beat in 16", lambda b: (0, 1 / 3, 2 / 3) if b % 16 == 15 else (0,)),
+    ("a triplet beat in 8", lambda b: (0, 1 / 3, 2 / 3) if b % 8 == 7 else (0,)),
+    ("a triplet beat in 2", lambda b: (0, 1 / 3, 2 / 3) if b % 2 else (0,)),
+    ("a swung beat in 2", lambda b: (0, 2 / 3) if b % 2 else (0,))])
+def test_a_fast_late_parts_offset_keeps_its_sign_at_the_12ths(name, figure):
+    # 50 ms is half a 1/12 at 200 BPM: past it the 1/12 phase alone reads 55 ms late as 45 ms early
+    for lag in (-55, -50, 50, 55):
+        for seed in range(5):
+            tm, _, times = phrase(200, figure, lag, 8, seed)
+            assert estimate_offset(times, tm, PAD)[0] == pytest.approx(lag / 1000, abs=0.008), (lag, seed)
+
+
+def test_a_shuffle_with_fewer_downbeats_keeps_its_offset():
+    """Upbeats that outnumber the downbeats are no reason to move the offset a 1/12: not when it would then be past
+    max_offset_s, nor at a tempo where it would not, for a few more of them."""
+    for bpm, lag, figure in ((110, 10, lambda b: (0, 2 / 3) if b % 3 == 0 else (2 / 3,)),
+                             (200, 45, lambda b: (2 / 3,) if b % 4 == 0 else (0, 2 / 3))):
+        for seed in range(5):
+            tm, _, times = phrase(bpm, figure, lag, 3, seed)
+            assert estimate_offset(times, tm, PAD)[0] == pytest.approx(lag / 1000, abs=0.002), (bpm, seed)
+
+
+def test_a_part_without_triplet_slots_never_reads_its_offset_at_the_12ths():
+    tm, _, times = phrase(110, SHUFFLES["shuffle"], 0, 5, seed=0)
+    assert estimate_offset(times, tm, PAD) == (pytest.approx(0, abs=0.002), pytest.approx(1, abs=0.05))
+    straight = estimate_offset(times, tm, PAD, AT_16THS)
+    assert straight[0] < -0.015 and straight[1] == pytest.approx(0.5, abs=0.05)
+    # nor when an offset at the 12ths would fit the slots it has better
+    for bpm in (70, 110):
+        for lag in (-40, 0, 20):
+            tm2, _, late = phrase(bpm, SHUFFLES["shuffle"], lag, 3, seed=1, beats=50)
+            never = replace(AT_16THS, offset_triplet_margin=9)
+            assert estimate_offset(late, tm2, PAD, AT_16THS) == estimate_offset(late, tm2, PAD, never), (bpm, lag)
+    # and both callers here measure with the part's own rules
+    p = part([TimedNote(t, (i % 4,)) for i, t in enumerate(times)])
+    song = TimedSong("made up", {("guitar", "expert"): p})
+    for rules, want in ((RULES, estimate_offset(times, tm, PAD)[0]), (AT_16THS, straight[0])):
+        assert quantize_part(p, tm, PAD, rules=rules)[1].offset == want
+        assert quantize_song(song, tm, PAD, rules=rules)[("guitar", "expert")][1].offset == want
+
+
 # ------------------------------------------------------------------------------------------------ grid
 
 def snapped(tm, beats_pos, jitter_ms=0.0, seed=0, **kw):
