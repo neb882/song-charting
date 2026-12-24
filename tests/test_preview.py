@@ -244,6 +244,32 @@ def test_the_song_runs_to_the_chart_past_a_short_song_ogg(tmp_path, capsys):
     assert " and 1 pages" in printed and "  guitar: notes after audio 0:01.0-0:20.0 (10 measures)" in printed
 
 
+def test_a_run_by_hand_names_the_stems_folder(tmp_path, capsys, monkeypatch):
+    """report.json names a stem by the work folder alone (assemble.shareable_report): `--stems DIR` gives where they
+    are, found by the listed file's name or by the stem's own (a FLAC kept beside the song folder). Without it the
+    folder's own stems are used, never the current folder's of that path; a wrong DIR is said (exit 2)."""
+    folder = song(tmp_path / "song")
+    work = tmp_path / "work" / "stems"
+    work.mkdir(parents=True)
+    A.write_wav(stem(range(1, 9)), work / "other.wav")
+    A.write_wav(stem(range(1, 9)), work / "drums.wav")
+    report = {"stems": {"other": {"path": "stems/other.wav"}, "drums": {"path": "stems/ab12/kit.wav"}},
+              "lead_in": {"pad_seconds": 2.0}}
+    (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    monkeypatch.chdir(tmp_path / "work")   # where stems/other.wav is a file
+    assert load(folder).stems == {} and set(load(folder).missing) == {"other", "drums"}
+    want = flags(load(folder, stems={"other": stem(range(1, 9)), "drums": stem(range(1, 9))}, pad=2.0))
+    assert main([str(folder), "--stems", str(work), "--out", str(tmp_path / "pv"), "--no-pages"]) == 0
+    said = capsys.readouterr().out
+    assert "no stems found" not in said and want and all(f"  {f}" in said for f in want)
+    assert main([str(folder), "--out", str(tmp_path / "pv"), "--no-pages"]) == 0
+    assert "no stems found: notes only, no gap or silence judged (--stems DIR" in capsys.readouterr().out
+    for bad in (tmp_path / "nowhere", folder):
+        with pytest.raises(SystemExit) as e:
+            main([str(folder), "--stems", str(bad), "--out", str(tmp_path / "pv")])
+        assert e.value.code == 2
+
+
 def test_stems_report_json_lists_but_cannot_find_are_named(tmp_path, capsys, figures):
     """A folder moved from another machine: report.json's paths are not there. A stem of the same name in the song
     folder is used; one that is nowhere is named, in the text and on the overview; an entry without a path is no

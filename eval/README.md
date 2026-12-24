@@ -21,23 +21,48 @@ lyric data is stripped from the reference charts when they are built.
 The candidate's audio is aligned to the reference audio by cross-correlation. Both charts are then parsed with
 scan-chart, the parser Chorus Encore uses. Per instrument and difficulty, the scorer reports:
 
-- note-onset precision, recall and F1 at ±50 ms and ±100 ms,
+- note-onset precision, recall and F1 at ±50 ms and ±100 ms, each with the metronome's beside it,
 - note density against the reference,
 - chord, HOPO, tap and sustain shares,
 - lane-direction agreement (whether the frets move up or down when the human chart's do),
-- per-pad F1 for drums,
+- exact lanes (the matched note is the same note), and per-pad F1 for drums,
+- how late the chart is: its constant offset, and how much its notes scatter and drift around it,
+- the fast runs, in two numbers: how many of the notes are there, and whether they are in place,
 - beat F1 of the tempo map, and the downbeat F1 of its measure lines,
 - scan-chart issues,
 - the feel measures (`docs/reports/feel.md`): the 1-s density peak, per-note strum/HOPO/tap agreement, lane jumps,
   star power phrases per minute and the solo share, and with `--windows N` the F1@100 of every N-second window.
+
+How to read them:
+
+- **The metronome** (`metronome`) is the F1 of a chart that plays every line of the human's own tempo map from the
+  part's first note to its last: 8ths or 16ths, whichever does better. It hears nothing of the song, so an F1 near it
+  says nothing: a bass of 0.74 where the metronome has 0.92 is a bad bass, one of 0.76 where it has 0.30 is a good
+  one. It has the human's exact tempo, which our chart must find, so it can also beat a chart that is right.
+- **The constant offset** (`timing.offset_ms`, plus: the chart is late) is the one shift, up to 120 ms, that puts the
+  most notes within 25 ms of the human's. F1 and the pads leave it on, for the player hears it. The lanes, the
+  strum/HOPO/tap agreement, the cymbals and the fast runs take it off first and compare each note with its nearest
+  partner within 50 ms, so a chart that is late by one constant is not also called wrong in its lanes. It is null when
+  fewer than half of the notes agree on one shift.
+- **Fast runs** (`fast_runs`) are the human's stretches of eight or more notes with at most 125 ms between them.
+  `notes.ratio_cand_ref` is ours over the human's in them (1.0 is right; below it the runs are thin), `peak_1s` the most
+  notes in one second. `placement_25ms.f1` says whether they are in place, at ±25 ms; `placement_25ms.even` is what as
+  many notes spread evenly over the same stretches get. A placement near `even` is a run filled in without hearing it.
+- **Disco flips** are resolved where a chart is read (`scan_notes.cjs`), so every measure sees the drums as Clone Hero
+  plays them; `disco_flipped_notes` says how many.
+
+A human chart scored against itself gives 1.0 on every one of them. `tests/test_scorer.py` checks each number on a small
+made-up song counted by hand, and `scorer/plant_faults.py` plants one fault after another in a copy of the tools and
+checks that those tests fail: run it after a change to a measuring tool, and add the change's own faults to it.
 
 `scorecard.py` summarizes everything as markdown.
 
 ## Two engines compared (`scorer/feel.py`)
 
 Onset F1 is 1.000 for a human chart whose frets are shuffled, so it cannot choose between two engines. `feel.py`
-measures what it misses, on Expert: hand agreement beside its floor (guitar, bass), pad agreement with the disco flips
-resolved and the cymbals kept (drums), repeated measures, and the raw lag. Its docstring defines each one.
+measures what it misses, on Expert: hand agreement beside its floor (guitar, bass), pad agreement with the cymbals kept
+(drums), repeated measures, and the raw lag. Its docstring defines each one. What it shares with `score.py` (the
+pairing, the lag, the metronome, the disco flips) lives there and is used from both.
 
 ```sh
 python eval/scorer/feel.py --ref REFS/<song>/ref --cand CHART_FOLDER --part guitar --json OUT.json
@@ -81,7 +106,7 @@ solo would move.
   each song, part and difficulty, the summary has the onsets, the notes and scan-chart's track hash, read through
   `scorer/scan_notes.cjs` as Clone Hero reads the folder (the hash covers the tempo map, star power, solos, drum fills
   and every note's tick, length, type and flags). For the six songs with a human chart it also has `score.py`'s F1@50
-  and F1@100 and the beat F1. Its `run` section (the times, the engines that ran, the paths) is the only part that
+  and F1@100, the metronome's beside each, and the beat F1. Its `run` section (the times, the engines that ran, the paths) is the only part that
   differs between two runs of one commit. Exit 0 when every song was built (a failed gate is recorded), 1 when a build
   failed, 2 on bad input or environment, 3 a bug. It first clears `--out` of what an earlier run or diff left there
   (summary.json, report.md, report.json, logs/, scores/, the song folders), so a refused, failed or killed run leaves
@@ -111,13 +136,23 @@ solo would move.
   stems.
 - **`diff`** compares two summaries. `--expect` names the parts the change was meant to touch: `none`, or parts and
   `part:difficulty` pairs. A part and difficulty whose hash changed, appeared or vanished is "changed" when it is
-  expected and UNEXPECTED when it is not. So is a song that is missing from either summary, whose build failed, or
-  whose gate changed or finds a kind of issue it did not find in the old run (a warning passes the gate, so it shows
-  here), and, for the runs as a whole, an engine rerun in one run only, an engine whose kept output is
+  expected and UNEXPECTED when it is not. So is a song that is missing from either summary, that was scored in one run
+  only (no `ref/` folder in the other's reference set, say: its F1s were not compared), whose build failed, or whose
+  gate changed or finds a kind of issue it did not find in the old run (a warning passes the gate, so it shows here),
+  and, for the runs as a whole, an engine rerun in one run only, an engine whose kept output is
   another commit's, and sections from different backends (named above the verdict). `report.md` and `report.json`
   (beside the new summary unless `--out` says otherwise) give a table per song (status, onsets old → new, F1@50 old →
   new), the F1 pooled over the songs per part and difficulty, and which engines ran. Exit 0, or 1 when anything is
-  UNEXPECTED, or 2 when the summaries cannot be compared.
+  UNEXPECTED or WORSE, or 2 when the summaries cannot be compared.
+- **WORSE.** A part and difficulty whose F1@50, pooled over the songs, fell by more than 0.002 (or the pooled beat F1,
+  `beat`; a part one song lost counts there as nothing matched, where the human charted it) is WORSE and exits 1,
+  also when `--expect` names it: `--expect` says that a part may change, not that it may get worse. When the fall is
+  meant, say how much is: `--accept-drop bass:hard=0.01` (parts or `part:difficulty` pairs, by commas). A deeper fall
+  still exits 1. The console names the pooled change of every expected part, and every part
+  that is gone from the new run: where no human charted it, no F1 falls and only that line says so.
+- **`rescore RUN`** scores a run's charts again with this checkout's scorer, without building anything. Two runs scored
+  by different scorers can't be compared by their F1, and `diff` says so: rescore the older one first. A F1 that moved
+  on a part whose notes did not is named too, for only the scorer or the reference can have moved it.
 
 ## Stress songs (`stress.py`)
 
@@ -168,7 +203,8 @@ python eval/stress.py align break /path/to/a/file/of/the/song.mp3               
 - **`stress.py score RUN_DIR`** runs `scorer/score.py --windows 30` for each song: ours against every human chart,
   and each other human chart against the primary. It writes `stress_scores.json` (numbers only) and
   `stress_report.md` beside the summary, and prints the feel report (`docs/reports/feel.md`): per song, part and
-  chart, F1@50 and F1@100, the notes ratio and the lowest 30-s window; the matched notes' median timing error; chord
+  chart, F1@50 and F1@100, the metronome's F1@50, the notes ratio and the lowest 30-s window; the notes' median timing
+  error; the fast runs' two numbers; chord
   share and the 1-s density peak; contour agreement, the jump-size distance and big fast jumps; HOPO, tap and
   sustain shares and the per-note state agreement; star power phrases per minute and the solo share; then the beat,
   octave-tolerant beat and downbeat F1, and the notes in silence and gaps while the stem plays (report.json's
@@ -568,9 +604,9 @@ Later runs cost about 6.5 minutes for the set (the kept folders are only read). 
 | `STRESS_LOCAL` | the owner's list of the stress set's packages (Stress songs, above); default `$EVAL_DATA/stress.local.json` |
 
 All the container's values pointed into its scratch folder. A rebuilt machine's golden baseline is a new baseline:
-its onsets and hashes need not equal the container's, kept in `eval/baseline/summary.json` (different torch build,
-different library versions), so compare a change against a base made on the same machine; the container's
-summary shows how far a rebuilt machine's charts are from it. After step 8, run the
+its onsets and hashes need not equal the committed ones, `eval/baseline/summary.json` (different torch build,
+different library versions), so compare a change against a base made on the same machine; the committed
+summary (six songs since 2026-12-24) shows how far a rebuilt machine's charts are from it. After step 8, run the
 suite once as the check:
 
 ```sh
@@ -585,15 +621,15 @@ SONGCHARTER_SCAN_CHART=$PWD/tools/scan-chart/scan.cjs uv run python -m pytest -q
   service staying up (the md5s are pinned, a removed file is not recoverable).
 - The model weights (Demucs, allin1, ADTOF, Fretformer 2): downloaded by the code at pinned revisions and checked by
   SHA-256, so they need Hugging Face, GitHub and the network.
-- The container's exact charts (step 9: `eval/baseline/summary.json` holds their hashes and F1s), and its
-  `sepcache/prep.py` (the snippet in step 7 stands in for it).
+- The first container's exact charts (step 9: `eval/baseline/summary.json` of 2026-11-03, in the history, holds their
+  hashes and F1s), and its `sepcache/prep.py` (the snippet in step 7 stands in for it).
 - The hand-made `research/timing/venv2` (step 4): replaced by `packaging/allin1`, not reproduced.
 - The stress set's package list (`$EVAL_DATA/stress.local.json`, the owner's) and the owner's own audio of the
   stress songs: the owner provides them, as for the test song.
 
 **Rebuilt on 2026-11-05** (a new container, these steps in order, the cpu lane): the cold golden base of `main`
-took 64 minutes for the seven songs, and the six references' 72 part-levels came out byte-identical to
-`eval/baseline/summary.json`, so a rebuilt machine can reproduce the committed baseline exactly. The test song's
+took 64 minutes for the seven songs, and the six references' 72 part-levels came out byte-identical to the
+baseline of 2026-11-03 (`eval/baseline/summary.json` then), so a rebuilt machine can reproduce the committed baseline exactly. The test song's
 upload was another encode of the owner's file (separation key `063cc9c8...`), so its tracks differ and it has a new
 baseline there. `build_refs.sh` then built only the first reference (its helpers' ffmpeg read the song list): fixed
 in M5-09.

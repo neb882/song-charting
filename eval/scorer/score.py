@@ -18,32 +18,49 @@ What it does
      otherwise the .chart [Song] Offset (s); this is how YARG / scan-chart read them.
         note time in input.wav timeline = scan-chart msTime + delay - lag
   2. Both charts are parsed with scan_notes.cjs (scan-chart 8.0.3, the parser Chorus Encore uses, given the
-     song.ini chart modifiers as Clone Hero would).
+     song.ini chart modifiers as Clone Hero would). Drum notes in a disco-flip section are read as heard
+     (scan_notes.cjs says how; disco_flipped_notes counts them in each chart's Expert drums).
   3. Metrics for every (instrument, difficulty) in guitar/bass/drums that has notes in both charts, restricted
      to the time span the reference chart covers (first ref note .. last ref note end, +-100 ms):
-       onset P/R/F1 at +-50 and +-100 ms (one-to-one matching by time, a chord = one onset),
+       onset P/R/F1 at +-50 and +-100 ms (one-to-one matching by time, a chord = one onset; no constant is taken off,
+       so a chart that is late as a whole loses here),
        note density (onsets/s) and ratio cand/ref, chord share, HOPO share, tap share, sustain share,
-       lane-direction agreement (sign of lane change) on consecutive matched onset pairs and exact-lane agreement
-       on matched onsets (both with the +-100 ms matching), and for drums per-pad F1 at +-50 ms and
-       cymbal-vs-tom agreement on matched yellow/blue/green hits.
+       and for drums per-pad F1 at +-50 ms.
+       metronome: the same F1s for a chart that listens to nothing, a note on every 8th or every 16th (the better of
+         the two) of the human's own tempo map from the track's first note to its last. The human's map makes it the
+         best case for a grid. An F1 says something about hearing the song only by what it is above this one.
+     The measures that compare a note with its partner need the right partner, and in a fast run the first one within
+     100 ms is often a neighbour. So they take the constant the notes are late by off first (constant_offset()), then
+     pair the nearest onsets one to one within 50 ms (pair()):
+       timing: that constant (offset_ms; null when there is no one constant), and the median, the spread (the median
+         distance from it) and the slope of ours minus the human's, nothing taken off. The offset is a fault of its own,
+         which a player feels: the summary prints it;
+       lane-direction agreement (sign of lane change) on consecutive paired onsets, exact-lane agreement, and for
+       drums cymbal-vs-tom agreement on paired yellow/blue/green hits.
+       fast_runs: the stretches where the human plays 8 or more onsets in a row no more than 125 ms apart (none: null),
+         our notes there with the constant taken off. Two questions, two answers:
+           is it too thin or too full: the notes' ratio and the most notes in a second. The aim is a ratio of 1.0:
+             more notes than the human's (above about 1.05) are no better than fewer;
+           are the notes in the right places: F1 at 25 ms, beside `even`, the F1 of as many notes spread evenly over
+             each stretch. At this speed any stream of notes lands near the human's: only what is above `even` was heard.
      Tempo map: quarter-note beat times of both tempo maps over the ref span, beat F1 at +-70 ms and the median
      absolute error from each ref beat to the nearest candidate beat (plus an octave-tolerant F1 for information);
      the downbeat F1 (the measure lines from each chart's time signatures, the same +-70 ms).
      Candidate scan-chart playable flag and issue counts.
      Also per track, the feel measures (docs/reports/feel.md), ours ("cand") and the ref's:
        density_peak_1s: the most onsets in any one-second window;
-       state_agreement (guitar, bass): per matched onset (+-100 ms), the share whose played state as scan-chart
+       state_agreement (guitar, bass): per paired onset, the share whose played state as scan-chart
          resolves it (tap, else HOPO, else strum) is the same in both charts, and the confusion counts;
        jumps (guitar, bass): the lanes between consecutive single notes (a histogram of 0..5 lanes), the share of
          big fast jumps (3 or more lanes under 100 ms) and the earth mover's distance between the two histograms;
        star_power_per_min and solo_share: phrases per minute and the share of the time under a solo, each chart
          over its own charted span (first note to last note end).
      --windows N: per track, F1@100 and its counts in each N-second window over the ref span (a matched pair
-     counts in its ref onset's window), and the lowest window; one more line of the summary.
+     counts in its ref onset's window) with the metronome's there, and the lowest window; one more line of the summary.
   4. Writes JSON to --out and prints a one-line summary (and the windows' line).
 No lyrics, vocals or section names are read into the output.
 """
-import argparse, json, os, shutil, subprocess, sys
+import argparse, bisect, json, os, shutil, subprocess, sys
 from collections import Counter
 import numpy as np
 
@@ -59,6 +76,9 @@ DRUM_LANE = {'kick': 0, 'redDrum': 1, 'yellowDrum': 2, 'blueDrum': 3, 'greenDrum
 PAD_NAME = {0: 'kick', 1: 'red', 2: 'yellow', 3: 'blue', 4: 'green'}
 SPAN_MARGIN = 0.100
 BEAT_TOL = 0.070
+PAIR_TOL = 0.050
+OFFSET_MAX, OFFSET_STEP, OFFSET_TOL = 0.120, 0.005, 0.025
+EPS = 1e-9
 
 
 # ----------------------------------------------------------------------------------------------- io helpers
@@ -223,6 +243,12 @@ def tracks_by_key(sc):
     return out
 
 
+def disco_flips(sc):
+    """The Expert drum notes scan_notes.cjs turned to what is heard (written with a disco flip)."""
+    return sum(t.get('discoFlipped') or 0 for t in sc.get('tracks') or []
+               if (t['instrument'], t['difficulty']) == ('drums', 'expert'))
+
+
 def phrases_by_key(sc):
     """(instrument, difficulty) -> {'starPower': [...], 'solos': [...]} (scan_notes.cjs: tick, length, ms, msLength)."""
     return {(t['instrument'], t['difficulty']): {'starPower': t.get('starPower') or [], 'solos': t.get('solos') or []}
@@ -262,6 +288,50 @@ def match(r, c, tol):
     return pairs
 
 
+def pair(rt, ct, tol=PAIR_TOL):
+    """[(i, j)] in time order: one to one, the nearest first, within tol, no pair crossing one already made. For what
+    compares a note with its partner; match() is for counting."""
+    near = []
+    for i, t in enumerate(rt):
+        for j in range(bisect.bisect_left(ct, t - tol - EPS), bisect.bisect_right(ct, t + tol + EPS)):
+            near.append((round(abs(ct[j] - t), 7), i, j))
+    pairs = []
+    for _, i, j in sorted(near):
+        k = bisect.bisect_left(pairs, (i, -1))
+        if (k == 0 or pairs[k - 1][1] < j) and (k == len(pairs) or (pairs[k][0] > i and pairs[k][1] > j)):
+            pairs.insert(k, (i, j))
+    return pairs
+
+
+def constant_offset(rt, ct):
+    """How late the whole candidate is (s): the shift, up to 120 ms either way, that brings the most onsets within
+    25 ms (the smallest of equals), then the median error of those. None when not even half of the shorter chart comes
+    within 25 ms: there is no one constant to take off."""
+    rt, ct = np.asarray(rt), np.asarray(ct)
+    steps = round(OFFSET_MAX / OFFSET_STEP)
+    shifts = sorted((k * OFFSET_STEP for k in range(-steps, steps + 1)), key=abs)
+    counts = [len(match(rt, ct - s, OFFSET_TOL)) for s in shifts]
+    best = shifts[int(np.argmax(counts))]
+    if 2 * max(counts) < min(len(rt), len(ct)) or not max(counts):
+        return None
+    return best + float(np.median([ct[j] - best - rt[i] for i, j in pair(rt, ct - best, OFFSET_TOL)]))
+
+
+def lag(rt, ct, pairs, more_ms=0.0):
+    """The candidate minus the human over the pairs, plus more_ms: the median, and the slope in ms a minute."""
+    if not pairs:
+        return {'median_ms': None, 'slope_ms_per_min': None}
+    err = np.array([(ct[j] - rt[i]) * 1000 + more_ms for i, j in pairs])
+    at = np.array([rt[i] / 60 for i, _ in pairs])
+    return {'median_ms': float(np.median(err)),
+            'slope_ms_per_min': float(np.polyfit(at, err, 1)[0]) if at[-1] > at[0] else None}
+
+
+def moves(a, b):
+    """Which way the mean fret goes from onset a to onset b: -1, 0 or 1 (open = -1)."""
+    return int(np.sign(np.mean(sorted(set(b['lanes']))) - np.mean(sorted(set(a['lanes'])))))
+
+
 def prf(n_match, n_ref, n_cand):
     p = n_match / n_cand if n_cand else 0.0
     r = n_match / n_ref if n_ref else 0.0
@@ -285,9 +355,20 @@ def n_cand_eff(pairs, ct, span):
     return len(mj) + sum(1 for j, t in enumerate(ct) if j not in mj and span[0] <= t <= span[1])
 
 
-def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phrases=None):
+GRIDS = {'8ths': 2, '16ths': 4}     # the metronome's: lines a quarter note
+
+
+def metronome_times(tempo, rt):
+    """{'8ths': times, '16ths': ...}: the lines of the human's tempo map (tempo: its scan and its shift in ms) from
+    the track's first onset to its last."""
+    sc, shift_ms = tempo
+    return {name: beat_times(sc, rt[0] - PAIR_TOL, rt[-1] + PAIR_TOL, shift_ms, k) for name, k in GRIDS.items()}
+
+
+def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phrases=None, tempo=None):
     """Every metric of one track (the module docstring); `windows` (s) adds windows_100ms; `phrases` is
-    {'ref': (notes, phrases, shift_ms), 'cand': (...)} for star_power_per_min and solo_share."""
+    {'ref': (notes, phrases, shift_ms), 'cand': (...)} for star_power_per_min and solo_share; `tempo`, the human's
+    scan and its shift in ms, for the metronome."""
     rt = np.array([o['t'] for o in ro])
     ct = np.array([o['t'] for o in co])
     span_dur = span[1] - span[0]
@@ -295,11 +376,20 @@ def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phr
     for tol in (0.050, 0.100):
         pairs = match(rt, ct, tol)
         m['onset_%dms' % int(tol * 1000)] = prf(len(pairs), len(rt), n_cand_eff(pairs, ct, span))
-    pairs = match(rt, ct, 0.100)
-    if pairs:
-        err = np.array([(ct[j] - rt[i]) * 1000 for i, j in pairs])
-        m['timing_err_ms_matched100'] = {'median': round(float(np.median(err)), 2),
-                                         'median_abs': round(float(np.median(np.abs(err))), 2)}
+    grids = metronome_times(tempo, rt) if tempo else {}
+    m['metronome'] = {'onset_%dms' % int(tol * 1000): max(
+        ({**prf(len(match(rt, g, tol)), len(rt), len(g)), 'grid': name} for name, g in grids.items()),
+        key=lambda x: x['f1'], default=None) for tol in (0.050, 0.100)}
+    counted = match(rt, ct, 0.100)
+    late = constant_offset(rt, ct)
+    on_time = ct - (late or 0.0)
+    pairs = pair(rt, on_time)
+    lg = lag(rt, ct, pairs)
+    m['timing'] = {'offset_ms': None if late is None else round(late * 1000, 2),
+                   **{k: None if v is None else round(v, 2) for k, v in lg.items()},
+                   'spread_ms': round(float(np.median([abs((ct[j] - rt[i]) * 1000 - lg['median_ms'])
+                                                       for i, j in pairs])), 2) if pairs else None,
+                   'n_pairs': len(pairs)}
     co_in = [o for o in co if span[0] <= o['t'] <= span[1]]
     m['n_notes'] = {'ref': int(sum(len(o['lanes']) for o in ro)), 'cand': int(sum(len(o['lanes']) for o in co_in))}
     dr, dc = len(ro) / span_dur, len(co_in) / span_dur
@@ -313,7 +403,7 @@ def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phr
                           'cand': share(co, lambda o: 'tap' in o['flags'])}
         m['sustain_share'] = {'ref': share(ro, lambda o: o['len_ticks'] > 0),
                               'cand': share(co, lambda o: o['len_ticks'] > 0)}
-    # lanes, on the +-100 ms matching
+    # lanes, on the pairs
     exact = [frozenset(ro[i]['lanes']) == frozenset(co[j]['lanes']) for i, j in pairs]
     m['exact_lane_agreement'] = {'value': round(float(np.mean(exact)), 4) if exact else None, 'n_matched': len(exact)}
     agree, n = 0, 0
@@ -321,8 +411,7 @@ def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phr
     for (i0, j0), (i1, j1) in zip(pairs, pairs[1:]):
         if i1 != i0 + 1:
             continue
-        sr_ = int(np.sign(np.mean(ro[i1]['lanes']) - np.mean(ro[i0]['lanes'])))
-        sc_ = int(np.sign(np.mean(co[j1]['lanes']) - np.mean(co[j0]['lanes'])))
+        sr_, sc_ = moves(ro[i0], ro[i1]), moves(co[j0], co[j1])
         n += 1
         agree += sr_ == sc_
         conf['%+d/%+d' % (sr_, sc_)] += 1
@@ -341,24 +430,27 @@ def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phr
             pp = match(rp, cp, 0.050)
             e = prf(len(pp), len(rp), n_cand_eff(pp, cp, span))
             if lane >= 2:
-                ag = sum(rc[i] == cc[j] for i, j in pp)
-                e['cymbal_tom_agreement'] = round(ag / len(pp), 4) if pp else None
+                near = pair(rp, cp - (late or 0.0))
+                ag = sum(rc[i] == cc[j] for i, j in near)
+                e['cymbal_tom_agreement'] = round(ag / len(near), 4) if near else None
                 e['ref_cymbal_share'] = round(float(np.mean(rc)), 4) if rc else None
                 e['cand_cymbal_share'] = round(float(np.mean(cc)), 4) if cc else None
                 cym_all['agree'] += ag
-                cym_all['n'] += len(pp)
+                cym_all['n'] += len(near)
             pads[PAD_NAME[lane]] = e
         m['pads_50ms'] = pads
         m['cymbal_tom_agreement_ybg'] = {
             'value': round(cym_all['agree'] / cym_all['n'], 4) if cym_all['n'] else None, 'n_matched': cym_all['n'],
             'ref_pro_drums': ref_pro, 'cand_pro_drums': cand_pro,
             'note': None if cand_pro else 'candidate is not pro drums: all its Y/B/G hits count as toms'}
-    feel_metrics(m, ro, co, co_in, pairs, instrument, span, windows, phrases)
+    feel_metrics(m, ro, co, co_in, on_time, pairs, counted, instrument, span, windows, phrases, grids)
     return m
 
 
 # ----------------------------------------------------------------------------------------------- the feel measures
 BIG_JUMP, FAST_S = 3, 0.100      # a big fast jump: 3 or more lanes between single notes under 100 ms apart
+FAST_GAP, FAST_NOTES, FAST_TOL = 0.125, 8, 0.025     # a fast run: onsets in a row, no gap over 125 ms
+FAST_PHASES = 20                 # where its evenly spread notes start: the mean over so many places
 JUMP_BINS = 6                    # 0..5 lanes (open to orange is 5)
 
 
@@ -399,9 +491,10 @@ def jump_stats(ons, minutes):
             'big_fast_per_min': round(fast / minutes, 3) if minutes > 0 else None}
 
 
-def window_scores(rt, ct, pairs, span, width):
+def window_scores(rt, ct, pairs, span, width, grids=()):
     """F1@100 in each `width`-s window over the ref span: a matched pair counts in its ref onset's window, an unmatched
-    candidate onset in its own (one outside the span in none), as n_cand_eff counts them."""
+    candidate onset in its own (one outside the span in none), as n_cand_eff counts them. grids: the metronome's times,
+    whose best F1 in the window stands beside."""
     n = max(1, int(np.ceil((span[1] - span[0]) / width - 1e-9)))
     k_of = lambda t: min(n - 1, int((t - span[0]) // width))
     nr, nc, nm = np.zeros(n, int), np.zeros(n, int), np.zeros(n, int)
@@ -421,10 +514,14 @@ def window_scores(rt, ct, pairs, span, width):
         f = 2 * nm[k] / (nr[k] + nc[k]) if nr[k] + nc[k] else None
         rows.append({'start_s': round(span[0] + k * width, 3), 'f1': None if f is None else round(f, 4),
                      'matched': int(nm[k]), 'n_ref': int(nr[k]), 'n_cand': int(nc[k])})
+    if grids:
+        others = [window_scores(rt, g, match(rt, g, 0.100), span, width)['windows'] for g in grids]
+        for row, *same in zip(rows, *others):
+            row['metronome'] = max((o['f1'] for o in same if o['f1'] is not None), default=None)
     scored = [r for r in rows if r['f1'] is not None]
     low = min(scored, key=lambda r: r['f1']) if scored else None
     return {'window_s': width, 'windows': rows,
-            'lowest': None if low is None else {'start_s': low['start_s'], 'f1': low['f1']}}
+            'lowest': None if low is None else {k: low[k] for k in ('start_s', 'f1', 'metronome') if k in low}}
 
 
 def phrase_rates(notes, phr):
@@ -440,10 +537,44 @@ def phrase_rates(notes, phr):
     return round(sp, 3), round(solo / (b - a), 4)
 
 
-def feel_metrics(m, ro, co, co_in, pairs, instrument, span, windows, phrases):
+def fast_stretches(rt):
+    """[(start, end)] s of the human's fast runs, half a gap beyond the first and last note: no other note is in one."""
+    runs, first = [], 0
+    for i in range(1, len(rt) + 1):
+        if i == len(rt) or rt[i] - rt[i - 1] > FAST_GAP + EPS:
+            if i - first >= FAST_NOTES:
+                runs.append((rt[first] - FAST_GAP / 2, rt[i - 1] + FAST_GAP / 2))
+            first = i
+    return runs
+
+
+def fast_runs(rt, ct):
+    """rt, ct: the onsets' times, the constant offset taken off. None without a fast run."""
+    runs = fast_stretches(rt)
+    if not runs:
+        return None
+    nr = nc = hits = 0
+    even = 0.0
+    inside = ([], [])
+    for a, b in runs:
+        r, c = ([t for t in ts if a <= t <= b] for ts in (rt, ct))
+        nr, nc, hits = nr + len(r), nc + len(c), hits + len(match(r, c, FAST_TOL))
+        step = (b - a) / max(1, len(c))
+        even += np.mean([len(match(r, [a + (k + (p + 0.5) / FAST_PHASES) * step for k in range(len(c))], FAST_TOL))
+                         for p in range(FAST_PHASES)])
+        inside[0].extend(r)
+        inside[1].extend(c)
+    return {'stretches': len(runs), 'seconds': round(float(sum(b - a for a, b in runs)), 2),
+            'notes': {'ref': nr, 'cand': nc, 'ratio_cand_ref': ratio(nc, nr)},
+            'peak_1s': dict(zip(('ref', 'cand'), (density_peak(x)[0] for x in inside))),
+            'placement_25ms': {**prf(hits, nr, nc), 'even': round(2 * float(even) / (nr + nc), 4)}}
+
+
+def feel_metrics(m, ro, co, co_in, on_time, pairs, counted, instrument, span, windows, phrases, grids):
     minutes = (span[1] - span[0]) / 60.0
     rp, rat = density_peak([o['t'] for o in ro])
     cp, cat = density_peak([o['t'] for o in co_in])
+    m['fast_runs'] = fast_runs([o['t'] for o in ro], on_time)
     m['density_peak_1s'] = {'ref': rp, 'cand': cp, 'ref_at_s': rat, 'cand_at_s': cat}
     if instrument != 'drums':
         m['state_agreement'] = state_agreement(ro, co, pairs)
@@ -460,11 +591,11 @@ def feel_metrics(m, ro, co, co_in, pairs, instrument, span, windows, phrases):
     if windows:
         rt = np.array([o['t'] for o in ro])
         ct = np.array([o['t'] for o in co])
-        m['windows_100ms'] = window_scores(rt, ct, pairs, span, windows)
+        m['windows_100ms'] = window_scores(rt, ct, counted, span, windows, grids.values())
 
 
-def beat_times(sc, t0, t1, shift_ms):
-    """Every quarter-note tick's time (s, input.wav timeline) within [t0, t1]."""
+def beat_times(sc, t0, t1, shift_ms, per_beat=1):
+    """The time (s, input.wav timeline) of every quarter note, or of `per_beat` lines in each, within [t0, t1]."""
     res = sc.get('resolution')
     tempos = sc.get('tempos') or []
     if not res or not tempos:
@@ -474,7 +605,7 @@ def beat_times(sc, t0, t1, shift_ms):
     k = 0
     ti = 0
     while True:
-        tick = k * res
+        tick = k * res / per_beat
         while ti + 1 < len(tempos) and tempos[ti + 1]['tick'] <= tick:
             ti += 1
         tp = tempos[ti]
@@ -654,6 +785,7 @@ def main(argv=None):
     cand_pro = csc.get('drumType') == 1
     if 2 in (rsc.get('drumType'), csc.get('drumType')):
         warns.append('five-lane drums present: lanes compared as kick/red/yellow/blue/green as scan-chart types them')
+    flips = {'ref': disco_flips(rsc), 'cand': disco_flips(csc)}
     tracks = {}
     for ins in INSTRUMENTS:
         for dif in DIFFS:
@@ -665,7 +797,8 @@ def main(argv=None):
             n_out = len(onsets(ctr[k], cand_shift, ins)) - len(co)
             ph = {'ref': (rtr[k], rph.get(k) or {'starPower': [], 'solos': []}),
                   'cand': (ctr[k], cph.get(k) or {'starPower': [], 'solos': []})}
-            tm = track_metrics(ro, co, ins, span, ref_pro, cand_pro, windows=a.windows, phrases=ph)
+            tm = track_metrics(ro, co, ins, span, ref_pro, cand_pro, windows=a.windows, phrases=ph,
+                               tempo=(rsc, ref_shift))
             tm['cand_onsets_outside_ref_span_dropped'] = n_out
             tracks['%s/%s' % k] = tm
     missing = sorted('%s/%s' % k for k in rtr if k not in ctr)
@@ -683,8 +816,10 @@ def main(argv=None):
         'cand_scan': issue_summary(csc),
         'cand_drum_type': csc.get('drumType'), 'ref_drum_type': rsc.get('drumType'),
         'cand_chart_file': csc.get('chartFile'),
+        'disco_flipped_notes': flips,
         'notes': ['drum onsets include 2x-kick (doubleKick) notes',
-                  'lane metrics use the +-100 ms onset matching; chords use the mean lane for direction',
+                  'lane, state and cymbal agreement pair the nearest onsets within 50 ms, timing.offset_ms taken off; '
+                  'chords use the mean lane for direction',
                   'guitar lanes: open=-1, green..orange=0..4; drum lanes: kick, red, yellow, blue, green = 0..4'],
         'warnings': warns,
     }
@@ -696,12 +831,21 @@ def main(argv=None):
         if key.split('/')[0] in shown:      # one line per instrument: its hardest scored difficulty
             continue
         shown.add(key.split('/')[0])
-        parts.append('%s F1@50 %.3f @100 %.3f dens x%s' % (key, t['onset_50ms']['f1'], t['onset_100ms']['f1'],
-                                                         t['density_onsets_per_s']['ratio_cand_ref']))
+        late = t['timing']['offset_ms']
+        parts.append('%s F1@50 %.3f (metronome %.3f) @100 %.3f (%.3f) dens x%s, notes %s' % (
+            key, t['onset_50ms']['f1'], t['metronome']['onset_50ms']['f1'], t['onset_100ms']['f1'],
+            t['metronome']['onset_100ms']['f1'], t['density_onsets_per_s']['ratio_cand_ref'],
+            'off by no one constant' if late is None else '%+.1f ms' % late))
+        fast = t['fast_runs']
+        if fast:
+            parts[-1] += ', fast runs x%s placed %.3f (evenly spread %.3f)' % (
+                fast['notes']['ratio_cand_ref'], fast['placement_25ms']['f1'], fast['placement_25ms']['even'])
     if tempo.get('beat_f1_70ms'):
         parts.append('beatF1 %.3f err %.1f ms' % (tempo['beat_f1_70ms']['f1'], tempo['beat_median_abs_err_ms']))
     cs = out['cand_scan']
     parts.append('playable %s, %d chart issues' % (cs['playable'], cs['n_chart_issues']))
+    if any(flips.values()):
+        parts.append('disco-flipped drum notes read as heard: %(ref)d ref, %(cand)d cand' % flips)
     if missing:
         parts.append('missing %s' % ','.join(missing))
     out['summary'] = ' | '.join(parts)
@@ -710,7 +854,9 @@ def main(argv=None):
         for key in sorted(tracks, key=lambda s: (INSTRUMENTS.index(s.split('/')[0]), DIFFS.index(s.split('/')[1]))):
             lw = tracks[key]['windows_100ms']['lowest']
             if key.split('/')[1] == 'expert' and lw:
-                low.append('%s %.3f at %d:%04.1f' % (key, lw['f1'], lw['start_s'] // 60, lw['start_s'] % 60))
+                low.append('%s %.3f at %d:%04.1f (metronome %s)' % (
+                    key, lw['f1'], lw['start_s'] // 60, lw['start_s'] % 60,
+                    '-' if lw['metronome'] is None else '%.3f' % lw['metronome']))
         out['summary_windows'] = 'lowest %g-s window F1@100: %s' % (a.windows, ', '.join(low) or 'none')
     os.makedirs(os.path.dirname(os.path.abspath(a.out)) or '.', exist_ok=True)
     with open(a.out, 'w') as f:

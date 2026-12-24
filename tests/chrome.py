@@ -136,16 +136,19 @@ class Chrome:
           const el = document.querySelector({json.dumps(css)});
           if (!el) throw new Error("no such element");
           let r = null;
-          for (let still = 0; still < 3;) {{
+          for (let still = 0, covered = 0;;) {{
             const now = el.getBoundingClientRect();
             if (now.top < 0 || now.bottom > innerHeight) el.scrollIntoView({{ block: "center" }});
             still = r && now.top === r.top && now.left === r.left ? still + 1 : 0;
             r = now;
+            if (still >= 3) {{
+              const x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+              if (hit && (el.contains(hit) || hit.contains(el))) return [x, y];
+              if (++covered > 10) throw new Error("covered by " + (hit && hit.outerHTML.slice(0, 80)));
+              still = 0;   // a line above came in just now: where it is then
+            }}
             await new Promise((ok) => setTimeout(ok, 30));
-          }}
-          const x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
-          if (!hit || !(el.contains(hit) || hit.contains(el))) throw new Error("covered by " + (hit && hit.outerHTML.slice(0, 80)));
-          return [x, y]; }})()""")
+          }} }})()""")
         for kind in ("mousePressed", "mouseReleased"):
             self.send("Input.dispatchMouseEvent", type=kind, x=at[0], y=at[1], button="left", clickCount=1)
 

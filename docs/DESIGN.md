@@ -1690,7 +1690,8 @@ ending any player sees.
   folder (guitar/seed_<seed>/) hold its seed [code, unchanged since M3], so another seed never reuses a take and the
   same seed always does. The separation, drums, bass and sections do not depend on the guitar's seed: a chart with
   another seed takes them from the work folder's caches, and only the guitar and assemble run [tests/test_seed.py].
-- **The record** (report.json's `pipeline`, `pipeline.folder_record`): `seed`; `threads` (as asked; None for the
+- **The record** (report.json's `pipeline`, `pipeline.folder_record`): `song`, the first 16 hex of the song file's
+  SHA-256 (None with `--work`); `seed`; `threads` (as asked; None for the
   default); the device asked for and chosen; the takes asked for, planned and made, with `seeds` (each take's), each
   take's transcriber device, the seeds run again on the CPU, and each take's `stage_devices` (the driver's devices,
   every engine stage's: demucs, timing, transcriber) and `cached_stages` (the driver's cachedStages: the stages its
@@ -1705,8 +1706,17 @@ ending any player sees.
   bad spot sent back in the diagnostics zip needs (§4.5).
 - **Is report.json itself byte-identical run to run?** On the same machine, with the same folders and the stages
   cached, yes: it holds no clock and no random value [tests/test_seed.py compares two report.json files byte for
-  byte, with the stand-in engines]. Across machines or folders, no: it names the decode's, the stems' and the
-  output's paths, and the devices that ran. notes.chart is the file the rule is about.
+  byte, with the stand-in engines]. Across machines, no: it names the devices that ran. notes.chart is the file the
+  rule is about.
+- **report.json names no folder of the person who made it** (`assemble.shareable_report`), as the song folder goes
+  into Clone Hero, a zip and other people's hands: each path in the config is written from the work folder (the
+  decode's own folder: `decode.wav`, `stems/<key>/drums.wav`), one outside it (the output, a given picture) as its
+  bare name, also inside a text, and `diagnostics.scrub` runs over the rest. The work folder's pipeline.json and
+  assemble.json keep the whole paths, and so does the report in memory. A chart made before this has them in its
+  report.json: the zip and the install write that file through the same (`clonehero.shareable`) and leave the library's
+  copy alone. `songcharter.preview` run by hand on a song folder takes the stems from `--stems DIR`, or from an older
+  report's whole paths; the pipeline and eval/ hand it the stems themselves
+  [tests/test_assemble.py, test_stems_out.py, test_preview.py].
 - **Not shown yet:** two cold charts with the same seed on CUDA (the Determinism note in §2: M4-08's A18 compares
   them).
 
@@ -2820,8 +2830,13 @@ The scorecard puts gates first, then a profile per instrument. There is no compo
   - On the test song (no human map): beat lines against local drum beats, as median signed and p95 about the median, so spread and offset are reported apart.
 - **Onsets:**
   - F1@50 and F1@100, F@25, global offset, F after offset removal, alias ratio, always shown next to the floors (onsets on the mix; an 8th-note grid on the human map).
+  - Built (audit order 11) [code]: `score.py` prints a metronome's F1 beside every F1 (every 8th or 16th of the
+    human map, the better), and the constant offset; exact lanes, note states and cymbals pair the nearest onsets within
+    50 ms with that offset taken off, not a greedy ±100 ms match, which paired a note with its neighbour.
+  - Fast runs (8 or more human notes at most 125 ms apart), in two numbers: the notes ratio with the 1-s peak
+    (thinness), and F1@25 beside that of as many evenly spread notes (placement).
   - F1 is blind to lanes and to offsets under 50 ms: shifting every note +30 ms keeps F1@50 at 1.000, random lanes keep F1 at 1.000, and a metronome on every 8th scores 0.718 [here].
-- **Drums:** onset F1 is pad-blind; per-pad F1 with disco flips resolved; exact lane agreement (`score.py`: the full pad set of a matched onset must be identical; cymbal flags ignored); macro F.
+- **Drums:** onset F1 is pad-blind; per-pad F1 with disco flips resolved; exact lane agreement (`score.py`: the full pad set of a paired onset must be identical; cymbal flags ignored); macro F.
 - **Frets:**
   - lane-direction κ and local Spearman over 8-onset windows;
   - repeat-vs-change F, chord κ, chord-size MAE, lane-histogram EMD;
@@ -2909,15 +2924,16 @@ v1's absolute targets, kept as information only:
 
 ### 3.4 Harness
 - **Exists** [code]:
-  - `eval/scorer/score.py` (scan-chart parse through `eval/scorer/scan_notes.cjs`; onset P/R/F1 at ±50 and ±100 ms, density, chord/HOPO/tap/sustain shares, lane direction, exact lane agreement, drum per-pad F1, beat F1, scan-chart issues);
+  - `eval/scorer/score.py` (scan-chart parse through `eval/scorer/scan_notes.cjs`; onset P/R/F1 at ±50 and ±100 ms with a metronome's beside each, density, chord/HOPO/tap/sustain shares, lane direction, exact lane agreement, drum per-pad F1, constant offset, fast runs, beat F1, scan-chart issues);
+  - `eval/scorer/plant_faults.py`: one fault after another planted in a copy of the measuring tools, whose tests must fail;
   - `eval/scorer/feel.py`: hand and pad agreement, cymbals kept, repeats and raw lag, and the verdict between two engines (`eval/README.md`);
   - `eval/scorecard.py`; `eval/drive.sh`; `eval/gpu.sh` (check, start, status, results); `eval/build_refs.sh`; per-tool `setup.sh` and `run.sh` under `eval/tools/`;
   - `eval/golden.py`, the golden charts: songcharter's own charts of the reference set before and after a change (§3.6);
   - `eval/refs/` (`build_ref.py`, `offset_check.py`, `sng_unpack.py`, `strip_lyrics.py`).
-- **Fixes the harness still needs** (found with data in v1 or in this review; none is in the files yet [code]):
-  - un-flip Harmonix disco sections in both charts (19 % of Take Me Out's drums are disco-flagged; without the fix a correct chart scores class F 0.604): `feel.py` does, `score.py`'s lane figures still do not;
+- **Fixes the harness still needs** (found with data in v1 or in this review):
+  - (done, audit order 11) un-flip Harmonix disco sections in both charts (19 % of Take Me Out's drums are disco-flagged; without the fix a correct chart scores class F 0.604): `scan_notes.cjs` does, once, for `score.py` and `feel.py` alike;
   - drift-aware alignment (offset plus clock ratio), with weak alignments marked invalid;
-  - F@25, global offset and grid phase;
+  - F@25 of the whole song and grid phase (the global offset, and F@25 in fast runs, are there since audit order 11);
   - scan-chart issues split into gate, note-level and feature gaps;
   - a missing part counts as 0;
   - hashes of the scorer, references and inputs in every result;
@@ -2971,11 +2987,17 @@ v1's absolute targets, kept as information only:
     every note's tick, length, type and flags), taken on the parse `scan_notes.cjs` makes with song.ini's modifiers,
     so as Clone Hero reads the folder. The chart's delay (song.ini `delay`, the `.chart` Offset), which the hash
     leaves out, is compared beside it;
-  - for the six human-charted songs, `score.py`'s F1@50 and F1@100 per part and difficulty, and the beat F1.
+  - for the six human-charted songs, `score.py`'s F1@50 and F1@100 per part and difficulty, the metronome's beside
+    each, and the beat F1.
 - **`diff OLD NEW --expect PARTS`.** A part and difficulty whose hash changed (or that appeared or vanished) is
-  "changed" when `--expect` names it and UNEXPECTED when not; a song missing from either summary, whose build failed
-  or whose gate changed is UNEXPECTED whatever is expected. F1 is pooled per part and difficulty as
-  2 × matched ÷ (reference + candidate onsets) over the songs. Exit 0, or 1 when anything is UNEXPECTED.
+  "changed" when `--expect` names it and UNEXPECTED when not; a song missing from either summary, scored in one run
+  only, whose build failed or whose gate changed is UNEXPECTED whatever is expected. F1 is pooled per part and difficulty as
+  2 × matched ÷ (reference + candidate onsets) over the songs. A pooled F1@50, or the pooled beat F1, that fell by more
+  than 0.002 is WORSE whether `--expect` names the part or not: before audit order 11, a guitar with half its notes gone
+  passed `--expect guitar`. A fall that is meant takes `--accept-drop guitar:expert=0.01`. A part that is
+  gone is named beside the verdict: where no human charted it, no F1 falls. Exit 0, or 1 when anything is
+  UNEXPECTED or WORSE. `golden rescore RUN` scores a run's charts again with this checkout's scorer, so an older base
+  can be compared after the scorer changed.
 - **Kept folders and the build's own folder** [decision]. The heavy stages run once per song into a kept
   `songcharter chart --work` folder outside the repository, its stems hard-linked from a separation cache where the
   key fits, autochart's scratch folder deleted once the take is built. Every build then runs in a folder of its own:
@@ -3283,8 +3305,11 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
      - ×2/÷2 and time-signature edits still re-run the note stages (minutes for guitar).
   6. **Export:**
      - `.zip`, with a note that it contains audio made from the recording and that sharing it is distribution;
-     - **Install into Clone Hero:** find the songs folder, copy to a temp folder, rename, then tell the user to "Scan Songs". Offer the zip if Defender's Controlled Folder Access blocks the write. As built in v0.1 (M4-06, `clonehero.py`): the folder saved in `ui.json`, else `<Documents>\Clone Hero\Songs` with Documents asked of Windows' registry (OneDrive-moved too), else the friend types one; `settings.ini` and a portable `PlayerData` are not read. A copy into a hidden `.tmp` folder, then renames retried on EACCES, EBUSY and EPERM; an existing song gives 409, and only a folder of ours may be replaced: the older one is renamed aside, the new one into place, the older one moved to `replaced/`, and it is put back if Windows blocks the rename. Our own leftovers of a blocked replace are cleared by the song's next install. A chart that failed its gate is never installed or exported.
-       - **The same song under another name** (M5-13) [code]: our older chart of the song counts as the existing one too, as each folder at the top of Songs with our marks (charter `songcharter` and a `report.json`) whose song.ini has the same name and artist (compared without case, runs of spaces as one; `clonehero.older_charts`). M5-06 raised the library folder's name from 40 to 80 characters, so a song charted under v0.1.0 whose "Artist - Title" runs longer sits in Songs under v0.1.0's cut, and its re-chart would have been a second folder beside it, the song listed twice in Clone Hero [here, the release gate's advisor, reproduced on a made-up name]; a folder of ours the friend renamed is one too. The 409 names it (the page asks to replace the older chart), and the replace moves it to `replaced/` once the new chart is in place; one Windows will not let go stays, with a note that Clone Hero lists the song twice until it is deleted. A folder without our marks, a link, a hidden folder and another song of ours (a v0.1.0 cut two songs share) are never touched. The cost is a look at each folder in Songs, unmeasured on a large library under drvfs.
+     - **Install into Clone Hero:** find the songs folder, copy to a temp folder, rename, then tell the user to "Scan Songs". Offer the zip if Defender's Controlled Folder Access blocks the write. As built in v0.1 (M4-06, `clonehero.py`): the folder saved in `ui.json`, else `<Documents>\Clone Hero\Songs` with Documents asked of Windows' registry (OneDrive-moved too), else the friend types one; `settings.ini` and a portable `PlayerData` are not read. A copy into a hidden `.tmp` folder, then renames retried on EACCES, EBUSY and EPERM; an existing song gives 409, and only a folder of ours may be replaced: the older one is renamed aside, the new one into place, the older one moved to `replaced/`, and it is put back if Windows blocks the rename. Our own leftovers of a blocked replace are cleared by the song's next install, also when that finds the chart there already. A chart that failed its gate is never installed or exported.
+       - **The folder Clone Hero reads** [code]: a folder given that is not named Songs and holds a Songs folder means that inner one (`clonehero.inner_songs`), which is saved and shown ("the Songs folder inside the one you gave"). A saved folder that is not there today (its drive is not connected) is asked about by its name, on the Done screen and in the rows, with "Try again"; Documents never stands in for it, or the song would go where the game does not look.
+       - **What is there already** [code]: each install is recorded in `<home>/state/installed.json` (the chart's id, its song file, notes.chart's SHA-256, every file's). The same chart again, every file but report.json byte for byte, answers "It is in Clone Hero already": nothing asked, nothing written. The 409 has `relation`: `same`, an earlier chart of the same song file (its first 16 hex, from report.json's `pipeline.song`, or an older report's work folder), which can be replaced; `file`, a chart of another file of the same song (name and artist), replaced or kept beside; `other`, another song under the same folder name, or a folder songcharter did not make, which stays: "Keep both" puts ours beside it as "<name> (2)". `edited` says the chart there was changed since it was installed, and a replace that does not say it knows (`edited` in the request) is refused again. Replace is for the chart the question names; another one of that song file (a copy under his own name) goes with it only when nobody changed it for certain, else it stays and the answer says so. The lists' "In Clone Hero" comes from the record with one look at each recorded folder, never a walk through Songs (slow from WSL): gone once the folder or a file of the chart is, "changed by hand" once its notes.chart differs.
+       - **A full drive** is a 507 that says so, for the install and the zip: no zip offered, and no word of security software.
+       - **The same song under another name** (M5-13) [code]: our older chart of the song counts as the existing one too, as each folder at the top of Songs with our marks (charter `songcharter` and a `report.json`) whose song.ini has the same name and artist (compared without case, runs of spaces as one; `clonehero.older_charts`). M5-06 raised the library folder's name from 40 to 80 characters, so a song charted under v0.1.0 whose "Artist - Title" runs longer sits in Songs under v0.1.0's cut, and its re-chart would have been a second folder beside it, the song listed twice in Clone Hero [here, the release gate's advisor, reproduced on a made-up name]; a folder of ours the friend renamed is one too. The 409 names it (the page asks to replace the older chart; "Keep both" leaves it there), and the replace moves it to `replaced/` once the new chart is in place; one Windows will not let go stays, with a note that Clone Hero lists the song twice until it is deleted. A folder without our marks, a link, a hidden folder and another song of ours (a v0.1.0 cut two songs share) are never touched. The cost is a look at each folder in Songs, unmeasured on a large library under drvfs.
      - **Preview in Clone Hero:** `"Clone Hero.exe" --song <folder> --player Guitar,Expert` (documented CLI [doc, untested]). Not in v0.1.
      - **Open polish workspace:** the stems under non-reserved names (not `guitar.ogg`, `bass.ogg`, `drums.ogg` or any other name Clone Hero loads), kept out of the install and the zip (critique G11), plus a one-page Moonscraper guide and a "Re-check & re-install" button. Not in v0.1.
      - **Diagnostics bundle:** logs and `doctor.json`, with no audio (critique G11). One sentence says what is in it,
@@ -3438,7 +3463,8 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     second before the flag's start (`audio.currentTime`, set again once the file's length is known).
   - **The Songs folder:** `/api/clonehero` gives `guess` (`<Documents>\Clone Hero\Songs` in Windows' form) whether
     or not a folder is found (`clonehero.describe` gives it only when none is), and when none is found the field
-    holds it with a sentence saying it is a guess and that no folder is there. Nothing is read from Clone Hero's own
+    holds it with a sentence saying it is a guess and that no folder is there; when the folder he gave is not there
+    today, the screen names that one instead (`missing`), with "Try again" and "Another folder". Nothing is read from Clone Hero's own
     settings (M8-00 section 7: their keys are unverified).
   - **Best or Quick:** "Chart it" at the top of the options as well as at the end. On a PC that charts the guitar on
     the GPU (the doctor summary's device CUDA, the guitar not found on the CPU), a two-way choice: "Best chart (4

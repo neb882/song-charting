@@ -187,11 +187,18 @@ def feel(t: dict) -> dict:
     nn = t.get("n_notes") or {}
     win = (t.get("windows_100ms") or {}).get("lowest")
     jumps = t.get("jumps") or {}
+    fast = t.get("fast_runs") or {}
+    placed = fast.get("placement_25ms") or {}
+    metronome = t.get("metronome") or {}
     out = {"f1_50": t["onset_50ms"]["f1"], "f1_100": t["onset_100ms"]["f1"],
+           "metronome_50": (metronome.get("onset_50ms") or {}).get("f1"),
+           "metronome_100": (metronome.get("onset_100ms") or {}).get("f1"),
            "onsets": [t["onset_50ms"]["n_cand"], t["onset_50ms"]["n_ref"]],
            "notes_ratio": round(nn["cand"] / nn["ref"], 4) if nn.get("ref") else None,
            "lowest_window": win,
-           "timing_err_ms": (t.get("timing_err_ms_matched100") or {}).get("median"),
+           "fast_ratio": (fast.get("notes") or {}).get("ratio_cand_ref"), "fast_placed": placed.get("f1"),
+           "fast_even": placed.get("even"),
+           "timing_err_ms": (t.get("timing") or {}).get("median_ms"),
            "chord_share": _pair(t, "chord_share"), "density_peak_1s": _pair(t, "density_peak_1s"),
            "contour": (t.get("lane_direction_agreement") or {}).get("value"),
            "contour_trivial": (t.get("lane_direction_agreement") or {}).get("trivial_always_same_would_get"),
@@ -308,15 +315,19 @@ def _mmss(t) -> str:
     return "—" if t is None else f"{int(t // 60)}:{t % 60:04.1f}"
 
 
-FEEL_HEAD = ("| song | part | chart | F1@50 | F1@100 | notes | lowest 30 s [F1@100 at] | err ms [1] | chords o/t [2] | "
+FEEL_HEAD = ("| song | part | chart | F1@50 (metronome) | F1@100 (metronome) | notes | "
+             "lowest 30 s [F1@100 (metronome) at] | fast runs: notes | placed (evenly spread) | err ms [1] | chords o/t [2] | "
              "1-s peak o/t [2] | contour [3] | jump EMD [3] | big fast/min o/t [3] | HOPO o/t [5] | tap o/t [5] | "
              "sustain o/t [5] | state [5] | SP/min o/t [7] | solo o/t [7] |")
 
 
 def feel_row(sid: str, part: str, who: str, f: dict) -> str:
     low = f.get("lowest_window") or {}
-    cells = [sid, part, who, _f(f["f1_50"]), _f(f["f1_100"]), _f(f.get("notes_ratio"), 2),
-             f"{_f(low.get('f1'))} at {_mmss(low.get('start_s'))}" if low else "—", _f(f.get("timing_err_ms"), 1),
+    over = lambda x, floor: _f(x) + ("" if floor is None else f" ({_f(floor)})")
+    cells = [sid, part, who, over(f["f1_50"], f.get("metronome_50")), over(f["f1_100"], f.get("metronome_100")),
+             _f(f.get("notes_ratio"), 2),
+             f"{over(low.get('f1'), low.get('metronome'))} at {_mmss(low.get('start_s'))}" if low else "—",
+             _f(f.get("fast_ratio"), 2), over(f.get("fast_placed"), f.get("fast_even")), _f(f.get("timing_err_ms"), 1),
              _f(f.get("chord_share"), 2), _f(f.get("density_peak_1s")), _f(f.get("contour"), 2),
              _f(f.get("jump_emd"), 2), _f(f.get("big_fast_per_min"), 1), _f(f.get("hopo_share"), 2),
              _f(f.get("tap_share"), 2), _f(f.get("sustain_share"), 2), _f(f.get("state_agreement"), 2),
@@ -328,8 +339,10 @@ def render(scores: dict) -> str:
     """The feel report: a markdown table of every part and chart, then the beat lines and the shape."""
     lines = [f"# Stress set: the feel report ({(scores.get('code') or {}).get('commit') or '?'})", "",
              "Ours against each human chart (`ours vs`), and each other human chart against the primary "
-             "(`humans`: the ceiling). o/t: ours/theirs (for `humans`, that chart/the primary). Expert. Brackets: "
-             "docs/reports/feel.md's measure.", "", FEEL_HEAD, "|" + "---|" * (FEEL_HEAD.count("|") - 1)]
+             "(`humans`: the ceiling). Metronome: the same F1 for a note on every 8th or 16th of the human's tempo map, "
+             "the best case for a chart that hears nothing. Fast runs (score.py's docstring): our notes over the human's, "
+             "best at 1.0, and the F1 at 25 ms beside that of as many notes spread evenly. o/t: ours/theirs (for `humans`, that chart/the primary). "
+             "Expert. Brackets: docs/reports/feel.md's measure.", "", FEEL_HEAD, "|" + "---|" * (FEEL_HEAD.count("|") - 1)]
     for sid, s in scores["songs"].items():
         for part in PARTS:
             for lab, c in s.get("ours", {}).items():

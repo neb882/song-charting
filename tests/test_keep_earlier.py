@@ -443,6 +443,7 @@ def test_a_new_chart_changed_before_the_cancel_is_kept(page):
     deleted (breaks: put_back deleting without a look, or only when as_built says False; a dotfile not counted)."""
     folder = page.had()
     edit(folder)
+    edit(folder)   # twice: the new chart, edited once, is then not the same byte for byte
     before, seen = read(folder), []
     page.mode.write_text("preview")
     for change in (edit, lambda f: (f / "report.json").unlink(), hidden,

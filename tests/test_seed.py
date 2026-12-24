@@ -152,6 +152,8 @@ def test_another_seed_charts_the_guitar_again_and_reuses_the_rest(song):
     rec = report(result)["pipeline"]
     assert rec["seed"] == 2 and rec["takes"]["seeds"] == [DEFAULT_SEED + 2] and rec["takes"]["asked"] is None
     assert report(first)["pipeline"]["seed"] == 0 and report(first)["pipeline"]["takes"]["seeds"] == [DEFAULT_SEED]
+    # the song file, by the hash its work folder goes by: Clone Hero's copy of another file of the song is told by it
+    assert rec["song"] == sha(song[0] / "song.flac")[:16] and result.work.name == f"song-{rec['song']}"
     work = json.loads((result.work / "pipeline.json").read_text(encoding="utf-8"))
     assert work["options"]["seed"] == 2 and work["takes"]["seeds"] == [DEFAULT_SEED + 2]
 

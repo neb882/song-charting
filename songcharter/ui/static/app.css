@@ -212,7 +212,7 @@ details.fold > fieldset { border: 0; padding: 0; margin: 0.4rem 0 0.2rem; }
 #built-row { margin-top: 0; }
 #flags li { margin: 0.2rem 0; }
 .flag-at { font-variant-numeric: tabular-nums; }
-button.small-button { padding: 0.1rem 0.5rem; margin-top: 0; font-size: 0.85rem; }
+button.small-button, a.small-button { padding: 0.1rem 0.5rem; margin-top: 0; font-size: 0.85rem; }
 #overview-link, .pages a { cursor: zoom-in; }
 #lightbox {
   width: min(96vw, 110rem);
@@ -246,6 +246,9 @@ footer { max-width: 52rem; margin: 0 auto; padding: 0.5rem 1.25rem 2rem; }
 .queue-list li.charting .queue-state { color: var(--accent); }
 .queue-actions { display: inline-flex; flex-wrap: wrap; gap: 0.4rem; margin-left: 0.5rem; vertical-align: middle; }
 .queue-msg { display: block; }
+.queue-msg button, .queue-msg a.button { margin: 0.35rem 0 0 0.4rem; }
+#install-buttons > * { margin-right: 0.4rem; }
+.queue-list li .queue-state .in-game { color: var(--ok); }
 
 /* your charts (M8-13): every chart in the library, under the drop zone (and the queue), folded when long */
 #charts-box { margin-top: 1rem; }

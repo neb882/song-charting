@@ -108,9 +108,9 @@ clip() {   # PATH SECONDS: make_clip.py's clip, made by the installed Python
   "$py" /ci/make_clip.py "$1" "$2"
 }
 
-chart() {   # CLIP SONG-FOLDER LOG: `songcharter chart` on the CPU, then check_gate.py
+chart() {   # CLIP SONG-FOLDER LOG: `songcharter chart` on the CPU, then check_gate.py with the clip's own answer
   logged "$3" songcharter chart "$1" --out "$2" --device cpu
-  "$py" /ci/check_gate.py "$2"
+  "$py" /ci/check_gate.py "$2" "$1.json"
 }
 
 stages() {   # LOG DEST: the chart whose log is LOG: its stage times from pipeline.json, which goes to DEST/ with the song

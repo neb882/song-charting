@@ -1,8 +1,10 @@
 """M8-13, "Your charts": every chart in the library on the page (jobs.library, GET /api/library, the routes by a
 chart's id, the page's list). Made-up names only."""
+import errno
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import urllib.parse
@@ -11,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from songcharter import cache, package, pipeline, wsl
+from songcharter import cache, clonehero, package, pipeline, wsl
 from songcharter.ui import jobs as J
 from songcharter.ui import server as S
 
@@ -19,6 +21,7 @@ DOCTOR = {"device": {"chosen": "cpu", "reason": "no NVIDIA GPU found"}, "gpu": N
           "guitar_reason": "no GPU", "notes": [], "ok": True, "cpu": {"logical": 4, "threads_default": 3},
           "problems": [], "components": {}}
 A, B, C, D, F = "aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc", "dddddddddddddddd", "ffffffffffffffff"
+E, G = "eeeeeeeeeeeeeeee", "9999999999999999"
 # report.json files that are JSON of the wrong shape (M8-13's review F2): each "can't be read", never a 500
 SHAPES = {"Made-Up Band - Shape 1": {"gate": {}}, "Made-Up Band - Shape 2": [],
           "Made-Up Band - Shape 3": {"gate": {"ok": "yes"}}, "Made-Up Band - Shape 4": {"gate": None}}
@@ -209,9 +212,10 @@ def by_id(chart_id: str, rest: str = "") -> str:
 
 
 def test_the_list_install_and_its_409_by_a_charts_id(library_server):
-    """GET /api/library lists the charts; Install by a chart's id puts it into the Songs folder, a second asks to
-    replace (409, ours), the replace goes through; a failed one, an unknown id and a path are refused (breaks: the
-    route not given the library's ids; the 409 lost; a failed chart installed)."""
+    """GET /api/library lists the charts; Install by a chart's id puts it into the Songs folder, a second says it is
+    there already, one after the chart was made again asks to replace (409, ours), the replace goes through; a failed
+    one, an unknown id and a path are refused (breaks: the route not given the library's ids; the 409 lost; a failed
+    chart installed)."""
     ctx = library_server
     status, _, body = get(ctx, "/api/library")
     charts = json.loads(body)["charts"]
@@ -221,6 +225,9 @@ def test_the_list_install_and_its_409_by_a_charts_id(library_server):
     status, answer = post(ctx, by_id(first, "/install"), {"replace": False})
     assert status == 200 and answer["installed"] == str(ctx.songs / FIRST), answer
     assert (ctx.songs / FIRST / "report.json").is_file()
+    status, answer = post(ctx, by_id(first, "/install"), {"replace": False})
+    assert status == 200 and answer["already"] is True, answer
+    (ctx.lib.first / "notes.chart").write_text("[Song]\n{\n}\n// again\n", encoding="utf-8")
     status, answer = post(ctx, by_id(first, "/install"), {"replace": False})
     assert status == 409 and answer["exists"] is True and answer["ours"] is True, answer
     status, answer = post(ctx, by_id(first, "/install"), {"replace": True})
@@ -337,10 +344,156 @@ def test_your_charts_routes_are_guarded(library_server, monkeypatch):
     assert opened == [] and not list(ctx.songs.iterdir()) and not (ctx.home / "exports").exists()
 
 
+def made(home, key, name, title, body="", when=700.0):
+    """A chart of the song file `key` that installs under the folder name `name` (report.json says its song file)."""
+    folder = chart(home, key, name, when, report=json.dumps({"gate": {"ok": True}, "pipeline": {"song": key}}),
+                   ini=f"[song]\nname = {title}\nartist = Made-Up Band\ncharter = songcharter\n")
+    (folder / "notes.chart").write_text(f"[Song]\n{{\n}}\n// {title} {body}\n", encoding="utf-8")
+    return folder
+
+
+def marks(ctx) -> dict:
+    """GET /api/library's `clone_hero` by chart id, the charts in Clone Hero alone."""
+    charts = json.loads(get(ctx, "/api/library")[2])["charts"]
+    return {c["id"]: c["clone_hero"] for c in charts if c["clone_hero"]}
+
+
+def tree(folder: Path) -> dict:
+    return {str(p.relative_to(folder)): (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+            for p in sorted(folder.rglob("*"))}
+
+
+def test_the_songs_folder_in_the_one_given_and_a_drive_that_is_away(library_server, tmp_path, monkeypatch):
+    """Through the routes: the folder around Songs given: the inner one is used, saved and said (`inner`), and the
+    song goes into it; with its drive away, Install and GET /api/clonehero name the folder, nothing goes into
+    Documents' own Songs folder and no list says "In Clone Hero"; with the drive back all is as before (breaks: the
+    outer folder used; Documents taken instead; the 400 without the folder)."""
+    ctx = library_server
+    documents = tmp_path / "Documents" / "Clone Hero" / "Songs"
+    documents.mkdir(parents=True)
+    monkeypatch.setattr(ctx.app, "documents", lambda: documents)
+    drive = tmp_path / "drive"
+    songs = drive / "Clone Hero" / "Songs"
+    songs.mkdir(parents=True)
+    status, answer = post(ctx, "/api/clonehero", {"folder": str(songs.parent)})
+    assert status == 200 and answer["folder"] == str(songs) and answer["inner"] is True, answer
+    status, answer = post(ctx, "/api/clonehero", {"folder": str(songs)})
+    assert status == 200 and answer["folder"] == str(songs) and answer["inner"] is False, answer
+    first = f"{A}:{FIRST}"
+    status, answer = post(ctx, by_id(first, "/install"), {})
+    assert status == 200 and answer["installed"] == str(songs / FIRST), answer
+    assert [p.name for p in songs.parent.iterdir()] == ["Songs"] and marks(ctx) == {first: "in"}
+    drive.rename(tmp_path / "away")
+    status, _, body = get(ctx, "/api/clonehero")
+    answer = json.loads(body)
+    assert (answer["folder"], answer["source"], answer["missing"]) == (None, "saved folder missing", str(songs))
+    status, answer = post(ctx, by_id(first, "/install"), {})
+    assert status == 400 and answer["missing"] == str(songs) and str(songs) in answer["error"], answer
+    assert "is its drive connected?" in answer["error"] and answer["songs"] == "saved folder missing"
+    assert list(documents.iterdir()) == [] and not drive.exists() and marks(ctx) == {}
+    (tmp_path / "away").rename(drive)
+    status, answer = post(ctx, by_id(first, "/install"), {})
+    assert status == 200 and answer["already"] is True and marks(ctx) == {first: "in"}
+
+
+def test_two_songs_of_one_folder_name_are_both_in_clone_hero(library_server):
+    """Through the routes: another song with the same folder name is named by the 409 and is not replaced, asked or
+    not; Keep both puts it beside the first; so does another file of the same song, which may replace the one there
+    too; each then says "In Clone Hero", and installing any of them again asks nothing and changes nothing on the disk
+    (breaks: the relation by the folder's name alone; another song replaced; keep_both not passed on; `already` looked
+    for in the folder of the plain name alone; the record keyed by the chart's name)."""
+    ctx = library_server
+    first, other, take = f"{A}:{FIRST}", f"{E}:{FIRST}", f"{G}:{FIRST}"
+    made(ctx.home, E, FIRST, "Another Song")
+    made(ctx.home, G, FIRST, "First Song", "from another file")
+    (ctx.lib.first / "report.json").write_text(json.dumps({"gate": {"ok": True}, "pipeline": {"song": A}}))
+    assert post(ctx, by_id(first, "/install"), {})[0] == 200
+    before = tree(ctx.songs)
+    for body in ({}, {"replace": True}, {"replace": True, "edited": True}):
+        status, answer = post(ctx, by_id(other, "/install"), body)
+        assert (status, answer["relation"], answer["ours"]) == (409, "other", True), (body, answer)
+        assert answer["there"] == {"title": "First Song", "artist": "Made-Up Band"}
+    assert tree(ctx.songs) == before
+    status, answer = post(ctx, by_id(take, "/install"), {})
+    assert (status, answer["relation"], answer["edited"]) == (409, "file", False), answer
+    installed = {}
+    for cid, name in ((other, FIRST + " (2)"), (take, FIRST + " (3)")):
+        status, answer = post(ctx, by_id(cid, "/install"), {"keep_both": True})
+        assert (status, answer["installed"], answer["replaced"]) == (200, str(ctx.songs / name), None), answer
+        installed[cid] = name
+    assert marks(ctx) == {first: "in", other: "in", take: "in"}
+    before, record = tree(ctx.songs), (ctx.home / "state" / "installed.json").read_bytes()
+    for cid, name in ({first: FIRST} | installed).items():
+        for body in ({}, {"keep_both": True}, {"replace": True}):
+            status, answer = post(ctx, by_id(cid, "/install"), body)
+            assert (status, answer["already"], answer["installed"]) == (200, True, str(ctx.songs / name)), (cid, body)
+    assert tree(ctx.songs) == before and not (ctx.home / "replaced").exists()
+    assert (ctx.home / "state" / "installed.json").read_bytes() == record
+
+
+def test_a_chart_changed_or_deleted_in_clone_hero_says_so(library_server):
+    """Through the routes: a chart edited in Songs is "changed" in the lists, and the 409 says it was changed by hand; a
+    replace that does not say it knows (`edited`) is the same 409 and changes nothing; one that does keeps the edited
+    chart in replaced/, which "Open the older chart" opens by the chart's id alone. A folder deleted in Windows is no
+    longer in Clone Hero, and installs with no question (breaks: `edited` not looked at; the record believed without
+    the folder)."""
+    ctx = library_server
+    first = f"{A}:{FIRST}"
+    assert post(ctx, by_id(first, "/install"), {})[0] == 200
+    there = ctx.songs / FIRST / "notes.chart"
+    there.write_text("[Song]\n{\n}\n// my own fix, longer than before\n", encoding="utf-8")
+    assert marks(ctx) == {first: "changed"}
+    for body in ({}, {"replace": True}):
+        status, answer = post(ctx, by_id(first, "/install"), body)
+        assert (status, answer["relation"], answer["edited"]) == (409, "same", True), (body, answer)
+    assert "my own fix" in there.read_text()
+    status, answer = post(ctx, by_id(first, "/install"), {"replace": True, "edited": True})
+    assert status == 200 and "my own fix" in (Path(answer["replaced"]) / "notes.chart").read_text()
+    assert "my own fix" not in there.read_text() and marks(ctx) == {first: "in"}
+    status, opened = post(ctx, "/api/open", {"what": "replaced", "job": first})
+    assert status == 200 and opened["path"] == answer["replaced"]
+    assert post(ctx, "/api/open", {"what": "replaced", "job": f"{B}:{SECOND}"})[0] == 400
+    shutil.rmtree(ctx.songs / FIRST)
+    assert marks(ctx) == {}
+    status, answer = post(ctx, by_id(first, "/install"), {})
+    assert status == 200 and answer["already"] is False and marks(ctx) == {first: "in"}
+    # his own version under his own name, from before the file list: the question is about the other one, and it stays
+    mine = shutil.copytree(ctx.songs / FIRST, ctx.songs / "My easy version")
+    (mine / "notes.chart").write_text("[Song]\n{\n}\n// my easy version\n", encoding="utf-8")
+    (ctx.lib.first / "notes.chart").write_text("[Song]\n{\n}\n// charted again\n", encoding="utf-8")
+    status, answer = post(ctx, by_id(first, "/install"), {})
+    assert (status, answer["folder"], answer["edited"]) == (409, str(ctx.songs / FIRST), False), answer
+    status, answer = post(ctx, by_id(first, "/install"), {"replace": True})
+    assert status == 200 and "my easy version" in (mine / "notes.chart").read_text(), answer
+    assert answer["note"] == ("another chart of this song, My easy version, stays in Clone Hero: it may have been "
+                              "changed by hand")
+
+
+def test_a_full_drive_is_called_a_full_drive(library_server, monkeypatch):
+    """Through the routes: the Songs folder's drive full is a 507 that says so, with no zip made or offered and no word
+    of security software; so is a zip with no room for it (breaks: the 403's words for every OSError; the zip made
+    first)."""
+    ctx = library_server
+
+    def full(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(clonehero, "copy_contents", full)
+    status, answer = post(ctx, by_id(f"{A}:{FIRST}", "/install"), {})
+    assert status == 507 and answer["full"] is True and "zip_url" not in answer, answer
+    assert answer["error"].startswith("The drive with your Songs folder is full")
+    assert not re.search("security|OneDrive|zip", answer["error"], re.I)
+    assert not (ctx.home / "exports").exists() and list(ctx.songs.iterdir()) == []
+    monkeypatch.setattr(clonehero, "export_zip", full)
+    status, answer = post(ctx, by_id(f"{A}:{FIRST}", "/export/zip"))
+    assert status == 507 and "is full" in answer["error"], answer
+
+
 PAGE = r"""
 const vm = require("vm"), fs = require("fs");
 const els = new Proxy({}, { get: (t, k) => t[k] || (t[k] = node(k)) });
-const node = (tag) => ({ tag, hidden: false, textContent: "", className: "", disabled: false, children: [], value: "",
+const node = (tag) => ({ tag, hidden: false, said: "", get textContent() { return this.said; },
+  set textContent(v) { this.said = v; this.children = []; }, className: "", disabled: false, children: [], value: "",
   open: false, on: {}, href: "", download: null, replaceChildren(...c) { this.children = c; },
   removeChild(x) { this.children.splice(this.children.indexOf(x), 1); return x; },
   insertBefore(x, ref) { if (this.children.includes(x)) this.removeChild(x);
@@ -403,21 +556,67 @@ const settle = () => new Promise((ok) => setImmediate(ok));
   out.form = els["charts-box"].hidden;
   ctx.show("drop-screen");
   out.start = els["charts-box"].hidden;
-  installs = [[409, { error: "x", exists: true, ours: true }], [200, { installed: "/s" }]];
+  const settled = async () => { for (let i = 0; i < 6; i++) await settle(); };
+  const says = (li) => ({ msg: msgOf(li).textContent, buttons: msgOf(li).children.map((b) => b.textContent) });
+  const press = async (li, label) => {
+    msgOf(li).children.find((b) => b.textContent === label).on.click();
+    await settled();
+  };
+  installs = [[409, { error: "x", exists: true, ours: true, relation: "same", edited: false }],
+    [200, { installed: "/s", replaced: "/r" }]];
   button(rows[2], "Install").on.click();
-  for (let i = 0; i < 6; i++) await settle();
-  out.install = { confirms: confirms.slice(), msg: msgOf(rows[2]).textContent };
-  installs = [[403, { blocked: true, zip_url: "/api/exports/F.zip" }]];
-  await ctx.installFrom({ job: charts[2].id, chart: "First Song", look: false }, msgOf(rows[1]));
-  out.blocked = { text: msgOf(rows[1]).textContent, link: msgOf(rows[1]).children.map((a) => [a.textContent, a.href]) };
-  installs = [[400, { error: "no Clone Hero Songs folder is known: give it first" }]];
-  await ctx.installFrom({ job: charts[2].id, chart: "First Song", look: false }, msgOf(rows[1]));
-  out.nosongs = msgOf(rows[1]).textContent;
+  await settled();
+  out.asks = { confirms: confirms.slice(), ...says(rows[2]) };
+  charts[2].clone_hero = "in";   // what the library says once it is installed
+  await press(rows[2], "Replace it");
+  const now = () => els["charts-list"].children[2];
+  out.install = { ...says(now()), state: flat(now().children.find((c) => c.className === "queue-state")) };
+  charts[2].clone_hero = null;
+  await ctx.refreshCharts();
+  out.gone0 = flat(now().children.find((c) => c.className === "queue-state"));
+  // each question, and what its buttons send
+  out.questions = {};
+  for (const [k, d] of Object.entries({
+    file: { ours: true, relation: "file", edited: true, windows_path: "C:\\S\\F" },
+    other: { ours: true, relation: "other", there: { title: "Third Song", artist: "Made-Up Band" },
+      windows_path: "C:\\S\\F" },
+    theirs: { ours: false, relation: "other", windows_path: "C:\\S\\F" } })) {
+    installs = [[409, { error: "x", exists: true, ...d }], [200, { installed: "/s" }]];
+    button(now(), "Install").on.click();
+    await settled();
+    out.questions[k] = says(now());
+    await press(now(), "Keep both");
+  }
+  installs = [[409, { exists: true, ours: true, relation: "same", edited: true }],
+    [200, { installed: "/s", already: true, note: "another chart of this song, Mine, stays in Clone Hero" }]];
+  button(now(), "Install").on.click();
+  await settled();
+  out.edited = says(now());
+  await press(now(), "Replace it");
+  out.already = says(now());
+  installs = [[409, { exists: true, ours: true, relation: "same", edited: null }]];
+  button(now(), "Install").on.click();
+  await settled();
+  out.unsure = says(now());
+  await press(now(), "Leave it");
+  out.left = says(now());
+  out.sent = asked.filter((a) => a[1].endsWith("/install")).map((a) => a[2]);
+  asked.length = 0;
+  // a row without Look
+  const plain = async (status, d) => {
+    installs = [[status, d]];
+    await ctx.installFrom({ job: charts[2].id, chart: "First Song", look: false }, msgOf(rows[1]));
+    return { ...says(rows[1]), links: msgOf(rows[1]).children.map((a) => a.href).filter(Boolean) };
+  };
+  out.blocked = await plain(403, { blocked: true, zip_url: "/api/exports/F.zip" });
+  out.full = await plain(507, { full: true, error: "The drive is full.", older: "D:\\S\\.F.old" });
+  out.away = await plain(400, { error: "x", songs: "saved folder missing", missing: "D:\\CH\\Songs" });
+  out.nosongs = (await plain(400, { error: "x", songs: "not found", missing: null })).msg;
   await button(rows[0], "Open").on.click();
   out.open = msgOf(rows[0]).textContent;
-  await button(rows[2], "Download the stems").on.click();
-  out.stems = msgOf(rows[2]).textContent;
-  await button(rows[2], "Look").on.click();
+  await button(now(), "Download the stems").on.click();
+  out.stems = msgOf(now()).textContent;
+  await button(now(), "Look").on.click();
   for (let i = 0; i < 6; i++) await settle();
   out.look = { title: els["done-title"].textContent, shown: vm.runInContext("state.shown", ctx) };
   out.asked = asked.filter((a) => a[0] === "POST" || a[1].startsWith("/api/jobs/"));
@@ -446,11 +645,25 @@ const settle = () => new Promise((ok) => setImmediate(ok));
   ctx.setQueue(q("ready"));      // the song ended: its chart is in the library
   await settle();
   out.reads = reads() - before;
-  const atVisible = reads();
+  // the queue's row says it of its own chart, and a question in it stays when the list is made again
+  const listed = (more) => { const v = q("ready"); v.entries[0].library = charts[2].id; v.entries.push(...more);
+    ctx.setQueue(v); return els["queue-list"].children.find((li) => flat(li).includes("s.mp3")); };
+  charts[2].clone_hero = "changed";
+  await ctx.refreshCharts();
+  installs = [[409, { exists: true, ours: true, relation: "same", edited: false }]];
+  const songRow = listed([]);
+  button(songRow, "Install").on.click();
+  await settled();
+  const again = listed([{ id: "e2", run: 1, name: "t.mp3", state: "waiting", library: null }]);
+  out.queueRow = { other: again !== songRow, state: flat(again.children.find((c) => c.className === "queue-state")),
+    ...says(again) };
+  charts[2].clone_hero = null;
   document.visibilityState = "visible";
+  await settled();
+  asked.length = 0;
   ctx.visible();   // the tab back in front: read again (a chart deleted in Windows meanwhile goes)
   await settle();
-  out.visible = reads() - atVisible;
+  out.visible = reads();
   // a row's action on a chart deleted after the list was read: said above the list, which is read again
   ctx.setCharts(charts);
   openAnswer = [400, { error: "Second Song's folder is not there any more: it was moved or deleted" }];
@@ -469,9 +682,10 @@ def test_the_page_lists_your_charts(tmp_path):
     """The page (app.js in node, a stand-in DOM): "Your charts (n)" open while short, folded when long (his own fold
     kept after), hidden over the options and with no chart; each row with its name, artist, verdict, date, audio and
     stems, Install only for a chart that passed, Download the stems only with them, Look only with its work folder,
-    and the line that nothing is lost; Install asks before replacing, Open, the stems' zip and Look by the chart's id
-    (breaks: a row's button offered without its condition; the fold not folding; the ids not encoded; the 409's
-    question lost; Look not offered by id)."""
+    and the line that nothing is lost; Install asks in the row before replacing, with Keep both where it may, says
+    where the song is, and the row says "In Clone Hero" while the library does; Open, the stems' zip and Look by the
+    chart's id (breaks: a row's button offered without its condition; the fold not folding; the ids not encoded; the
+    409's question lost; Look not offered by id)."""
     files = S.static_files()
     script = tmp_path / "charts.cjs"
     script.write_text(PAGE, encoding="utf-8")
@@ -496,22 +710,49 @@ def test_the_page_lists_your_charts(tmp_path):
     assert first["text"].startswith("First Song Made-Up Band Passed its check Nov 7, 2025, 10:00 AM")
     assert first["text"].endswith("· a sound file per instrument · stems saved")
     assert out["form"] is True and out["start"] is False
-    assert out["install"] == {"confirms": ["First Song is in Clone Hero already, from an earlier chart. Replace the "
-                                           "older chart?"],
-                              "msg": "Installed. In Clone Hero, open Settings > General and press Scan Songs."}
-    assert out["blocked"]["text"].startswith("Windows did not let songcharter finish writing into the Songs folder: "
-                                             "try again in a moment, or save the zip")
-    assert out["blocked"]["link"] == [["Save the zip", "/api/exports/F.zip"]]
+    scan = "In Clone Hero, open Settings > General and press Scan Songs."
+    assert out["asks"] == {"confirms": [], "msg": "First Song is in Clone Hero already, from an earlier chart. Replace "
+                                                  "the older chart?", "buttons": ["Replace it", "Leave it"]}
+    assert out["install"] == {"msg": f"Installed into /s. {scan} songcharter kept the older chart.",
+                              "buttons": ["Open the older chart", ""],
+                              "state": "Passed its check \u00a0· In Clone Hero"}   # the row made again keeps its message
+    assert out["gone0"].strip() == "Passed its check"   # break: the mark left once the library says it is gone
+    q = out["questions"]
+    assert q["file"]["buttons"] == ["Replace it", "Keep both", "Leave it"]
+    assert q["file"]["msg"].startswith("A chart of First Song from another song file is in Clone Hero (C:\\S\\F). "
+                                       "Replace it, or keep both? That chart was changed by hand:")
+    assert q["other"] == {"msg": "Another song is in Clone Hero under the same folder name: Third Song by Made-Up Band "
+                                 "(C:\\S\\F). It stays: Keep both puts First Song beside it.",
+                          "buttons": ["Keep both", "Leave it"]}   # break: Replace offered for another song
+    assert q["theirs"]["buttons"] == ["Keep both", "Leave it"] and "songcharter did not make it" in q["theirs"]["msg"]
+    assert out["edited"]["msg"].endswith("Replace the older chart? That chart was changed by hand: if you replace it, "
+                                         "those changes leave the game. songcharter keeps the changed chart.")
+    assert out["already"] == {"msg": "It is in Clone Hero already, in /s. If the game does not list it, open Settings > "
+                                     "General there and press Scan Songs. (another chart of this song, Mine, stays in "
+                                     "Clone Hero)", "buttons": []}   # break: the note not shown
+    # a chart from before the record: songcharter cannot tell, and says what a replace does (break: that not said)
+    assert out["unsure"] == {"msg": "First Song is in Clone Hero already, from an earlier chart. Replace the older "
+                                    "chart? If you changed that chart by hand, your changes leave the game with it. "
+                                    "songcharter keeps the older chart.", "buttons": ["Replace it", "Leave it"]}
+    assert out["left"] == {"msg": "Not installed: what is in Clone Hero stays as it is.", "buttons": []}
+    ask, both = {"replace": False}, {"replace": False, "keep_both": True}
+    assert out["sent"] == [ask, {"replace": True}, ask, both, ask, both, ask, both, ask,
+                           {"replace": True, "edited": True}, ask]   # `edited` only for one the page called changed
+    assert out["blocked"]["msg"].startswith("Windows did not let songcharter finish writing into the Songs folder.")
+    assert "Try again in a moment, or save the zip" in out["blocked"]["msg"]
+    assert out["blocked"]["buttons"] == ["Try again", "Save the zip"]
+    assert out["blocked"]["links"] == ["/api/exports/F.zip"]
+    assert out["full"] == {"msg": "The drive is full. Your older chart is kept in D:\\S\\.F.old for now: the next "
+                                  "install moves it out of the Songs folder.", "buttons": [], "links": []}
+    assert out["away"]["msg"].startswith("Your Songs folder D:\\CH\\Songs is not there: is its drive connected?")
+    assert out["away"]["buttons"] == ["Try again"] and "Look" not in out["away"]["msg"]
     assert "Look" not in out["nosongs"] and "Done screen" in out["nosongs"]
     assert out["open"] == "Open it yourself: C:\\made\\up"
     assert out["stems"].startswith("The zip is F (stems).zip")
     assert out["look"] == {"title": "Ready", "shown": "aaaaaaaaaaaaaaaa:Made-Up Band - First Song"}
     enc = "aaaaaaaaaaaaaaaa%3AMade-Up%20Band%20-%20First%20Song"
     assert out["asked"] == [
-        ["POST", f"/api/jobs/{enc}/install", {"replace": False}],
-        ["POST", f"/api/jobs/{enc}/install", {"replace": True}],
-        ["POST", f"/api/jobs/{enc}/install", {"replace": False}],
-        ["POST", f"/api/jobs/{enc}/install", {"replace": False}],
+        *[["POST", f"/api/jobs/{enc}/install", {"replace": False}]] * 4,
         ["POST", "/api/open", {"what": "built", "job": "bbbbbbbbbbbbbbbb:Other Made-Up Band - Second Song.failed"}],
         ["POST", f"/api/jobs/{enc}/export/stems", None],
         ["GET", f"/api/jobs/{enc}", None],
@@ -523,6 +764,8 @@ def test_the_page_lists_your_charts(tmp_path):
     assert out["empty"] == [True, True, True]
     assert out["reads"] == 1   # the song's end; not the first list (start reads it) nor the same list again
     # (break: renderQueue not reading it, or reading it on every refresh)
+    assert out["queueRow"]["other"] is True and out["queueRow"]["buttons"] == ["Replace it", "Leave it"]
+    assert out["queueRow"]["state"].endswith("· In Clone Hero, changed by hand")
     assert out["visible"] == 1   # break: visible() not reading it
     assert out["gone"] == {"msg": "Second Song's folder is not there any more: it was moved or deleted",
                            "hidden": False, "reads": 1}   # break: the gone answer left in its row, not read again

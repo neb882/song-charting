@@ -5,14 +5,16 @@ I-V-vi-IV in E.
 
     python packaging/ci/make_clip.py OUT.wav [SECONDS]      # default 30
 
-Writes a 44.1-kHz stereo 16-bit WAV, peak-normalized to 0.8. Deterministic (seeded noise): the same SECONDS give the
+Writes a 44.1-kHz stereo 16-bit WAV, peak-normalized to 0.8, and beside it its answer, OUT.wav.json: the tempo and
+the second each drum hit, bass note and guitar chord starts at, which check_gate.py holds the chart against. Deterministic (seeded noise): the same SECONDS give the
 same bytes. run-hooks.sh writes it to $CI_CLIP before the first Linux hook. It needs numpy and soundfile, which
 songcharter itself depends on.
 
 In the planning run, `songcharter chart` charted the 30-s clip end to end on the CPU in 144 s: gate ok, scan-chart
-playable with 0 chart issues, and Expert onsets guitar 23, bass 120, drums 119 (check_gate.py checks a folder that
-way).
+playable with 0 chart issues, and Expert onsets guitar 23, bass 120, drums 119. The clip has 104 chords, 120 bass notes
+and 120 drum hits.
 """
+import json
 import sys
 
 import numpy as np
@@ -26,6 +28,7 @@ if not seconds >= 2:                         # one bar at least: a clip with no 
     sys.exit(f"make_clip.py: SECONDS must be 2 or more, not {sys.argv[2]}")
 n = int(SR * seconds)
 beat = 60.0 / BPM
+times = {"drums": [], "kick": [], "snare": [], "bass": [], "guitar": []}    # the answer; drums: any drum at all
 rng = np.random.default_rng(20261103)
 mix_l, mix_r = np.zeros(n), np.zeros(n)
 
@@ -77,13 +80,18 @@ for b in range(bars):
         t = t_bar + k * beat / 2
         add(hat(), t, 0.25, 0.3)
         add(saw(root, beat / 2 * 0.9, 0.15), t, 0.35, 0.0)          # bass
+        times["drums"].append(t)                                    # every kick and snare is on a hi-hat
+        times["bass"].append(t)
         if b >= 2:                                                  # guitar enters at bar 3: power chords
             ch = sum(saw(root * 2 * r, beat / 2 * 0.95, 0.3) for r in (1.0, 1.498, 2.0))
             add(np.tanh(3 * ch) * 0.5, t, 0.4, -0.3)
+            times["guitar"].append(t)
     for k in (0, 2):
         add(kick(), t_bar + k * beat, 0.9)
+        times["kick"].append(t_bar + k * beat)
     for k in (1, 3):
         add(snare(), t_bar + k * beat, 0.6)
+        times["snare"].append(t_bar + k * beat)
     if b >= 4 and b % 2 == 0:                # a hummed line every other bar from bar 5
         tt = np.arange(int(4 * beat * SR)) / SR
         f = root * 4 * (1 + 0.01 * np.sin(2 * np.pi * 5 * tt))
@@ -91,4 +99,6 @@ for b in range(bars):
 y = np.stack([mix_l, mix_r], axis=1)
 y *= 0.8 / np.max(np.abs(y))
 sf.write(sys.argv[1], y.astype(np.float32), SR, subtype="PCM_16")
+with open(sys.argv[1] + ".json", "w", encoding="utf-8") as f:
+    json.dump({"seconds": seconds, "bpm": BPM, "times": times}, f)
 print(sys.argv[1], f"{seconds:.1f} s")

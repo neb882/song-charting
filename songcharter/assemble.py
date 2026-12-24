@@ -2232,14 +2232,47 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
                           "issues": [asdict(i) for i in issues]}
         report["warnings"] = warnings
         report["files"] = {name: file_sha256(staging / name) for name in sorted(_files(staging))}   # as_built's
-        (staging / "report.json").write_text(json.dumps(_jsonable(report), indent=1, ensure_ascii=False) + "\n",
-                                             encoding="utf-8")
+        (staging / "report.json").write_text(shareable_report(report, cfg), encoding="utf-8")
         earlier = _install(staging, target, keep_earlier)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
     stale = None if errors else _clear_failed(failed_folder(cfg.output), keep_earlier)
     return AssembleResult(target, chart, report, grid, lead, replace(pkg, folder=target), issues, earlier, stale)
+
+
+def shareable_report(report: dict, cfg: AssembleConfig) -> str:
+    """report.json's text. The song folder goes to Clone Hero, into a zip and to other people, so its paths are written
+    relative to the work folder (where the song's audio is), or as a bare name when they lead out of it, and an
+    account's name is scrubbed from whatever is left (diagnostics.scrub). `report` itself keeps the whole paths, for
+    the caller in this process."""
+    from .diagnostics import home_pattern, scrub   # it imports clonehero, and cli both
+    work = cfg.audio.resolve().parent
+    given = [cfg.audio, cfg.output, failed_folder(cfg.output), cfg.album_art, cfg.background, *cfg.stems.values()]
+    given += [p for part in cfg.parts for p in (part.source, *part.takes)]
+    if cfg.sections is not None and not str(cfg.sections).startswith("from:"):
+        given.append(Path(cfg.sections))
+    short = {}
+    for p in given:
+        if p is not None:
+            whole = Path(p).resolve()
+            name = whole.relative_to(work).as_posix() if whole.is_relative_to(work) else whole.name
+            short[str(p)] = short[str(whole)] = name
+    if work != Path(work.anchor):   # a path of the work folder that the config does not name (an engine's line)
+        for w in (cfg.audio.parent, work):
+            if w.is_absolute():
+                short[f"{w}/"], short[str(w)] = "", "."
+    absolute = sorted((p for p in short if Path(p).is_absolute()), key=len, reverse=True)
+    inside = re.compile("(?:" + "|".join(map(re.escape, absolute)) + r")(?:(?<=/)|(?!\w|[.\-]\w))")
+
+    def shorten(x):
+        if isinstance(x, dict):
+            return {k: shorten(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [shorten(v) for v in x]
+        return short.get(x) or inside.sub(lambda m: short[m[0]], x) if isinstance(x, str) else x
+
+    return scrub(json.dumps(shorten(_jsonable(report)), indent=1, ensure_ascii=False) + "\n", home_pattern())
 
 
 def art_record(cfg: AssembleConfig, art: dict | None) -> dict:

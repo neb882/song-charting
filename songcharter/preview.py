@@ -1,6 +1,6 @@
 """Pictures of a built chart beside its audio, to see where it works and where it does not.
 
-    python -m songcharter.preview <song folder> [--out DIR] [--difficulty expert] [--page 60]
+    python -m songcharter.preview <song folder> [--out DIR] [--stems DIR] [--difficulty expert] [--page 60]
 
   * **Overview** (`overview.png`): the whole song, one row per instrument. Bars are notes per beat in each measure;
     the black step over them is the instrument's stem level in each measure (its peak against the stem's loud level,
@@ -20,9 +20,11 @@
     and under each instrument its stem's onset strength, so a note can be checked against the hit it belongs to.
 
 Times are song seconds (what the player hears: song.ogg, chart time), drawn to the end of song.ogg, the chart or the
-stems, whichever is last. Measure lines follow the chart's own time signatures. The stems come from the folder's
-report.json (written by assemble, with the lead-in pad that moves input seconds onto the song), or from `stems=`
-(input seconds; `pad=` defaults to the report's pad, else 0); without stems only the notes are drawn. Guitar is judged
+stems, whichever is last. Measure lines follow the chart's own time signatures. The stems come from `stems=`
+(input seconds; a run by hand: --stems DIR, as a chart's work folder has them in stems/), or are looked for beside
+the chart under the names in the folder's report.json (written by assemble, with the lead-in pad that moves input
+seconds onto the song, `pad=`'s default, else 0; it names files, not where they are, as the song folder travels);
+without stems only the notes are drawn. Guitar is judged
 against everything but drums, bass and vocals: the 6-stem set's guitar, other and piano summed (what htdemucs_ft's
 "other" holds), or "other" alone in a 4-stem set. Needs matplotlib and librosa (`pip install songcharter[preview]`).
 """
@@ -139,12 +141,30 @@ def _read_stem(y: np.ndarray | str | Path) -> np.ndarray:
 
 
 def _find_stem(folder: Path, path: str | None) -> Path | None:
-    """A stem report.json lists: its path, else a file of that name in the song folder or its stems/ folder (the
-    report of a folder copied from another machine names that machine's paths, Windows or POSIX)."""
+    """A stem report.json lists: a file of its name in the song folder or its stems/ folder. A report written before
+    it named its paths by the work folder alone has the whole path (another machine's, Windows or POSIX, when the
+    folder was copied), which goes first where it is there."""
     if not path:
         return None
     name = PureWindowsPath(path).name
-    return next((p for p in (Path(path), folder / name, folder / "stems" / name) if p.is_file()), None)
+    listed = [Path(path)] if Path(path).is_absolute() else []   # never one of the current folder's
+    return next((p for p in (*listed, folder / name, folder / "stems" / name) if p.is_file()), None)
+
+
+def stems_in(stems: Path, folder: Path) -> dict[str, Path]:
+    """The stems of the song folder's report.json that are in the folder `stems` (--stems): by the file name the
+    report lists, else by the stem's own name (`drums.wav`, or the FLAC that "Also save the separated instruments"
+    keeps beside the song folder)."""
+    report = folder / "report.json"
+    r = json.loads(report.read_text(encoding="utf-8")) if report.exists() else {}
+    out = {}
+    for stem, entry in (r.get("stems") or {}).items():
+        listed = entry.get("path") if isinstance(entry, dict) else None
+        names = ([PureWindowsPath(listed).name] if listed else []) + [f"{stem}.wav", f"{stem}.flac"]
+        found = next((stems / n for n in names if (stems / n).is_file()), None)
+        if found is not None:
+            out[stem] = found
+    return out
 
 
 def _stem_names(instrument: str, stems) -> list[str]:
@@ -577,6 +597,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("folder", type=Path, help="a song folder (notes.chart or notes.mid, song.ogg; report.json for "
                                               "the stems)")
     ap.add_argument("--out", type=Path, help="where the PNGs go (default: <folder>/preview)")
+    ap.add_argument("--stems", type=Path, metavar="DIR",
+                    help="the folder that holds the separated stems (in a chart's work folder, under stems/), to judge "
+                         "the gaps and the silence by; report.json does not say where they are")
     ap.add_argument("--difficulty", default="expert", choices=DIFFICULTIES)
     ap.add_argument("--page", type=_seconds, default=60.0, help="seconds per page (default 60)")
     ap.add_argument("--no-pages", action="store_true", help="only the overview")
@@ -585,9 +608,16 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"{a.folder} is not a folder")
     if not any(f.is_file() and f.suffix.lower() in (".chart", ".mid") for f in a.folder.iterdir()):
         ap.error(f"no .chart or .mid in {a.folder}")
+    if a.stems is not None and not a.stems.is_dir():
+        ap.error(f"{a.stems} is not a folder")
     out = a.out or a.folder / "preview"
     try:
-        pv = load(a.folder)
+        stems = None
+        if a.stems is not None:
+            stems = stems_in(a.stems, a.folder)
+            if not stems:
+                ap.error(f"{a.stems} holds none of the stems report.json lists")
+        pv = load(a.folder, stems)
         out.mkdir(parents=True, exist_ok=True)
         found = render_overview(pv, out / "overview.png", a.difficulty)
         pages = [] if a.no_pages else render_pages(pv, out, a.difficulty, a.page)
@@ -598,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
     for line in remarks(pv, a.difficulty):
         print(f"  {line}")
     if not pv.envelopes:
-        print("  no stems found: notes only, no gap or silence judged")
+        print("  no stems found: notes only, no gap or silence judged (--stems DIR names their folder)")
     for f in found:
         print(f"  {f}")
     return 0

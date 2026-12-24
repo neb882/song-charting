@@ -1491,7 +1491,7 @@ def test_a_guitar_take_that_fails_on_cuda_is_run_again_on_the_cpu(charted, tmp_p
         text = json.dumps(record["pipeline"])
         assert "/" not in text and "\\" not in text and "seed_" not in text, text   # no path, no reason
         # M8-14's recorded configuration (tests/test_seed.py): the seed, each take's seed and the engines
-        rec = {k: v for k, v in record["pipeline"].items() if k not in ("seed", "engines")}
+        rec = {k: v for k, v in record["pipeline"].items() if k not in ("song", "seed", "engines")}
         rec["takes"] = {k: v for k, v in rec["takes"].items() if k != "seeds"}
         assert record["pipeline"]["seed"] == 0 and record["pipeline"]["takes"]["seeds"] == report["takes"]["seeds"]
         assert list(record["pipeline"]["engines"]) == ["separation", "sections", "guitar"]

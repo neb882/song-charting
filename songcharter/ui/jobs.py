@@ -1056,6 +1056,7 @@ class Queue:
         titled = closing if folder else {}   # a result kept by an earlier build has neither: the page says `chart`
         message = (closing.get("plain") or closing.get("message")) if closing.get("event") == "error" else None
         return {"id": e["id"], "run": e["run"], "name": e["upload"].get("name"), "chart": chart,
+                "library": chart_id(Path(str(folder))) if folder else None,   # its row in GET /api/library
                 "title": titled.get("title"), "artist": titled.get("artist"), "state": e["state"],
                 "version": entry_seed(e["options"]) + 1, "job": e.get("job"), "estimate": e.get("estimate"),
                 "added": e.get("added"),
