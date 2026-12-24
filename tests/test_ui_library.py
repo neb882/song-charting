@@ -275,6 +275,7 @@ def test_the_stems_and_look_by_a_charts_id(library_server):
     snap = json.loads(body)
     assert status == 200 and snap["job"] == first and snap["library"] is True
     assert snap["events"] == [{"event": "result", "ok": True, "exit": 0, "folder": str(ctx.lib.first),
+                               "title": "First Song", "artist": "Made-Up Band",
                                "work": str(ctx.home.parent / "cache" / "work" / f"song-{A}"),
                                "preview": str(ctx.home.parent / "cache" / "work" / f"song-{A}" / "preview"),
                                "stems": str(ctx.lib.stems), "summary": None}]

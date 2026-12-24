@@ -676,7 +676,7 @@ def test_one_job_at_a_time_a_second_song_waits_then_cancel(served):
     assert second is not job and second.state == "done"
     q = json.loads(call(port, "GET", "/api/queue")[2])
     assert [(e["state"], e["job"]) for e in q["entries"]] == [("cancelled", job.id), ("ready", second.id)]
-    assert q["left"] is None and q["paused"] is None
+    assert q["left"] is None and q["paused"] is None and q["version"] == songcharter.__version__
     assert call(port, "POST", "/api/jobs/current/cancel", b"", guarded(port))[0] == 409
     assert json.loads(call(port, "GET", "/api/jobs/current")[2])["state"] == "done"
     assert json.loads(call(port, "GET", f"/api/jobs/{job.id}")[2])["state"] == "cancelled"   # kept by its id
@@ -1388,6 +1388,38 @@ def test_the_results_and_the_preview_by_exact_name_only(finished):
                  "..%2Fpipeline.json", "%2e%2e%2fpipeline.json", "", "preview/overview.png", "..\\overview.png",
                  "overview.png%00", "/etc/passwd"):
         assert get(ctx, base + name)[0] == 404, name
+
+
+def test_the_results_name_the_song_and_say_what_is_not_in_the_chart(finished):
+    """The song's own title and artist from the chart's song.ini (its folder's name is `name`), else the result
+    event's; and `left_out`, the warnings that name a part or a level that is not there, in plain words: from
+    report.json and pipeline.json, the technical ones left where they are; no warnings, or a damaged record: none."""
+    ctx = finished
+    job = ctx.run()
+
+    def res():
+        return json.loads(get(ctx, "/api/jobs/current/results")[2])
+
+    assert (res()["title"], res()["artist"], res()["left_out"]) == ("x", None, [])
+    (job.out / "song.ini").write_text("[song]\nname = Wait... What? (Live)\nartist = AC/DB\n", encoding="utf-8")
+    report, record = job.out / "report.json", ctx.work / "pipeline.json"
+    technical = "part guitar_1: 12 Expert onsets where the guitar stem is silent (0:10, 0:12)"
+    report.write_text(json.dumps({"gate": {"ok": True}, "warnings": [
+        technical, "drums: no Medium level, none of the part's notes fit it",
+        "drums: no Easy level, none of the part's notes fit it"]}), encoding="utf-8")
+    record.write_text(json.dumps({"warnings": [
+        "bass: the engine found no notes (is the bass silent?): the part is left out", "CUDA moved"]}), encoding="utf-8")
+    assert (res()["title"], res()["artist"]) == ("Wait... What? (Live)", "AC/DB")
+    assert res()["left_out"] == [
+        "The bass part is not in this chart: songcharter heard no bass in the song.",
+        "There is no Medium or Easy level for the drums part: it has too few notes to make them."]
+    for bad in ("[]", '{"warnings": 3}', '{"warnings": [null, 4]}', "{"):
+        report.write_text(bad, encoding="utf-8")
+        record.write_text(bad, encoding="utf-8")
+        assert res()["left_out"] == [], bad
+    (job.out / "song.ini").unlink()
+    job.result().update(title="From The Event", artist="Band")
+    assert (res()["title"], res()["artist"]) == ("From The Event", "Band")
 
 
 def test_no_preview_says_why(finished, tmp_path):
