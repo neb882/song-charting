@@ -390,6 +390,20 @@ def test_the_song_folder_passes_the_gate(charted):
         assert any(line.startswith(f"{key} = ") and line.split(" = ")[1].isdigit() for line in ini), key
 
 
+def test_the_default_engine_leaves_no_word_of_there_being_two(charted):
+    """`engine` is fretformer2 unless asked otherwise, and what such a chart writes has no field for it: the configs, the
+    records and the cache's folders of every earlier version."""
+    _, result, _, _ = charted
+    assert Options().engine == "fretformer2" and Options().new_engine == ()
+    record = json.loads((result.work / "pipeline.json").read_text())
+    assert "engine" not in record["options"] and record["takes"]["seeds"]
+    assert not {"beats", "place"} & {*json.loads(result.config.read_text()), *(k for p in json.loads(
+        result.config.read_text())["parts"] for k in p)}
+    for path in (result.config, result.work / "pipeline.json", result.folder / "report.json"):
+        assert "fretformer3" not in path.read_text(encoding="utf-8"), path.name
+    assert "f3" not in [p.name for p in result.work.iterdir()] and "autochart's scratch folder" in summary(result)
+
+
 def test_the_kept_codec_gives_what_the_real_one_gives(charted, codec, tmp_path):
     """The tests below stand on this: the chart made with the real codec, its files encoded and decoded again through
     the kept one, the first time and the second, byte for byte; a caller's changes to its samples stay its own; other

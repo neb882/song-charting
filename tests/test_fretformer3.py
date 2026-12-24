@@ -68,7 +68,8 @@ const fail = (error, failedStage) => { out("result.json", { status: "failed", fa
   out("timing.json", timing);
   if (!how.nochart) {
     const sync = timing.beatTimes.map((_, i) => `  ${192 * i} = B ${1000 * ((how.sync || timing.bpm)[i % timing.bpm.length])}`);
-    const notes = how.empty ? [] : [0, 1, 2, 3].map((i) => `  ${192 * i} = N ${(i + job.generation.resolved.seed) % 4} 0`);
+    const notes = how.empty ? [] : Array.from({ length: how.notes || 4 },
+      (_, i) => `  ${192 * i} = N ${(i + job.generation.resolved.seed) % 4} 0`);
     out("chart/notes.chart", ["[Song]", "{", `  Name = "${job.title}"`, "  Offset = 0", "  Resolution = 192", "}",
       "[SyncTrack]", "{", "  0 = TS 4", ...sync, "}", "[Events]", "{", "}",
       `[${{ guitar: "ExpertSingle", bass: "ExpertDoubleBass", drums: "ExpertDrums" }[part]}]`, "{", ...notes, "}", ""].join("\n"));

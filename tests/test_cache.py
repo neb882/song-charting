@@ -10,7 +10,7 @@ from pathlib import Path, PureWindowsPath
 import pytest
 
 from songcharter import cache
-from songcharter.engines import adtof
+from songcharter.engines import adtof, fretformer3
 from songcharter.errors import InputError
 
 DAY = 24 * 3600
@@ -160,14 +160,15 @@ def test_windows_paths_stay_under_260_characters(monkeypatch):
     scratch = root / "ac" / key[:cache.SCRATCH_HEX]
     assert str(work) == str(PureWindowsPath(str(cache.work_folder(cache.cache_root(), "ü" * 200, key))))
     lengths = {"work": len(str(work / cache.DEEPEST["work"])), "scratch": len(str(scratch / cache.DEEPEST["scratch"])),
+               "scratch, new engine": len(str(scratch / cache.DEEPEST["scratch, new engine"])),
                "scratch in the work folder": len(str(work / "guitar" / "work" / cache.DEEPEST["scratch"])),
                "staging": len(str(scratch / cache.DEEPEST["staging"])),
                "staging, C:\\Users\\X": len(str(PureWindowsPath("C:\\Users\\X\\AppData\\Local\\songcharter\\ac")
                                                 / key[:cache.SCRATCH_HEX] / cache.DEEPEST["staging"])),
                "scratch in the trash": len(str(root / cache.TRASH / "99" / cache.DEEPEST["scratch"]))}
-    assert lengths == {"work": 182, "scratch": 256, "scratch in the work folder": 319, "staging": 309,
+    assert lengths == {"work": 182, "scratch": 256, "scratch, new engine": 258, "scratch in the work folder": 319, "staging": 309,
                        "staging, C:\\Users\\X": 290, "scratch in the trash": 253}  # the module docstring's
-    assert max(lengths["work"], lengths["scratch"], lengths["scratch in the trash"]) <= cache.WINDOWS_PATH_MAX
+    assert max(lengths["work"], lengths["scratch"], lengths["scratch, new engine"], lengths["scratch in the trash"]) <= cache.WINDOWS_PATH_MAX
     assert cache.WINDOWS_PATH_MAX < min(lengths["scratch in the work folder"], lengths["staging, C:\\Users\\X"])
     # the scratch layout is autochart's: our driver's engine-cache folders, and the engine's stem folder name,
     # which it cuts to 32 characters on Windows (demucsWorkspace.cjs stemFolderName); its staging files are
@@ -180,6 +181,18 @@ def test_windows_paths_stay_under_260_characters(monkeypatch):
     uuid = "94ff8f5f-30ad-4bf2-90f5-3c877e436d24"
     assert len(cache.DEEPEST["staging"]) == len("\\".join(folder + [f".mel-tables.bin.tmp-6477-{uuid}"])) + 6 == 241
     assert len(cache.DEEPEST["work"]) == 63 and len(cache.DEEPEST["scratch"]) == 188
+
+
+def test_the_new_engines_layout_is_the_one_the_lengths_are_counted_for(tmp_path):
+    """The folders fretformer3.py gives the engine, below the scratch folder, with the engine's own names below them (its
+    stems of melsplit are in stems_mel_stems, and the folder named after the song is cut to 32 characters, as today's)."""
+    sha = "f" * 64
+    folder = fretformer3.cache_folder(tmp_path, {"install": sha}, "cpu", fretformer3.THREADS)
+    stems = folder / "features" / "fretformer_demucs_v1" / sha / "demucs_default"
+    source = Path(fretformer3.__file__).read_text(encoding="utf-8")
+    assert '"demucsWorkspace": str(features / "fretformer_demucs_v1" / input_sha / "demucs_default")' in source
+    deepest = stems / "stems_mel_stems" / f"audio_{sha}"[:32] / "mel-tables.bin"
+    assert "\\".join(deepest.relative_to(tmp_path).parts) == cache.DEEPEST["scratch, new engine"]
 
 
 def test_deletion_paths_on_windows_take_the_long_form():
