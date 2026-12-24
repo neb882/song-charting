@@ -60,17 +60,20 @@ golden set's.
 **diff** compares two summaries (files, or the folders holding them). `--expect` names the parts the change was
 meant to touch: `guitar`, `bass:hard`, ... (comma-separated), or `none`. A part and difficulty whose hash changed (or
 that appeared or vanished, or whose song's chart delay changed) is "changed" when expected, else UNEXPECTED; so is a
-song missing from either, or whose build's exit status or gate changed, or whose gate finds a kind of issue it did
-not find in the old run (`warning:ladder`, ...: a chart with one passes the gate, so it shows here; an old summary
-that does not record the kinds is only noted). So are, for the runs as a whole, an engine
-rerun in one run and not the other, an engine that answered from a kept folder its code no longer matches, and a
-sections backend that differs between the runs (named above the verdict). Writes report.md and report.json (default:
+song missing from either, or scored against its human chart in one run only (WORSE then says nothing of it), or whose
+build's exit status or gate changed, or whose gate finds a kind of issue it did not find in the old run
+(`warning:ladder`, ...: a chart with one passes the gate, so it shows here; an old summary that does not record the
+kinds is only noted). So are, for the runs as a whole, an engine rerun in one run and not the other, an engine that
+answered from a kept folder its code no longer matches, and a sections backend that differs between the runs (named
+above the verdict). Writes report.md and report.json (default:
 beside NEW's summary): a table per song (status, onsets old -> new, F1@50 old -> new) and the F1 pooled over the
 songs per part and difficulty (2 x matched onsets over reference plus candidate onsets), each beside the metronome's
 (score.py's: a note on every 8th or 16th of the human's tempo map).
 
   * **WORSE** is apart from UNEXPECTED: a part and difficulty whose pooled F1@50, or the pooled beat F1, fell by more
-    than 0.002, whether --expect names it or not. A part one song lost counts there as nothing matched. A fall that is
+    than 0.002, whether --expect names it or not. A part one song lost counts there as nothing matched where the
+    human charted it. Where no human did, no F1 falls: every part that is gone is named beside the verdict, for the
+    reader to judge whether it was meant to go. When no song was scored in both runs, that is said too. A fall that is
     meant is let through with `--accept-drop guitar:expert=0.01` (a part, a part:difficulty or `beat`, and the most it
     may fall; report.json keeps who was let through and how far). What an expected change did to the pooled F1s is
     printed even when all is well.
@@ -950,7 +953,7 @@ def compare(old: dict, new: dict, expect: frozenset[tuple[str, str | None]],
     UNEXPECTED and what is WORSE."""
     order = list(old["songs"]) + [s for s in new["songs"] if s not in old["songs"]]
     findings = run_findings(old, new)
-    songs, unexpected = [], [f"runs: {f['text']}" for f in findings if f["unexpected"]]
+    songs, gone, unexpected = [], [], [f"runs: {f['text']}" for f in findings if f["unexpected"]]
     touched: set[tuple[str, str]] = set()
     for sid in order:
         o, n = old["songs"].get(sid), new["songs"].get(sid)
@@ -978,11 +981,18 @@ def compare(old: dict, new: dict, expect: frozenset[tuple[str, str | None]],
             kinds = sorted(set(n.get("gate_kinds") or {}) - set(o.get("gate_kinds") or {}))
             if kinds:
                 find(f"the gate finds a new kind of issue: {', '.join(kinds)}")
+        if (o.get("scores") is None) != (n.get("scores") is None):
+            find(f"scored against its human chart in the {'new' if o.get('scores') is None else 'old'} run only: "
+                 "its F1s were not compared")
         moved = (o.get("delay"), o.get("chart_offset")) != (n.get("delay"), n.get("chart_offset"))
         if moved:
             find(f"the chart's delay changed ({o.get('delay')} / {o.get('chart_offset')} -> {n.get('delay')} / "
                  f"{n.get('chart_offset')}): every part moves", bad=False)
         for part in PARTS:
+            lost = [lv for lv in LEVELS if lv in ((o.get("parts") or {}).get(part) or {})
+                    and lv not in ((n.get("parts") or {}).get(part) or {})]
+            if lost:
+                gone.append(f"{sid} {part} {'/'.join(lost)}")
             for level in LEVELS:
                 a = ((o.get("parts") or {}).get(part) or {}).get(level)
                 b = ((n.get("parts") or {}).get(part) or {}).get(level)
@@ -1033,7 +1043,7 @@ def compare(old: dict, new: dict, expect: frozenset[tuple[str, str | None]],
     quiet = sorted(f"{p}:{lv}" if lv else p for p, lv in expect
                    if not any(tp == p and (lv is None or tl == lv) for tp, tl in touched))
     return {"golden": FORMAT, "expect": sorted(f"{p}:{lv}" if lv else p for p, lv in expect) or ["none"],
-            "unexpected": unexpected, "worse": worse, "accepted": accepted,
+            "unexpected": unexpected, "worse": worse, "accepted": accepted, "gone": gone,
             "accept_drop": {f"{p}:{lv}" if lv else p: size for (p, lv), size in accept.items()},
             "exit": 1 if unexpected or worse else 0,
             "identical": json.dumps(old["songs"], sort_keys=True) == json.dumps(new["songs"], sort_keys=True),
@@ -1109,6 +1119,10 @@ def render(report: dict, old_file: Path, new_file: Path) -> str:
         lines.append(f"**WORSE: {'; '.join(report['worse'])}.**")
     if report["accepted"]:
         lines.append(f"Worse, and let through by --accept-drop: {'; '.join(report['accepted'])}.")
+    if report["gone"]:
+        lines.append(f"**Gone from the new run: {'; '.join(report['gone'])}.**")
+    if not report["pooled"]:
+        lines.append(f"**{UNSCORED}.**")
     changed = sum(r["status"] == "changed" for s in report["songs"] for r in s["rows"])
     lines.append(f"Parts changed as expected: {changed}. Every song's results (hashes, counts, scores) identical: "
                  f"{'yes' if report['identical'] else 'no'}.")
@@ -1141,6 +1155,7 @@ def render(report: dict, old_file: Path, new_file: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+UNSCORED = "No F1 was compared: no song was scored against a human chart in both runs"
 RESCORE = "Score the old run again first: python -m eval.golden rescore OLD."
 
 
@@ -1169,6 +1184,10 @@ def cmd_diff(a: argparse.Namespace) -> int:
         verdict += f"; WORSE: {'; '.join(report['worse'])}"
     if report["accepted"]:
         verdict += f"; let through: {'; '.join(report['accepted'])}"
+    if report["gone"]:
+        verdict += f"; gone from the new run: {'; '.join(report['gone'])}"
+    if not report["pooled"]:
+        verdict += f"; {UNSCORED}"
     print(f"golden diff: {verdict}{_moves(report)}; report: {out / 'report.md'}")
     if report["tools_differ"]:
         print(f"golden diff: the two runs were scored by different tools, so an F1 may have moved for that alone. "

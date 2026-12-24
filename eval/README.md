@@ -133,18 +133,20 @@ solo would move.
   stems.
 - **`diff`** compares two summaries. `--expect` names the parts the change was meant to touch: `none`, or parts and
   `part:difficulty` pairs. A part and difficulty whose hash changed, appeared or vanished is "changed" when it is
-  expected and UNEXPECTED when it is not. So is a song that is missing from either summary, whose build failed, or
-  whose gate changed or finds a kind of issue it did not find in the old run (a warning passes the gate, so it shows
-  here), and, for the runs as a whole, an engine rerun in one run only, an engine whose kept output is
+  expected and UNEXPECTED when it is not. So is a song that is missing from either summary, that was scored in one run
+  only (no `ref/` folder in the other's reference set, say: its F1s were not compared), whose build failed, or whose
+  gate changed or finds a kind of issue it did not find in the old run (a warning passes the gate, so it shows here),
+  and, for the runs as a whole, an engine rerun in one run only, an engine whose kept output is
   another commit's, and sections from different backends (named above the verdict). `report.md` and `report.json`
   (beside the new summary unless `--out` says otherwise) give a table per song (status, onsets old → new, F1@50 old →
   new), the F1 pooled over the songs per part and difficulty, and which engines ran. Exit 0, or 1 when anything is
   UNEXPECTED or WORSE, or 2 when the summaries cannot be compared.
 - **WORSE.** A part and difficulty whose F1@50, pooled over the songs, fell by more than 0.002 (or the pooled beat F1,
-  `beat`; a part one song lost counts there as nothing matched) is WORSE and exits 1,
+  `beat`; a part one song lost counts there as nothing matched, where the human charted it) is WORSE and exits 1,
   also when `--expect` names it: `--expect` says that a part may change, not that it may get worse. When the fall is
   meant, say how much is: `--accept-drop bass:hard=0.01` (parts or `part:difficulty` pairs, by commas). A deeper fall
-  still exits 1. The console names the pooled change of every expected part.
+  still exits 1. The console names the pooled change of every expected part, and every part
+  that is gone from the new run: where no human charted it, no F1 falls and only that line says so.
 - **`rescore RUN`** scores a run's charts again with this checkout's scorer, without building anything. Two runs scored
   by different scorers can't be compared by their F1, and `diff` says so: rescore the older one first. A F1 that moved
   on a part whose notes did not is named too, for only the scorer or the reference can have moved it.

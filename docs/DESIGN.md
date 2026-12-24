@@ -2980,11 +2980,12 @@ v1's absolute targets, kept as information only:
   - for the six human-charted songs, `score.py`'s F1@50 and F1@100 per part and difficulty, the metronome's beside
     each, and the beat F1.
 - **`diff OLD NEW --expect PARTS`.** A part and difficulty whose hash changed (or that appeared or vanished) is
-  "changed" when `--expect` names it and UNEXPECTED when not; a song missing from either summary, whose build failed
-  or whose gate changed is UNEXPECTED whatever is expected. F1 is pooled per part and difficulty as
+  "changed" when `--expect` names it and UNEXPECTED when not; a song missing from either summary, scored in one run
+  only, whose build failed or whose gate changed is UNEXPECTED whatever is expected. F1 is pooled per part and difficulty as
   2 × matched ÷ (reference + candidate onsets) over the songs. A pooled F1@50, or the pooled beat F1, that fell by more
   than 0.002 is WORSE whether `--expect` names the part or not: before audit order 11, a guitar with half its notes gone
-  passed `--expect guitar`. A fall that is meant takes `--accept-drop guitar:expert=0.01`. Exit 0, or 1 when anything is
+  passed `--expect guitar`. A fall that is meant takes `--accept-drop guitar:expert=0.01`. A part that is
+  gone is named beside the verdict: where no human charted it, no F1 falls. Exit 0, or 1 when anything is
   UNEXPECTED or WORSE. `golden rescore RUN` scores a run's charts again with this checkout's scorer, so an older base
   can be compared after the scorer changed.
 - **Kept folders and the build's own folder** [decision]. The heavy stages run once per song into a kept
