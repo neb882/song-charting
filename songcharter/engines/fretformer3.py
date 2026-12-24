@@ -73,7 +73,27 @@ OLD_ENGINE = '"The one from 0.5"'        # the page's name for today's engine
 # The files a run on the processor needs, in the engine folder. The installer's list is checked against `needed`.
 # (The beat finder loads its two _cpu files on the processor, but does not start without the other two beside them.
 # The licence files are the installer's.)
-APP_FILES = (f"{APP}/{ENTRY}", f"{APP}/engine/manifest.json", f"{APP}/engine/catalog.json")
+# Of the program: what `generate` loads, from the entry on through every import, and the two lists it reads. The two
+# package.json say how .js files are read and which file a folder stands for. tests/test_fretformer3.py follows the
+# imports where the real program is there.
+PROGRAM = {
+    "config": "supported-targets.cjs supported-targets.json",
+    "electron": "demucsWorkspace.cjs ffmpegPath.cjs fileSafety.cjs pathSafety.cjs runtimeDiagnostics.cjs",
+    "engine/bin": "autochart-engine.cjs",
+    "engine": "catalog.json manifest.json",
+    "engine/lib": "chartTiming.mjs finishProcess.cjs generationStages.cjs transcriberSettings.mjs",
+    "engine/lib/onnx":
+        "audioDecode.cjs beatDetect.mjs beatDiffusion.mjs beatLanes.mjs buildBeatMel.mjs chartEventStream.mjs "
+        "chartTokens.mjs decoderInPlace.mjs decoderLayerKv.mjs demucsSeparate.mjs drumTokens.mjs forceSolo.mjs "
+        "fusedAttention.mjs index.cjs inpaint.mjs kvCacheGatherGraph.mjs kvCacheSliceGraph.mjs lyricsAlign.mjs "
+        "manifest.mjs mdBeat.mjs melStems.mjs melTables.mjs modelsManifest.cjs onnxProto.mjs package.json pipeline.mjs "
+        "prefixTables.mjs qwenTokenizer.mjs resample.mjs runtime.mjs sectionModel.mjs sessionLoader.cjs "
+        "slidingWindow.mjs songMap.mjs stemRender.mjs stft.mjs stftTasks.mjs stftWorker.cjs transcribe.mjs "
+        "vocalAlign.mjs vocalLm.mjs vocalLmAudio.mjs vocalTokens.mjs wavWrite.cjs workerPool.mjs",
+    "": "package.json",
+    "shared": "chartWriter.js starPowerRules.js",
+}
+APP_FILES = tuple("/".join(filter(None, (APP, folder, name))) for folder, names in PROGRAM.items() for name in names.split())
 NATIVE = "node_modules/onnxruntime-node/package.json"
 SHARED_MODELS = {
     "melsplit-1": ("manifest.json", "melsplit.onnx"),
@@ -207,9 +227,14 @@ def _text_sha(value) -> str:
 
 def install_key(install: Install) -> dict:
     """What every part depends on in the install: engineVersion (a name that may stay the same across commits) and a
-    SHA-256 over the engine's manifest and catalog (which pins every model file's SHA-256), the shared models'
-    manifests, onnxruntime-node's package.json, our settings and our preload. A missing file counts as absent."""
-    files = [*APP_FILES[1:], NATIVE, *(f"{MODELS}/{folder}/manifest.json" for folder in SHARED_MODELS)]
+    SHA-256 over the program's code and lists as they are on disk (the catalog pins every model file's SHA-256), the
+    shared models' manifests, onnxruntime-node's package.json, our settings and our preload. The code itself, not the
+    commit our settings name: an update may bring the new settings and leave the old program. A missing file counts as
+    absent."""
+    tops = {folder.split("/")[0] for folder in PROGRAM} - {""}
+    code = {p.relative_to(install.root).as_posix() for top in tops for p in (install.app / top).rglob("*")
+            if p.suffix in (".cjs", ".mjs", ".js", ".json") and p.is_file()}   # in the list or not
+    files = [*sorted(code.union(APP_FILES)), NATIVE, *(f"{MODELS}/{folder}/manifest.json" for folder in SHARED_MODELS)]
     h = hashlib.sha256()
     for name, path in [*((n, install.root / n) for n in files), ("threads", PRELOAD)]:
         h.update(f"{name}:{sha256(path) if path.is_file() else None}\n".encode())
@@ -283,8 +308,9 @@ def _write_json(path: Path, value) -> None:
 
 
 def _plain(text: str, limit: int = 300) -> str:
-    """An engine's message on one line, without folders (they name the person's home) and not too long."""
-    line = re.sub(r"(?<![\w.])/(?:[^\s/:'\"]+/)*", "", " ".join(str(text).split()))
+    """An engine's message on one line, without folders (they name the person's home) and not too long. A folder's name
+    may have spaces and an apostrophe in it, so of two paths with only words between them the first goes too."""
+    line = re.sub(r"(?<![\w.])/(?:(?:[^/:'\"]|(?<=\w)'(?=\w))+/)*", "", " ".join(str(text).split()))
     return line if len(line) <= limit else line[:limit - 3] + "..."
 
 
@@ -333,10 +359,11 @@ def _run(install: Install, folder: Path, spec: dict, env: Mapping[str, str], tim
 
 
 def _failure(install: Install, part: str, folder: Path, code: int, late: bool, timeout_s: float,
-             beats: int | None) -> Exception:
-    """The error for a run that gave no chart (the module docstring's reasons)."""
+             beats: int | None, told: str) -> Exception:
+    """The error for a run that gave no chart (the module docstring's reasons). `told`: its last error event, which is
+    all it says of a failure before the song's own stages."""
     result = _read_json(folder / "output" / "result.json")
-    said = str(result.get("error") or "")
+    said = str(result.get("error") or told)
     if late:
         return EngineError("timeout", f"The new engine did not finish the {part} in {round(timeout_s / 60)} minutes, so "
                                       "it was stopped. Close other programs and chart the song again.", part)
@@ -482,8 +509,11 @@ def generate(install: Install, audio: Path | str, out: Path | str, parts: Sequen
         for d in (output, Path(spec["demucsWorkspace"]), Path(spec["timingWorkspace"])):
             d.mkdir(parents=True, exist_ok=True)
         beats: list[int] = []
+        told: list[str] = []
 
         def heard(event: dict) -> None:
+            if event.get("type") == "error":
+                told.append(str(event.get("message") or "").split("\n")[0])
             if event.get("type") != "stage" or event.get("stage") not in STAGES:
                 return
             if event["stage"] == "timing" and event.get("status") == "completed" and isinstance(event.get("beats"), int):
@@ -498,7 +528,8 @@ def generate(install: Install, audio: Path | str, out: Path | str, parts: Sequen
         result, timing = _read_json(output / "result.json"), _read_json(output / "timing.json")
         done = code == 0 and result.get("status") == "completed" and (output / "chart" / "notes.chart").is_file()
         if not done:
-            raise _failure(install, part, folder, code, late, timeout_s, beats[-1] if beats else None)
+            raise _failure(install, part, folder, code, late, timeout_s, beats[-1] if beats else None,
+                           told[-1] if told else "")
         if len(timing.get("beatTimes") or []) < 2:
             raise NoBeatFound()
         other = _other_settings(spec["generation"], result, timing, device)

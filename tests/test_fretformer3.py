@@ -41,6 +41,7 @@ const out = (name, value) => {
   fs.mkdirSync(path.dirname(path.join(job.outputDir, name)), { recursive: true });
   fs.writeFileSync(path.join(job.outputDir, name), typeof value === "string" ? value : JSON.stringify(value));
 };
+if (how.told) { emit({ type: "error", message: how.told }); process.exit(1); }
 const fail = (error, failedStage) => { out("result.json", { status: "failed", failedStage, error }); process.exit(1); };
 (async () => {
   const session = await ort.InferenceSession.create("a model", {});
@@ -188,6 +189,13 @@ def test_a_missing_model_is_said_before_anything_runs(stand):
     assert stand.make(("guitar",)).parts                       # a part whose files are there still runs
 
 
+@pytest.mark.parametrize("name", ["src3/engine/lib/generationStages.cjs", "src3/package.json"])
+def test_a_lost_file_of_the_program_is_a_missing_file(stand, name):
+    (stand.root / name).unlink()
+    error = stand.fails("missing")
+    assert error.missing == [name] and "paste the install line again" in str(error) and not stand.calls()
+
+
 def test_a_model_lost_while_it_ran_is_a_missing_file(stand):
     lost = "models3/f3-bass-1/manifest.json"
     stand.behave(bass={"error": "Error: ENOENT: no such file", "lose": lost})
@@ -217,9 +225,23 @@ def test_a_run_that_says_it_is_done_without_a_chart_is_a_failed_one(stand):
     assert stand.fails("failed").part == "guitar"
 
 
+@pytest.mark.parametrize("path, left", [
+    ("/mnt/c/A Folder/song charter/models3/f3-bass-1/manifest.json", "manifest.json"),   # a Windows drive, from WSL
+    ("'/srv/A F'Older/so ng/x.onnx'", "'x.onnx'"), ("file:///srv/a%20folder/src3/x.mjs", "file:x.mjs"),
+    ("'/srv/a folder/x.part' -> '/srv/a folder/x'", "'x.part' -> 'x'")])
+def test_a_folder_with_a_space_in_its_name_is_not_said_either(stand, path, left):
+    stand.behave(error=f"Error: the writer/reader did not find {path}")
+    assert stand.fails("failed").detail == f"Error: the writer/reader did not find {left}"
+
+
 def test_an_engine_that_cannot_start_is_a_failed_one(stand):
     stand.write(f"src3/{F.ENTRY}", "throw new Error('no such thing');")
     assert "no such thing" in stand.fails("failed").detail
+
+
+def test_what_the_engine_tells_only_as_it_runs_is_said_too(stand):
+    stand.behave(told="Cannot find module '../lib/onnx'\nRequire stack:\n- /srv/a folder/src3/x.cjs")
+    assert stand.fails("failed").detail == "Cannot find module '../lib/onnx'"
 
 
 def test_a_killed_engine_is_most_likely_out_of_memory(stand):
@@ -261,7 +283,9 @@ def test_a_chart_that_stops_early_is_kept_with_a_warning(stand):
 
 
 @pytest.mark.parametrize("how, word", [
-    ({"resolved": {"temperature": 0.5}}, "temperature"), ({"resolved": {"seed": 0}}, "seed"),
+    *(({"resolved": {name: other}}, name) for name, other in {
+        "seed": 0, "difficulty": "hard", "temperature": 0.5, "topP": 0.9, "timingDetector": "beat_this",
+        "timingSmoothing": {"enabled": False}, "guidanceScale": 1, "solos": False}.items()),
     ({"detector": "beat_this"}, "beat finder"), ({"device": "webgpu"}, "webgpu")])
 def test_a_run_with_other_settings_than_asked_is_refused(stand, how, word):
     stand.behave(**how)
@@ -392,30 +416,82 @@ def test_another_seed_reuses_the_stems_and_the_beats(stand):
     assert stand.make().parts["guitar"].cached                 # the first seed's files are still there
 
 
-def _another_install(stand, monkeypatch):
-    stand.write("node_modules/onnxruntime-node/package.json", json.dumps({"version": "2.0.0", "main": "index.js"}))
+def _write(name, text):
+    return lambda stand, monkeypatch: stand.write(name, text) or {}
+
+
+def _other_program(stand, monkeypatch):
+    """Another program under the same version, manifest and catalog, whose beats and notes are others."""
+    stand.write(f"src3/{F.ENTRY}", ENGINE.replace("at += 60 /", "at += 61 /").replace("% 4} 0`", "% 4 + 1} 0`"))
     return {}
 
 
-def _another_catalog(stand, monkeypatch):
-    stand.write("src3/engine/catalog.json", '{"components": ["other weights"]}')
+def _other_settings(stand, monkeypatch):
+    other = json.loads(F.SETTINGS.read_text(encoding="utf-8"))
+    for part in other["parts"].values():
+        part["generation"]["resolved"]["temperature"] = 0.9
+    path = stand.root / "settings.json"
+    path.write_text(json.dumps(other), encoding="utf-8")
+    monkeypatch.setattr(F, "SETTINGS", path)
     return {}
 
 
-def _another_device(stand, monkeypatch):
+def _other_preload(stand, monkeypatch):
+    path = stand.root / "preload.cjs"
+    path.write_text(F.PRELOAD.read_text(encoding="utf-8") + "// another\n", encoding="utf-8")
+    monkeypatch.setattr(F, "PRELOAD", path)
+    return {}
+
+
+def _other_manifest(stand, monkeypatch):
+    path = stand.root / "src3/engine/manifest.json"
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "note": "same engineVersion"}), encoding="utf-8")
+    return {}
+
+
+def _other_device(stand, monkeypatch):
     monkeypatch.setattr(F, "DEVICES", ("cpu", "webgpu"))
     stand.behave(device="webgpu", detector="md_beat_this_v1_onnx")
     monkeypatch.setattr(F, "_other_settings", lambda *a: None)   # the stand-in's stems still say "cpu"
     return {"device": "webgpu"}
 
 
-@pytest.mark.parametrize("change", [_another_install, _another_catalog, _another_device, lambda *a: {"threads": 4}],
-                         ids=["onnxruntime", "weights", "device", "threads"])
+CHANGES = {
+    "program": _other_program, "a file it loads": _write("src3/shared/chartWriter.js", "// another"),
+    "a file not in the list": _write("src3/engine/lib/onnx/added.mjs", "// new"),
+    "package.json": _write("src3/package.json", '{"type": "module"}'), "manifest": _other_manifest,
+    "weights": _write("src3/engine/catalog.json", '{"components": ["other weights"]}'),
+    "onnxruntime": _write("node_modules/onnxruntime-node/package.json", '{"version": "2.0.0", "main": "index.js"}'),
+    **{name: _write(f"models3/{name}/manifest.json", '{"other": "model"}') for name in ("melsplit-1", "mel-80-1", "md-beat-1")},
+    "settings": _other_settings, "preload": _other_preload, "device": _other_device, "threads": lambda *a: {"threads": 4}}
+
+
+@pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
 def test_another_install_or_device_reuses_nothing(stand, monkeypatch, change):
     stand.make()
     other = stand.make(**change(stand, monkeypatch))
     assert len(stand.calls()) == 4 and not any(p.cached for p in other.parts.values())
     assert other.parts["guitar"].cached_stages == []           # its own stems and beats too
+
+
+def test_another_program_makes_its_own_chart_and_beats(stand, monkeypatch):
+    first = stand.make()
+    before = [first.beats_sha256, *(F.sha256(p.chart) for p in first.parts.values())]
+    _other_program(stand, monkeypatch)
+    other = stand.make()
+    after = [other.beats_sha256, *(F.sha256(p.chart) for p in other.parts.values())]
+    assert all(a != b for a, b in zip(before, after))
+    assert other.record()["engineVersion"] == first.record()["engineVersion"]   # which would not have told them apart
+    assert other.record()["install"] != first.record()["install"]
+
+
+@pytest.mark.parametrize("part, folder", [("guitar", "f3-guitar-1"), ("bass", "f3-bass-1")])
+def test_another_model_of_one_part_makes_that_part_again(stand, part, folder):
+    stand.make()
+    stand.write(f"models3/{folder}/manifest.json", '{"other": "model"}')
+    song = stand.make()
+    assert {k: p.cached for k, p in song.parts.items()} == {k: k != part for k in ("guitar", "bass")}
+    assert song.parts[part].cached_stages == ["demucs", "timing"]   # which are not that model's
 
 
 # ---------------------------------------------------------------------------------------- the files, and what is shipped
@@ -443,10 +519,36 @@ def test_the_one_list_names_what_a_run_needs():
     assert len(set(both)) == len(both) and all(n.split("/")[0] in ("src3", "models3", "node_modules") for n in both)
     assert {n.split("/")[1] for n in both if n.startswith("models3/")} == {"melsplit-1", "mel-80-1", "md-beat-1",
                                                                            "f3-guitar-1", "f3-bass-1"}
+    program = {n.removeprefix("src3/") for n in both if n.startswith("src3/")}
+    assert len(program) == 62 and {F.ENTRY, "package.json", "engine/lib/onnx/package.json",
+                                    "engine/manifest.json", "engine/catalog.json"} <= program
     # the beat finder does not start on the processor without the graphics card's two (seen on the real engine)
     assert {"md_beat_core.onnx", "md_beat_core_cpu.onnx", "md_beat_frontend.onnx", "md_beat_frontend_cpu.onnx"} <= \
         {n.split("/")[-1] for n in both}
     assert set(F.needed(("drums",))) - set(both) == {f"models3/f3-drums-1/{n}" for n in F.PART_MODELS["drums"][1]}
+
+
+def test_the_list_names_every_file_the_program_loads():
+    """Follows the imports of the real program from its entry on ($SONGCHARTER_AUTOCHART): to run at a new commit."""
+    app = Path(os.environ.get("SONGCHARTER_AUTOCHART") or F.REPO_INSTALL).resolve() / F.APP
+    if not (app / F.ENTRY).is_file():
+        pytest.skip("needs the new engine's program")
+    found, todo = set(), [app / F.ENTRY]
+    while todo:
+        path = todo.pop()
+        if path in found:
+            continue
+        found.add(path)
+        text = path.read_text(encoding="utf-8")
+        names = re.findall(r"""(?:\brequire\(|\bimport\(|\bfrom\s|\bimport\s)\s*["'](\.[^"']+)["']""", text)
+        for name in names + re.findall(r"""__dirname,\s*["'](\w+\.[cm]?js)["']""", text):   # the last: a worker's file
+            at = (path.parent / name).resolve()
+            if at.is_dir():                                    # its package.json says which file it stands for
+                found.add(at / "package.json")
+                at /= json.loads((at / "package.json").read_text(encoding="utf-8"))["main"]
+            todo += [p for p in (at, *(at.with_name(at.name + end) for end in (".cjs", ".js", ".json"))) if p.is_file()][:1]
+    read = {f"{F.APP}/{n}" for n in ("package.json", "engine/manifest.json", "engine/catalog.json")}
+    assert {f"{F.APP}/{p.relative_to(app).as_posix()}" for p in found} | read == set(F.APP_FILES)
 
 
 def test_it_is_not_offered_anywhere_yet():

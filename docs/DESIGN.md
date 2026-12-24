@@ -1797,7 +1797,9 @@ its folders are unchanged.
   JavaScript of ours (`fretformer3_threads.cjs`, loaded before the engine) sets 3 threads a model: the engine has no
   setting for it. Processor only so far; the device and the environment variables the engine reads are pinned.
 - **Where:** in the engine folder, the app in `src3/`, the models in `models3/`, the `node_modules` shared with today's
-  engine. `needed(parts)` is the one list of files. The beat finder does not start on the processor without its two
+  engine. `needed(parts)` is the one list of files, the 62 of the program that a run loads among them, so a lost one is
+  said before anything runs, with the install line as the way out [here: the real engine made all three parts from a folder
+  with only these of its 715]. The beat finder does not start on the processor without its two
   graphics-card files, although it then loads their processor versions [here, the real engine].
 - **Settings:** `fretformer3_settings.json`, the fair test's. The engine puts its own default in for a value it does not
   take, and another beat finder when one is not there, so its answer is compared with what was asked and a run that did
@@ -1812,7 +1814,10 @@ its folders are unchanged.
   transcription failed [here]). Files missing, stopped from outside, too long, a full disk and any other failure each
   stop with one thing to do. Nothing falls back to today's engine by itself.
 - **Kept:** each part's chart, timing.json and take.json, reused when the input, the part, the seed, the device, the threads,
-  the install and the part's model are the same and the files are undamaged. The engine's cache carries the install, the
+  the install and the part's model are the same and the files are undamaged. "The install" is a SHA-256 over the program's
+  code as it is on disk, its lists, the shared models' manifests, onnxruntime's version, our settings and our preload. The
+  engine's own version name can stay the same from one commit to the next, and an update can bring our new settings while the
+  old program stays. The engine's cache carries the install, the
   device and the threads in its folder's name.
 - **Checked:** on the six public songs, guitar and bass, its charts are byte-identical to the fair test's own runner's (12 of
   12; the engine's seed 1, processor, one boot), although that one read the original files with another ffmpeg and Node
