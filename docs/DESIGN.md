@@ -3112,8 +3112,13 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
   lyrics aligner's weights still have one source each; a copy of our own is the owner's decision.
 - **A line that drops** no longer uses up the tries: `download_part` gives up after 4 tries in a row that each bring
   under 100 KB, so any size comes over a line cut every 3 MB. install.sh tries 8 times at each address, keeps the
-  `.part` between them, and ends a connection under 1,000 bytes/s for a minute. The exception is the engine's archive
-  (6.8 MB): GitHub's archives ignore Range, so each try begins at zero.
+  `.part` between them, and ends a connection under 1,000 bytes/s for a minute.
+  - The hub's files (htdemucs_6s, 55 MB; allin1's folds) come through its own client, which `runtime.hub_settings` sets
+    for it: without hf_xet, which keeps nothing of a file it was cut in, and writing 64 KiB at a time, not 10 MiB, so
+    that each try goes on nearly from the cut. With the client's own settings htdemucs_6s never came over such a line;
+    now it and the folds do in one go, 37 s and 22 cuts [the real hub through a proxy that cuts, 2026-12-24]. When the
+    client gives up (6 tries in a row that bring nothing), the next run begins that file at zero.
+  - The exception is the engine's archive (6.8 MB): GitHub's archives ignore Range, so each try begins at zero.
 - **Gone.** HTTP 401, 403, 404, 410 or 451 at every address, or another file than the pinned one after a second, clean
   download, ends at once with "this version of songcharter can no longer be installed ... Look for a newer version at"
   the releases page. A timeout, a cut, 408, 429 or 5xx keeps "Run the same command again to continue". The hub's

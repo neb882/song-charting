@@ -110,6 +110,7 @@ TIMEOUT_S = 60.0                # fetch's socket timeout
 ATTEMPTS = 4                    # fetch's tries in a row that bring nothing new, each resuming the last
 KEPT_BYTES = 10 ** 5            # a try that adds this much to the .part is not counted: the line drops, but it works
 RETRY_PAUSE_S = 2.0             # the pause before retry n is n times this
+HUB_CHUNK = 1 << 16             # the hub's client writes this much at a time (hub_settings)
 MB = 10 ** 6
 # the answers that say the file is gone, or closed to us, for good: 451 is a legal takedown's (GitHub's for one)
 GONE_CODES = (401, 403, 404, 410, 451)
@@ -201,9 +202,11 @@ def download_part(url: str, part: Path | str, size: int | None = None, *, name: 
     once it is whole, so every download ends with one (ADTOF's and the lyrics aligner's weights too: M5-08). It is whole
     once it holds `size` bytes, or the length the server gives (Content-Length or Content-Range): a body that ends short
     of that is a cut connection and is tried again, never taken for the file; so is one that breaks off mid-chunk
-    (http.client's IncompleteRead). Raises Refused at once for GONE_CODES, StepFailed at once for another 4xx but 408
-    and 429, else after the last try. It checks no SHA-256 and renames nothing (the caller does both), and a part left
-    by a failure is resumed by the next call."""
+    (http.client's IncompleteRead). A body that goes on past `size` is another file: it is read no further and left for
+    the caller's check to refuse, as a line that drops past `size` would otherwise be asked again for ever. Raises
+    Refused at once for GONE_CODES, StepFailed at once for another 4xx but 408 and 429, else after the last try. It
+    checks no SHA-256 and renames nothing (the caller does both), and a part left by a failure is resumed by the next
+    call."""
     part = Path(part)
     name = name or part.name.removesuffix(".part")
     part.parent.mkdir(parents=True, exist_ok=True)
@@ -212,7 +215,7 @@ def download_part(url: str, part: Path | str, size: int | None = None, *, name: 
         have = part.stat().st_size if part.is_file() else 0
         if size is not None and have > size:
             part.unlink()
-            have = most = 0
+            have = most = 0   # an earlier run's: this one's downloads stop past `size` below
         if size is not None and have == size:
             break
         headers = {"User-Agent": "songcharter-install", **({"Range": f"bytes={have}-"} if have else {})}
@@ -232,11 +235,13 @@ def download_part(url: str, part: Path | str, size: int | None = None, *, name: 
                     for block in iter(lambda: r.read1(1 << 16), b""):
                         f.write(block)
                         done += len(block)
+                        if size is not None and done > size:
+                            break
                         if done >= mark:
                             rate = (done - have) / MB / max(time.monotonic() - t0, 1e-6)
                             say(f"fetch {name}: {done // MB} of {of} MB, {rate:.1f} MB/s")
                             mark = (done // PROGRESS_BYTES + 1) * PROGRESS_BYTES
-            if total is None or done >= total:
+            if total is None or done >= total or (size is not None and done > size):
                 break
             error = f"the connection closed at {done} of {total} bytes"
         except urllib.error.HTTPError as e:
@@ -283,7 +288,8 @@ def fetch(urls: str | Sequence[str], dest: Path | str, sha256: str | None, size:
     def wrong(path: Path) -> str | None:
         got_size = path.stat().st_size
         if size is not None and got_size != size:
-            return f"the file has {got_size} bytes, not {size}"
+            held = got_size if got_size < size else f"more than {size}"   # download_part stops a longer one
+            return f"the file has {held} bytes, not the pinned {size}"
         if sha256 is not None and (got := file_sha256(path)) != sha256:
             return f"the file has SHA-256 {got}, not the pinned {sha256}"
         return check(path) if check is not None else None
@@ -671,6 +677,22 @@ def hub_quiet():
         logger.setLevel(level)
 
 
+@contextlib.contextmanager
+def hub_settings():
+    """The hub's client set to outlast a line that drops, while the install's downloads run. By itself it fetches a big
+    file through hf_xet, which fails at a cut and keeps nothing; its plain download goes on after a cut from what it has
+    written, but writes 10 MiB at a time, so a line cut more often than that starts at zero each time and never ends.
+    With hf_xet off and HUB_CHUNK at a time it goes on nearly from the cut, and gives up only after tries in a row that
+    bring nothing. It reads both settings at each download, so setting them here is enough."""
+    from huggingface_hub import constants
+    before = constants.HF_HUB_DISABLE_XET, constants.DOWNLOAD_CHUNK_SIZE
+    constants.HF_HUB_DISABLE_XET, constants.DOWNLOAD_CHUNK_SIZE = True, HUB_CHUNK
+    try:
+        yield
+    finally:
+        constants.HF_HUB_DISABLE_XET, constants.DOWNLOAD_CHUNK_SIZE = before
+
+
 def hub_labels() -> dict[tuple[str, str], str]:
     """(repository, file) -> the name a person reads in the hub downloads' lines: "htdemucs_6s, file 2 of 2",
     "allin1 fold 3 of 8"."""
@@ -712,7 +734,8 @@ def said_downloads(get: Callable[..., str], labels: dict[tuple[str, str], str], 
     gives its size, and `fetch <label>: done, <N> MB` once it is there. A file already in the cache says nothing. The
     size comes from the hub's dry run (`dry_run=True`: a metadata request, none for a file the cache has at the pinned
     commit); its errors are the download's own. As `fetch` does: a file the hub no longer has (hub_refused) is Gone, and
-    one just downloaded that is not `pins`' is downloaded once more, then deleted and Gone."""
+    one just downloaded that is not `pins`' is deleted (first, so that no later run finds it in the cache) and
+    downloaded once more, then Gone."""
     def download(repo_id: str, filename: str, **kw) -> str:
         label, pin = labels.get((repo_id, filename), filename), (pins or {}).get((repo_id, filename))
         try:
@@ -721,15 +744,16 @@ def said_downloads(get: Callable[..., str], labels: dict[tuple[str, str], str], 
                 return get(repo_id, filename, **kw)
             if info.file_size is not None:
                 say(f"fetch {label}: {info.file_size // MB} MB")
-            path = get(repo_id, filename, **kw)
-            if pin is not None and file_sha256(Path(path)) != pin:
-                say(f"fetch {label}: the file is not the pinned one; downloading it again from the start")
-                path = get(repo_id, filename, force_download=True, **kw)
-                if (got := file_sha256(Path(path))) != pin:
-                    say(f"fetch {label}: the file has SHA-256 {got}, not the pinned {pin}")
-                    for wrong in {Path(path).resolve(), Path(path)}:   # the cache's file and its link
-                        wrong.unlink(missing_ok=True)
-                    raise Gone()
+            for again in ({}, {"force_download": True}):
+                path = get(repo_id, filename, **again, **kw)
+                if pin is None or (got := file_sha256(Path(path))) == pin:
+                    break
+                for wrong in {Path(path).resolve(), Path(path)}:   # the cache's file and its link
+                    wrong.unlink(missing_ok=True)
+                say(f"fetch {label}: the file has SHA-256 {got}, not the pinned {pin}"
+                    f"{'' if again else '; downloading it again from the start'}")
+            else:
+                raise Gone()
         except StepFailed:
             raise
         except Exception as e:
@@ -771,11 +795,13 @@ def get_folds(s: Setup, get: Callable[..., str]) -> None:
 def step_pipeline_models(s: Setup) -> None:
     """The pipeline's models, through its own pinned, hash-checked loaders, into the per-user cache: the separation's
     (htdemucs_6s), allin1's Harmonix folds (get_folds: the one part that may be missing) and ADTOF's weights. The hub's
-    with our lines (said_downloads), no bars and no warnings (hub_quiet); ADTOF's through fetch, whose lines it has."""
+    with our lines (said_downloads), no bars and no warnings (hub_quiet), and over a line that drops (hub_settings);
+    ADTOF's through fetch, whose lines it has."""
     os.environ["HF_HOME"] = str(hf_home())   # before the hub's client is imported: it reads them then
     os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
     os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"   # bars as wide as the terminal (M4-08): said_downloads' lines
     local = not s.download or offline()
+    import httpx2   # what the hub's client asks with: its errors are not OSErrors
     from huggingface_hub import hf_hub_download
     from huggingface_hub.errors import EntryNotFoundError
 
@@ -788,13 +814,13 @@ def step_pipeline_models(s: Setup) -> None:
         raise StepFailed(f"the ADTOF weights are missing ({url} not downloaded: only checking)")
 
     try:
-        with hub_quiet():
+        with hub_quiet(), hub_settings():
             separate.model_paths(SEPARATION, get)
             get_folds(s, get)
         adtof.weights_path(download=no_download if local else None)
     except StepFailed:   # ours already: said_downloads' and ADTOF's
         raise
-    except (OSError, ValueError, RuntimeError, EntryNotFoundError) as e:   # the hub's: mostly OSErrors
+    except (OSError, ValueError, RuntimeError, EntryNotFoundError, httpx2.HTTPError) as e:   # the hub's, and its line's
         raise StepFailed(f"{type(e).__name__}: {str(e).strip().splitlines()[0] if str(e).strip() else ''}") from e
 
 

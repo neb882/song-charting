@@ -30,12 +30,12 @@ class Server:
     """Serves `files` ({path: bytes}) on 127.0.0.1, with Range; `drop` (path -> bytes) closes the first response
     after that many bytes; `chunked` (path -> bytes) sends the first response chunked, with no Content-Length, as one
     chunk of the whole size cut after that many bytes (GitHub's archives come chunked); `every` (path -> bytes) closes
-    every response after that many; `no_range` ignores Range; `status` (path -> code) answers with that code. `requests`
-    records (path, Range header)."""
+    every response after that many; `no_range` ignores Range; `status` (path -> code) answers with that code; `heads`
+    (path -> headers) is what a HEAD request gets. `requests` records (path, Range header)."""
 
     def __init__(self):
         self.files, self.drop, self.chunked, self.no_range, self.requests = {}, {}, {}, set(), []
-        self.every, self.status = {}, {}
+        self.every, self.status, self.heads = {}, {}, {}
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -85,7 +85,13 @@ class Server:
 
             def do_HEAD(self):   # the hub's client asks this first
                 server.requests.append((self.path, None))
-                self.send_error(server.status.get(self.path, 404))
+                if self.path not in server.heads:
+                    self.send_error(server.status.get(self.path, 404))
+                    return
+                self.send_response(200)
+                for name, value in server.heads[self.path].items():
+                    self.send_header(name, value)
+                self.end_headers()
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -275,7 +281,7 @@ def test_a_wrong_file_is_downloaded_once_more_and_never_installed(server, tmp_pa
     assert str(e.value) == R.GONE and list(tmp_path.iterdir()) == []   # neither the file nor its .part
     assert [p for p, _ in server.requests] == ["/bad", "/bad", "/worse", "/worse"]
     assert any(f"SHA-256 {sha(other)}, not the pinned {sha(data)}" in s for s in said), said
-    assert any("the file has 5 bytes, not 14" in s for s in said), said
+    assert any("the file has 5 bytes, not the pinned 14" in s for s in said), said
     fetch([server.url + "/bad", server.url + "/good"], tmp_path / "f", sha(data), len(data))
     assert (tmp_path / "f").read_bytes() == data
     server.requests.clear()
@@ -285,6 +291,30 @@ def test_a_wrong_file_is_downloaded_once_more_and_never_installed(server, tmp_pa
     fetch(server.url + "/good", tmp_path / "h", sha(data), len(data))
     assert (tmp_path / "g").read_bytes() == (tmp_path / "h").read_bytes() == data
     assert [r for _, r in server.requests] == [None, "bytes=4-", None]
+
+
+@pytest.mark.parametrize("cut", ["chunked", "short"])   # one ends in an error, the other as if it were the end
+def test_a_longer_file_over_a_line_that_drops_past_the_pinned_size_ends(server, tmp_path, cut):
+    """The .part went over the pinned size before the line dropped, was deleted and began again, for ever: the bytes it
+    brought counted as progress. It is another file: twice from the start, then the next address, then Gone."""
+    data = os.urandom(3 * MB)
+    server.files.update({"/long": data, "/good": data[:2 * MB]})
+    if cut == "chunked":
+        server.chunked = type("Always", (dict,), {"pop": dict.get})({"/long": 2_500_000})
+    else:
+        server.every["/long"] = 2_500_000
+
+    def pause(seconds):
+        assert len(server.requests) < 20, "it goes on for ever"
+
+    said = []
+    with pytest.raises(R.Gone):
+        R.fetch(server.url + "/long", tmp_path / "f", sha(data[:2 * MB]), 2 * MB, say=said.append, pause=pause)
+    assert server.requests == [("/long", None)] * 2 and list(tmp_path.iterdir()) == []
+    assert any("the file has more than 2000000 bytes, not the pinned 2000000" in s for s in said), said
+    R.fetch([server.url + "/long", server.url + "/good"], tmp_path / "f", sha(data[:2 * MB]), 2 * MB, say=said.append,
+            pause=pause)
+    assert (tmp_path / "f").read_bytes() == data[:2 * MB]
 
 
 @pytest.mark.parametrize("code", R.GONE_CODES)
@@ -596,6 +626,20 @@ def hub(server, tmp_path, monkeypatch):
         def separation_is_there(self):
             monkeypatch.setattr(separate, "model_paths", lambda name, get: {})
 
+        def folds_are_there(self):
+            monkeypatch.setattr(R, "get_folds", lambda s, get: None)
+
+        def has(self, file, data):
+            """The separation's `file` is `data`, pinned, and answered as the hub answers for one it keeps in its Xet
+            store; the path it is served at."""
+            path = f"/{self.separation.repo}/resolve/{self.separation.revision}/{file}"
+            server.files[path] = data
+            server.heads[path] = {"X-Repo-Commit": self.separation.revision, "ETag": f'"{sha(data)}"',
+                                  "Content-Length": str(len(data)), "X-Xet-Hash": sha(data),
+                                  "X-Xet-Refresh-Route": server.url + "/xet"}
+            monkeypatch.setitem(self.separation.files, file, sha(data))
+            return path
+
     return Hub()
 
 
@@ -613,6 +657,56 @@ def test_a_model_the_hub_no_longer_has(server, hub, tmp_path, app, code, gone):
     if gone:
         assert said == [f"fetch htdemucs_6s, file 1 of 2: the model hub answered HTTP {code} for htdemucs_6s.yaml of "
                         f"{hub.separation.repo}"]
+
+
+@pytest.mark.parametrize("every", [3 * MB, 300_000])
+def test_the_hubs_files_come_over_a_line_that_drops_every_few_mb(server, hub, tmp_path, app, monkeypatch, every):
+    """htdemucs_6s is 55 MB, from the hub alone. The hub's client by itself never brought it over such a line: hf_xet,
+    which it takes for a big file, failed at the first cut, and its plain download writes 10 MiB at a time, so each try
+    began at zero. Through the real client: one go, each try going on nearly from the cut; its settings then as before."""
+    from huggingface_hub import constants
+    monkeypatch.setattr(constants, "HF_HUB_DISABLE_XET", False)   # the client's own
+    monkeypatch.setattr(constants, "DOWNLOAD_CHUNK_SIZE", 10 << 20)
+    big = os.urandom(12 * MB)   # over the client's own 10 MiB
+    hub.folds_are_there()
+    hub.has("htdemucs_6s.yaml", b"bag")
+    file = next(f for f in hub.separation.files if f != "htdemucs_6s.yaml")
+    path = hub.has(file, big)
+    server.every[path] = every
+    s = R.Setup(tmp_path / "home", app, "cpu", "test", say=(said := []).append)
+    R.step_pipeline_models(s)
+    assert said[-2:] == ["fetch htdemucs_6s, file 2 of 2: 12 MB", "fetch htdemucs_6s, file 2 of 2: done, 12 MB"]
+    starts = [int(r[6:-1]) for p, r in server.requests if p == path and r]
+    assert starts and starts == sorted(set(starts))   # each further than the last
+    steps = [b - a for a, b in zip([0, *starts], [*starts, len(big)])]
+    assert max(steps) <= every and min(steps[:-1]) > every - R.HUB_CHUNK
+    assert not any(p.startswith("/xet") for p, _ in server.requests)
+    assert (constants.HF_HUB_DISABLE_XET, constants.DOWNLOAD_CHUNK_SIZE) == (False, 10 << 20)
+
+
+def test_a_hub_download_that_fails_says_to_run_it_again(server, hub, tmp_path, app, monkeypatch, capsys):
+    """The line's errors come out of the hub's client as its HTTP library's own, no OSErrors: they ended the install as
+    a bug to report, with a traceback. A line that brings nothing, and a proxy that refuses, end as any failed step."""
+    hub.folds_are_there()
+    server.every[hub.has("htdemucs_6s.yaml", b"some bytes")] = 0
+    monkeypatch.setattr(R, "STEPS", [("the pipeline's models", R.step_pipeline_models)])
+    line = ["setup", "--home", str(tmp_path / "home"), "--app", str(app), "--lane", "cpu"]
+    assert R.main(line) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and err.splitlines()[-1].startswith("songcharter: the pipeline's models failed: "
+                                                                      "RemoteProtocolError: ")
+    assert err.endswith("Run the same command again to continue.\n")
+
+    import huggingface_hub
+    import httpx2
+
+    def refused(*a, **kw):
+        raise httpx2.ProxyError("403 Forbidden")
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", refused)
+    assert R.main(line) == 2
+    assert capsys.readouterr().err == ("songcharter: the pipeline's models failed: ProxyError: 403 Forbidden. Run the "
+                                       "same command again to continue.\n")
 
 
 def test_folds_that_are_gone_are_a_warning_and_the_install_goes_on(server, hub, tmp_path, app, monkeypatch):
@@ -660,6 +754,15 @@ def test_a_wrong_file_from_the_hub_is_downloaded_once_more(tmp_path):
     with pytest.raises(R.Gone):
         R.said_downloads(hub_of(b"evil", b"evil"), {}, said.append, pins)(*key)
     assert not path.exists()   # a rerun does not take it for the file
+
+    def dropped(*a, get=hub_of(b"evil"), **kw):
+        if kw.get("force_download"):
+            raise OSError("the line dropped")
+        return get(*a, **kw)
+
+    with pytest.raises(OSError, match="the line dropped"):
+        R.said_downloads(dropped, {}, said.append, pins)(*key)
+    assert not path.exists()   # nor when the second download never came
 
 
 def test_every_npm_package_comes_from_the_registry_with_its_checksum():
