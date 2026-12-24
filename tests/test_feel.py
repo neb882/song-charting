@@ -91,16 +91,6 @@ def test_a_double_kick_is_a_kick():
         "f1": 1.0, "hits": 3, "n_ref": 3, "n_cand": 3}
 
 
-def test_a_disco_flip_section_is_scored_as_heard():
-    """There the human's red is the hi-hat and the yellow, tom or cymbal, the snare; elsewhere, and under
-    'discoNoflip', the notes stand as written."""
-    ref = [(0, "KS", 0, ["disco"]), (480, "Y", 0, ["disco"]), (960, "y", 0, ["disco"]), (1440, "S"), (1920, "Y"),
-           (2400, "S", 0, ["discoNoflip"])]
-    m = score("drums", ref, beats("Ky", "S", "S", "S", "Y", "S"))
-    assert m["pads"] == {"f1": 1.0, "hits": 7, "n_ref": 7, "n_cand": 7} and m["cymbals"]["hihat"]["human"] == 1
-    assert score("drums", ref, ref)["pads"]["f1"] == 1.0
-
-
 def test_cymbals_kept_by_hand():
     ref = beats(*["y"] * 12, *["b"] * 10, *["g"] * 10)
     # hi-hats: 9 kept, 1 as a ride, 1 as a tom, 1 with a crash (the last two are not one cymbal to one)

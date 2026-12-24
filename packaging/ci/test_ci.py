@@ -348,8 +348,8 @@ def song_folder(path: Path, ok=True) -> Path:
     return path
 
 
-def check_gate(folder):
-    return run([sys.executable, HERE / "check_gate.py", folder])
+def check_gate(folder, *answer):
+    return run([sys.executable, HERE / "check_gate.py", folder, *answer])
 
 
 def test_a_folder_that_passed_its_gate_passes(tmp_path):
@@ -419,6 +419,88 @@ def test_a_folder_its_gate_passed_still_fails_each_check(tmp_path, name):
     assert code == 1 and out.splitlines()[1:] == [f"  {failure}"], out
 
 
+# ---- the chart against the clip's own answer
+
+EIGHTHS = [k / 4 for k in range(120)]           # 30 s at 120 BPM
+ANSWER = {"seconds": 30.0, "bpm": 120.0, "times": {
+    "drums": EIGHTHS, "bass": EIGHTHS, "guitar": EIGHTHS[16:], "kick": EIGHTHS[::4], "snare": EIGHTHS[2::4]}}
+
+
+def charted_clip(path: Path, late=0.0, bpm=120, then=None, drop=None, double=None, guitar=23,
+                 kick=0, snare=1) -> tuple[Path, Path]:
+    """A song folder whose chart is ANSWER's music behind a lead-in of 4 s, or is not quite; and ANSWER in a file.
+    The notes keep their seconds at any tempo: bpm, and from 16 s on `then`."""
+    def tick(s):
+        return round((min(s, 16) * bpm + max(s - 16, 0) * (then or bpm)) / 60 * 192)
+    folder = song_folder(path / "Clip")
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    report["lead_in"] = {"pad_seconds": 4.0}
+    report["tracks"]["guitar"]["expert"]["onsets"] = guitar
+    (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    events: dict[str, list] = {"ExpertDrums": [], "ExpertDoubleBass": []}
+    times = {**ANSWER["times"], **({} if drop is None else {drop: ANSWER["times"][drop][::2]}),
+             **({} if double is None else {double: [t + d for t in ANSWER["times"][double] for d in (0, 0.125)]})}
+    for name, section, notes in (("drums", "ExpertDrums", (2, 66)), ("kick", "ExpertDrums", (kick,)),
+                                 ("snare", "ExpertDrums", (snare,)), ("bass", "ExpertDoubleBass", (3,))):
+        events[section] += [(tick(t + 4.0 + late), f"N {n} 0") for t in times[name] for n in notes]
+    if drop == "drums":                         # and no kick or snare is left to hold their places
+        events["ExpertDrums"] = [e for e in events["ExpertDrums"] if e[1] in ("N 2 0", "N 66 0")]
+    body = "".join("[%s]\n{\n%s}\n" % (name, "".join(f"  {t} = {e}\n" for t, e in sorted(ev)))
+                   for name, ev in events.items())
+    (folder / "notes.chart").write_text("[Song]\n{\n  Resolution = 192\n}\n[SyncTrack]\n{\n  0 = TS 4\n  0 = B "
+                                        f"{bpm * 1000}\n" + (f"  {tick(16)} = B {then * 1000}\n" if then else "")
+                                        + f"}}\n{body}", encoding="utf-8")
+    (path / "clip.wav.json").write_text(json.dumps(ANSWER), encoding="utf-8")
+    return folder, path / "clip.wav.json"
+
+
+def test_a_chart_of_the_clip_passes_against_its_answer(tmp_path):
+    code, out = check_gate(*charted_clip(tmp_path))
+    assert code == 0 and ("against the clip: 120.00 BPM; drums F1 1.000, +0.0 ms; kick F1 1.000, +0.0 ms; "
+                          "snare F1 1.000, +0.0 ms; bass F1 1.000, +0.0 ms") in out, out
+    code, out = check_gate(*charted_clip(tmp_path / "early", late=-0.0104))     # as the real chart is: 4 ticks
+    assert code == 0 and "drums F1 1.000, -10.4 ms" in out, out
+
+
+NOT_THE_CLIP = {
+    "HalfTheDrums": (dict(drop="drums"), ["drums: F1 0.667", "kick: F1 0.000", "snare: F1 0.000"]),
+    "HalfTheKicks": (dict(drop="kick"), ["kick: F1 0.667 against the clip, under 0.95 (15 of 30 in place, 15 charted)"]),
+    "HalfTheBass": (dict(drop="bass"), ["bass: F1 0.667"]),
+    "TwiceTheBass": (dict(double="bass"), [
+        "bass: F1 0.667 against the clip, under 0.95 (120 of 120 in place, 240 charted)"]),
+    "KickAndSnareSwapped": (dict(kick=1, snare=0), ["kick: F1 0.000", "snare: F1 0.000"]),
+    "Late": (dict(late=0.0313), [f"{x}: 31.2 ms late as a whole" for x in ("drums", "kick", "snare", "bass")]),
+    "Early": (dict(late=-0.0313), [f"{x}: 31.2 ms early as a whole" for x in ("drums", "kick", "snare", "bass")]),
+    "HalfTheTempo": (dict(bpm=60), ["the tempo is 60.00 BPM, not 120"]),
+    "NearlyTheTempo": (dict(bpm=121), ["the tempo is 121.00 BPM, not 120"]),
+    "AnotherTempoFromTheMiddleOn": (dict(then=60), ["the tempo is 120.00, 60.00 BPM, not 120"]),
+    "AnotherGuitar": (dict(guitar=24), ["guitar: 24 onsets, not 23 as in every chart of this clip before"]),
+}
+
+
+@pytest.mark.parametrize("name", list(NOT_THE_CLIP))
+def test_a_chart_that_is_not_the_clip_fails_though_its_gate_passed(tmp_path, name):
+    how, failures = NOT_THE_CLIP[name]
+    folder, answer = charted_clip(tmp_path, **how)
+    code, out = check_gate(folder, answer)
+    got = out.splitlines()[1:]
+    assert code == 1 and len(got) == len(failures), out
+    assert all(line.startswith(f"  {want}") for line, want in zip(got, failures)), out
+    assert check_gate(folder)[0] == 0                  # without the answer nothing sees it
+
+
+def test_a_clip_of_another_length_has_no_guitar_number(tmp_path):
+    folder, answer = charted_clip(tmp_path, guitar=40)
+    answer.write_text(json.dumps({**ANSWER, "seconds": 34.0}), encoding="utf-8")
+    assert check_gate(folder, answer)[0] == 0
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    (folder / "report.json").write_text(json.dumps({**report, "lead_in": None}), encoding="utf-8")
+    code, out = check_gate(folder, answer)
+    assert code == 1 and "does not say the lead-in" in out, out
+    code, out = check_gate(folder, tmp_path / "gone.json")
+    assert code == 2 and "the clip's answer cannot be read" in out, out
+
+
 # ------------------------------------------------------------------------------------------------ make_clip.py
 
 def test_make_clip_writes_a_30_s_stereo_wav(tmp_path):
@@ -427,6 +509,19 @@ def test_make_clip_writes_a_30_s_stereo_wav(tmp_path):
     code, out = run([sys.executable, HERE / "make_clip.py", tmp_path / "clip.wav", "30"])
     info = sf.info(str(tmp_path / "clip.wav"))
     assert code == 0 and (info.channels, info.samplerate, info.frames) == (2, 44100, 30 * 44100), out
+    assert json.loads((tmp_path / "clip.wav.json").read_text(encoding="utf-8")) == ANSWER
+
+
+def test_make_clips_answer_is_where_the_sound_is(tmp_path):
+    """The answer is not taken on trust: the clip gets louder at each kick and snare it names, and at no other 8th."""
+    np = pytest.importorskip("numpy")
+    sf = pytest.importorskip("soundfile")
+    code, out = run([sys.executable, HERE / "make_clip.py", tmp_path / "clip.wav", "8"])
+    y = sf.read(str(tmp_path / "clip.wav"))[0].mean(axis=1)
+    answer = json.loads((tmp_path / "clip.wav.json").read_text(encoding="utf-8"))
+    rms = {t: float(np.sqrt(np.mean(y[int(t * 44100):int((t + 0.05) * 44100)] ** 2))) for t in answer["times"]["drums"]}
+    beats = sorted(answer["times"]["kick"] + answer["times"]["snare"])
+    assert code == 0 and len(rms) == 32 and beats == sorted(sorted(rms, key=rms.get)[-16:]), rms
 
 
 # ------------------------------------------------------------------------------------------------ scope.py

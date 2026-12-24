@@ -490,9 +490,10 @@ def test_windows_give_each_windows_f1_and_the_lowest(tmp_path, scan_env, monkeyp
     assert w["window_s"] == 7 and [r["start_s"] for r in w["windows"]] == [2.0, 9.0, 16.0]
     assert [(r["f1"], r["matched"], r["n_ref"], r["n_cand"]) for r in w["windows"]] == [
         (1.0, 14, 14, 14), (0.0, 0, 14, 14), (1.0, 12, 12, 12)]
-    assert w["lowest"] == {"start_s": 9.0, "f1": 0.0}   # the lowest, not the last
+    # the lowest, not the last; an 8th grid has 28 notes there, 14 of them the human's: 2 x 14 / (14 + 28)
+    assert w["lowest"] == {"start_s": 9.0, "f1": 0.0, "metronome": 0.6667}
     printed = capsys.readouterr().out.splitlines()
-    assert printed[-1] == "lowest 7-s window F1@100: guitar/expert 0.000 at 0:09.0"
+    assert printed[-1] == "lowest 7-s window F1@100: guitar/expert 0.000 at 0:09.0 (metronome 0.667)"
     plain = score(tmp_path / "plain", ref, cand)
     assert "windows_100ms" not in plain["tracks"]["guitar/expert"] and "summary_windows" not in plain
 
@@ -608,15 +609,17 @@ def made_up_score(f1_50: float, alt: bool = False) -> dict:
     """score.py's JSON as stress.py reads it, made up."""
     def prf(f):
         return {"f1": f, "precision": f, "recall": f, "matched": 9, "n_ref": 10, "n_cand": 10}
-    track = {"onset_50ms": prf(f1_50), "onset_100ms": prf(min(1.0, f1_50 + 0.05)), "n_notes": {"ref": 100, "cand": 80},
-             "timing_err_ms_matched100": {"median": 12.5}, "chord_share": {"ref": 0.05, "cand": 0.3},
+    track = {"onset_50ms": prf(f1_50), "onset_100ms": prf(min(1.0, f1_50 + 0.05)),
+             "fast_runs": {"notes": {"ratio_cand_ref": 0.66}, "placement_25ms": {**prf(0.4), "even": 0.37}},
+             "metronome": {"onset_50ms": prf(0.7), "onset_100ms": prf(0.75)}, "n_notes": {"ref": 100, "cand": 80},
+             "timing": {"median_ms": 12.5}, "chord_share": {"ref": 0.05, "cand": 0.3},
              "density_peak_1s": {"ref": 14, "cand": 17}, "lane_direction_agreement": {"value": 0.7},
              "hopo_share": {"ref": 0.2, "cand": 0.1}, "tap_share": {"ref": 0.0, "cand": 0.0},
              "sustain_share": {"ref": 0.3, "cand": 0.2}, "state_agreement": {"value": 0.8},
              "jumps": {"emd_lanes": 0.4, "ref": {"big_fast_per_min": 1.0}, "cand": {"big_fast_per_min": 3.0}},
              "star_power_per_min": {"ref": 2.0, "cand": 1.5}, "solo_share": {"ref": 0.1, "cand": 0.0},
-             "windows_100ms": {"lowest": {"start_s": 270.0, "f1": 0.25}}}
-    bass = {k: v for k, v in track.items()}
+             "windows_100ms": {"lowest": {"start_s": 270.0, "f1": 0.25, "metronome": 0.5}}}
+    bass = {**track, "fast_runs": None}
     return {"tracks": {"guitar/expert": track, "bass/expert": bass},
             "tempo_map": {"beat_f1_70ms": {"f1": 0.9}, "beat_f1_70ms_octave_tolerant": {"f1": 0.95},
                           "downbeat_f1_70ms": {"f1": 0.5 if alt else 0.6}},
@@ -660,12 +663,16 @@ def test_score_scores_ours_against_every_chart_and_the_humans_against_the_primar
     assert list(a["ours"]) == ["primary", "alt1"] and list(a["humans"]) == ["alt1"]
     g = a["ours"]["primary"]["parts"]["guitar"]
     assert g["f1_50"] == 0.8 and g["notes_ratio"] == 0.8 and g["chord_share"] == [0.3, 0.05]
-    assert g["big_fast_per_min"] == [3.0, 1.0] and g["lowest_window"] == {"start_s": 270.0, "f1": 0.25}
+    assert g["big_fast_per_min"] == [3.0, 1.0] and g["lowest_window"] == {
+        "start_s": 270.0, "f1": 0.25, "metronome": 0.5}
     assert a["humans"]["alt1"]["parts"]["guitar"]["f1_50"] == 0.9 and a["ours"]["primary"]["missing"] == ["drums/expert"]
     assert scores["songs"]["bbb"]["error"] == "no song folder: the build failed"
     text = S.render(scores)
-    assert "| aaa | guitar | ours vs primary | 0.800 | 0.850 | 0.80 | 0.250 at 4:30.0 | 12.5 | 0.30/0.05 | 17/14 |" in text
-    assert "| aaa | guitar | humans: alt1 vs primary | 0.900 |" in text
+    assert ("| aaa | guitar | ours vs primary | 0.800 (0.700) | 0.850 (0.750) | 0.80 | 0.250 (0.500) at 4:30.0 | 0.66 | "
+            "0.400 (0.370) | 12.5 | 0.30/0.05 | 17/14 |") in text
+    assert ("| aaa | bass | ours vs primary | 0.800 (0.700) | 0.850 (0.750) | 0.80 | 0.250 (0.500) at 4:30.0 | — | — | "
+            "12.5 |") in text
+    assert "| aaa | guitar | humans: alt1 vs primary | 0.900 (0.700) |" in text
     assert "| aaa | guitar | 3 | 2 (5) | 0 | 0 |" in text and "| aaa | alt2 | not scored" in text
     assert "| aaa | ours vs primary | 0.900 | 0.950 | 0.600 | 2500.0 |" in text
 

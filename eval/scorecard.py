@@ -48,7 +48,7 @@ for path in sorted(glob.glob(os.path.join(RUNS, "*", "*.score.json"))):
             "tap_cand": t.get("tap_share", {}).get("cand"),
             "dir": (t.get("lane_direction_agreement") or {}).get("value"),
             "dir_trivial": (t.get("lane_direction_agreement") or {}).get("trivial_always_same_would_get"),
-            "timing_ms": (t.get("timing_err_ms_matched100") or {}).get("median"),
+            "timing_ms": (t.get("timing") or {}).get("median_ms"),
             "beat_f1": (tm.get("beat_f1_70ms") or {}).get("f1"),
             "tempo_markers": tm.get("cand_tempo_markers"), "ref_tempo_markers": tm.get("ref_tempo_markers"),
             "playable": scan.get("playable"), "issues": scan.get("n_chart_issues"),

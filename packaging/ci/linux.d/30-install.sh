@@ -7,7 +7,7 @@
 #      - the install with --lane auto, killed during its uv sync, then run again: exit 0, and the cpu lane with "no
 #        NVIDIA GPU found" (the runner has no nvidia-smi);
 #      - `songcharter doctor` exits 0;
-#      - the clip ($CI_CLIP), charted on the CPU, passes check_gate.py;
+#      - the clip ($CI_CLIP), charted on the CPU, passes check_gate.py against the clip's own answer;
 #      - uninstall answering No, then the install again: exit 0, with no download (no uv "Downloading" line, no fetch
 #        line);
 #      - uninstall answering Yes: ~/.local/share/songcharter, ~/.cache/songcharter and the launcher are gone.
@@ -58,6 +58,7 @@ version="$(git show HEAD:songcharter/__init__.py | sed -n 's/^__version__ = "\(.
 PYTHON="$CI_PY" bash packaging/release/build.sh "$version" "$dist"
 name="sc-install-$$"
 docker run -d --name "$name" -v "$dist:/dist:ro" -v "$PWD/packaging/ci:/ci:ro" -v "$CI_CLIP:/clip.wav:ro" \
+  -v "$CI_CLIP.json:/clip.wav.json:ro" \
   ubuntu:26.04 sleep infinity >/dev/null
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 docker exec -e DEBIAN_FRONTEND=noninteractive "$name" bash -euo pipefail -c \
@@ -112,7 +113,7 @@ keep /tmp/doctor-full.json
 
 friend "the clip" '
 ~/.local/bin/songcharter chart /clip.wav --out ~/Songs/Clip --device cpu >/tmp/clip.log 2>&1 || { tail -n 40 /tmp/clip.log; exit 1; }
-~/.local/share/songcharter/runtime/env/bin/python /ci/check_gate.py ~/Songs/Clip'
+~/.local/share/songcharter/runtime/env/bin/python /ci/check_gate.py ~/Songs/Clip /clip.wav.json'
 keep /tmp/clip.log /home/friend/Songs/Clip/report.json
 
 friend "uninstall, keeping the downloads, then the install again" '

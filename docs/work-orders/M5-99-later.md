@@ -250,7 +250,7 @@ cfc7d5d against the branch):
   `troop`'s in slow passages (both neighbours 300 ms or more away: ours 0.51, the humans 0.22; 85 of its 171
   chords). The humans chord there too, so a rule needs more than speed: the stem (a chord needs simultaneous
   pitches, the feel note's measure) or the engine's own confidence. Measure against the stem first; half a day.
-- **The timing measure.** score.py's `timing_err_ms_matched100` median pairs notes a 1/16 apart in dense runs (its
+- **The timing measure (closed by audit order 11: `timing` pairs the nearest notes within 50 ms).** score.py's `timing_err_ms_matched100` median pairs notes a 1/16 apart in dense runs (its
   greedy matching maximizes the count): on `pm2` it reads 10.9-39.4 ms where the 50-ms matches read 3.6 ms against
   the primary and that plus each chart's own offset against the others. `stress.py`'s feel report should give the
   median of the 50-ms matches (or of the nearest neighbours) beside it; an hour with its test.
