@@ -464,11 +464,9 @@ def in_clone_hero(home: Path | str, songs: Path | None) -> Callable[[str | None,
         if folder.parent != songs or not isinstance(notes, str):
             continue
         stat = _stat(folder)
-        if stat is None:   # deleted in Windows, or by Clone Hero
-            continue
         try:
             same = stat == row.get("stat") or file_sha256(folder / "notes.chart") == notes
-        except OSError:
+        except OSError:   # deleted in Windows, or by Clone Hero
             continue
         found.append((row.get("song"), notes, "in" if same else "changed"))
 

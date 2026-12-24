@@ -698,6 +698,10 @@ def test_the_same_chart_again_asks_nothing_and_writes_nothing(tmp_path):
     target.rename(songs / "Renamed")
     assert C.install(src, songs, home, chart=f"{A}:{NAME}").target == songs / "Renamed"
     assert C.installs(home)[str(songs / "Renamed")]["notes"] == file_sha256(src / "notes.chart")
+    notes = (src / "notes.chart").read_bytes()
+    (src / "notes.chart").write_bytes(notes[:-2] + b"~\n")   # another chart of the same size
+    assert asked(src, songs, home)[:3] == ("Renamed", True, "same")
+    (src / "notes.chart").write_bytes(notes)
     (src / "album.jpg").write_bytes(b"another picture")
     assert asked(src, songs, home)[:3] == ("Renamed", True, "same")
 
