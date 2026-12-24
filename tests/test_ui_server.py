@@ -1207,8 +1207,8 @@ def test_a_chart_left_by_a_server_killed_outright_is_stopped_at_the_next_start(t
 @pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="needs /proc (Linux)")
 def test_a_second_start_that_cannot_bind_never_stops_a_live_songcharters_chart(tmp_path, monkeypatch):
     """The v0.5.0 re-review's R1: a second start that did not find the running songcharter (its hello slower than
-    0.5 s on a PC deep in swap, or another --port) and cannot bind its ports exits 2 and leaves that songcharter's
-    chart running: the orphan check runs only once the port is bound, and spares a chart whose server is alive
+    0.5 s on a PC deep in swap, or another --port) finds it by the home's lock. One of an older version has no lock:
+    then the start that cannot bind its ports exits 2 and leaves that songcharter's chart running: the orphan check runs only once the port is bound, and spares a chart whose server is alive
     (breaks: jobs.stop_orphan before bind; the server not checked)."""
     home = tmp_path / "home"
     home.mkdir()
@@ -1242,6 +1242,9 @@ def test_a_second_start_that_cannot_bind_never_stops_a_live_songcharters_chart(t
         asked = []
         real = S.stop_orphan
         monkeypatch.setattr(S, "stop_orphan", lambda *a, **k: asked.append(a) or real(*a, **k))
+        assert S.main(port=port, browser=False, home=home) == 0   # the page that runs
+        assert asked == [] and all(proc.alive(p) for p in pids) and J.pid_path(home).exists()
+        monkeypatch.setattr(S.HomeLock, "take", lambda lock: True)
         assert S.main(port=port, browser=False, home=home) == 2   # its port is taken
         assert asked == [] and all(proc.alive(p) for p in pids) and J.pid_path(home).exists()
         assert J.stop_orphan(home, timeout=1) is None and all(proc.alive(p) for p in pids)   # its server is alive

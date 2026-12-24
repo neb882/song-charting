@@ -491,6 +491,7 @@ def test_a_text_that_cannot_be_written_is_refused_and_never_stays_in_the_list(ni
         status, d = night.post("/api/jobs", {"upload": up["id"], "options": options})
         assert (status, d["error"]) == (400, f"{key} holds a character that songcharter cannot write down: delete it, "
                                              "or type it again")
+    assert night.post("/api/jobs", {"upload": up["id"], "options": {"name": "Zog \ud800"}})[0] == 400
     assert night.entries() == [] and night.runs() == []
     night.add("Hold", "hang")
     queue = night.app.queue

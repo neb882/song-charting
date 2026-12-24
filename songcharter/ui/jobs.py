@@ -52,9 +52,9 @@
     server's start once its port is bound, kills that group while its leader is still the process it names (a pid used
     again since is never touched) and its server is gone (one this start did not find keeps its chart: the v0.5.0
     re-review's R1). A leader that died before its engine leaves a group with no leader: that one is killed only when
-    a member carries this chart's job id in the environment it was started with (`JOB_ENV`). Chosen over a parent-death signal (prctl PR_SET_PDEATHSIG): that signal
-    follows the thread that started the child, and the server starts charts from request and queue threads that end
-    at once, so it would kill every chart within moments.
+    a member carries this chart's job id in the environment it was started with (`JOB_ENV`). Chosen over a parent-death
+    signal (prctl PR_SET_PDEATHSIG): that signal follows the thread that started the child, and the server starts charts
+    from request and queue threads that end at once, so it would kill every chart within moments.
   * **Lyrics** (M4-06, from M4-10): the page's pasted text (`lyrics`, None when the box is empty or blank) goes only
     into the chart. The job writes it into a memory file (memfd, Linux), which the child gets as an open file and
     reads as `--lyrics=/dev/fd/<n>`: nothing on disk, and the command line, the log, the job's options (`lyrics`:
@@ -199,7 +199,7 @@ def folder_name(raw: Any) -> str | None:
         return None
     if (not isinstance(raw, str) or not raw.strip() or raw != raw.strip() or raw in (".", "..") or raw.startswith(".")
             or any(c in raw for c in '/\\:') or any(ord(c) < 32 or ord(c) == 127 for c in raw)
-            or len(raw.encode("utf-8")) > 255 or VERSION_DIR.match(raw) or raw.endswith(FAILED)):
+            or not _writable(raw) or len(raw.encode("utf-8")) > 255 or VERSION_DIR.match(raw) or raw.endswith(FAILED)):
         raise InputError(f"name is a song folder's name, not {str(raw)[:90]!r}")
     return raw
 
@@ -229,7 +229,7 @@ def parse_options(raw: Any) -> ChartOptions:
     if unknown:
         raise InputError(f"unknown option(s): {', '.join(unknown)} (known: {', '.join(OPTION_KEYS)})")
     for key, value in raw.items():
-        if not _writable(value):   # the option alone: never the words of a lyric
+        if key != "name" and not _writable(value):   # the option alone, never a lyric's words (`name`: folder_name)
             raise InputError(f"{key} holds a character that songcharter cannot write down: delete it, or type it again")
     meta = {}
     for key in META_FLAGS:
@@ -694,7 +694,8 @@ class Jobs:
             if hung is not None:
                 hung.cancel()
             if job.tree.left:
-                self.log(f"job {job.id}: the chart had exited ({code}) with a program of its own still running: stopped")
+                self.log(f"job {job.id}: the chart had exited ({code}) with a program of its own still running: "
+                         "stopped")
             self._finish(job, code)
 
     def _hung(self, job: Job) -> None:

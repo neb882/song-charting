@@ -262,7 +262,8 @@ from . import estimate, feedback
 from . import home as default_home
 from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
                    NotRunning, Queue, QueueFull, chart_folders, chart_id, chart_seed, edited_by_hand, entry_seed,
-                   find_chart, last_chart_is, library, parse_options, queued_uploads, read_chart, read_report, rechart, song_named, stop_orphan, upload_of, version_of)
+                   find_chart, last_chart_is, library, parse_options, queued_uploads, read_chart,
+                   read_report, rechart, song_named, stop_orphan, upload_of, version_of)
 
 APP = "songcharter"
 PORTS = range(8765, 8785)          # 8765-8784
