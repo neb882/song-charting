@@ -17,6 +17,14 @@
 #     stopped, and a connection that stalls for a minute counts as dropped. A file that is gone (HTTP 401, 403, 404,
 #     410, 451 at every address) or is not the pinned one twice ends with "this version of songcharter can no longer be
 #     installed ... Look for a newer version at ..." instead, as songcharter/runtime.py's downloads do.
+#   * It repairs itself (order 9). After each `uv sync` every package's files are compared with the list uv installed
+#     them by (python -m songcharter.runtime packages), and what an install closed at the wrong second left half there
+#     is linked again from uv's cache; npm's packages are swapped in whole (songcharter/runtime.py); a damaged model is
+#     downloaded again. A stop at any step is put right by pasting the line again.
+#   * uv's cache is emptied once when the lane or a lock's packages change (cache_key; runtime/uv-cache.key says which
+#     the cache is for): the packages in use are hard links and stay, the older version's would stay on C: for good.
+#   * On a terminal, with `script` (Ubuntu's bsdutils), the install runs inside it and all it shows is kept in
+#     <home>/logs/install-<time>.log (record), which a failure names as the file to send, and the diagnostics zip takes.
 #   * --from takes the release assets (this script's tarball) from a folder or a URL prefix, for CI;
 #     $SONGCHARTER_RELEASE_URL replaces the release URL prefix (M4-07's check runs the guide's line against a local
 #     server). $SONGCHARTER_HOME moves the install (default ~/.local/share/songcharter).
@@ -55,6 +63,7 @@ need_gb() { case $1 in cpu) echo 8 ;; *) echo 15 ;; esac; }   # cpu: 2.8 GB inst
 # provider on a GPU lane, the pipeline's models) [here: the locks' wheel sizes; M4-05 confirms]
 packages_gb() { case $1 in cpu) echo 0.45 ;; cu126) echo 3.9 ;; cu132) echo 3.2 ;; esac; }
 REST_GB=1
+KEPT_LOGS=5                                  # the newest install logs that stay; uv's progress bars make them big
 
 step=start
 fail() {   # the one last line of a failure, then exit 2
@@ -241,16 +250,135 @@ helper() {   # WHAT COMMAND...: one of the install's Python helpers (steps 8 and
   fail "$what stopped before it finished ($why)"
 }
 
-sync_env() {   # WHAT PROJECT ENVIRONMENT [OPTIONS...]: `uv sync --frozen` of one environment on the chosen lane
+sync_env() {   # WHAT PROJECT ENVIRONMENT [OPTIONS...]: `uv sync --frozen` of one environment on the chosen lane,
+  # then every package's files against the disk (songcharter.runtime's damaged_packages, the copy in $app, run with the
+  # standard library alone). uv takes a package whose dist-info is there for installed, so one it was stopped in stays
+  # half linked; it is installed again by name, from uv's cache where that has it, and all of them if that is not enough
   case ${lane:-} in
     cpu | cu126 | cu132) ;;
     *) fail "no torch lane is chosen (${lane:-none}): it is cpu, cu126 or cu132. Without one, uv sync would install PyPI's CUDA torch (about 3 GB), and allin1 would have no torchaudio" ;;
   esac
-  local what=$1 project=$2 env=$3
+  local what=$1 project=$2 env=$3 bad name again=()
   shift 3
+  local sync=("$uv" sync --project "$project" --frozen --no-dev --managed-python --python "$PYTHON_VERSION"
+    --extra "$lane" "$@")
   echo "$what: $env (lane $lane)"
-  UV_PROJECT_ENVIRONMENT="$env" "$uv" sync --project "$project" --frozen --no-dev --managed-python \
-    --python "$PYTHON_VERSION" --extra "$lane" "$@" || fail "uv sync of $what exited $? (its error is above)"
+  export UV_PROJECT_ENVIRONMENT="$env"
+  # a folder a stop left with no Python in it, or with no pyvenv.cfg: uv refuses the first for good, and takes the
+  # second for the Python it links to, whose own packages it would replace
+  if [ -e "$env" ] && { [ ! -s "$env/pyvenv.cfg" ] || [ ! -x "$env/bin/python" ]; }; then rm -rf "$env"; fi
+  "${sync[@]}" || fail "uv sync of $what exited $? (its error is above)"
+  bad=$(damaged "$env") || fail "the check of $what stopped (its error is above)"
+  if [ -n "$bad" ]; then
+    echo "$what: an earlier install was stopped before it was whole; installing again: $bad"
+    for name in $bad; do again+=(--reinstall-package "$name"); done
+    # --offline: a reinstall asks each package's server about its cached file again, which needs no asking
+    "${sync[@]}" --offline "${again[@]}" 2>/dev/null || "${sync[@]}" "${again[@]}" ||
+      fail "uv sync of $what exited $? (its error is above)"
+    bad=$(damaged "$env") || fail "the check of $what stopped (its error is above)"
+  fi
+  if [ -n "$bad" ]; then   # the cache's own files are the damaged ones, or more than the packages named
+    echo "$what: installing all of it again (still not whole: $bad)"
+    # shellcheck disable=SC2086   # one name each
+    "$uv" cache clean $bad || true
+    "${sync[@]}" --reinstall || fail "uv sync of $what exited $? (its error is above)"
+    bad=$(damaged "$env") || fail "the check of $what stopped (its error is above)"
+    [ -z "$bad" ] || fail "files of $what are missing right after they were installed ($bad): the disk may be failing, or another program deletes them"
+  fi
+  unset UV_PROJECT_ENVIRONMENT
+}
+
+damaged() {   # ENVIRONMENT: the packages in it whose files are not as installed, on a line (sync_env)
+  PYTHONPATH="$app" "$1/bin/python" -PS -m songcharter.runtime packages "$1"
+}
+
+cache_key() {   # APP LANE: what uv's cache is filled for: the lane, and the packages of the two locks in the app folder
+  # APP. songcharter's own version, which each release changes in its lock, is left out: it is no download
+  local lock
+  printf '%s ' "$2"
+  for lock in "$1/uv.lock" "$1/packaging/allin1/uv.lock"; do
+    if [ -f "$lock" ]; then
+      awk '/^name = "songcharter/ { print; if ((getline line) > 0 && line !~ /^version = /) print line; next } { print }' "$lock"
+    fi
+  done | sha256sum | cut -d' ' -f1
+}
+
+here_bytes() {   # [KEY]: the bytes here already of what the lane needs, and that stay: what runtime/ holds and the
+  # models. The environments and uv's cache count only while they are for the lane and the packages KEY names (without
+  # one, for the lane: a new version's locks are known once step 6 has them). The songs' work folders never do
+  local key=${1:-} p there=() cached="" installed="" size=0
+  if [ -f "$uv_key" ]; then cached=$(cat "$uv_key"); else cached=$before; fi
+  if [ -f "$state/install.done" ]; then installed=$(sed -n 's/^packages=//p' "$state/install.done" | tail -n 1); fi
+  installed=${installed:-$before}
+  for p in "$runtime"/* "$cache/songcharter/models"; do
+    [ -e "$p" ] || continue
+    case ${p#"$runtime/"} in
+      uv-cache) same_packages "$cached" "$key" || continue ;;
+      env | allin1) same_packages "$installed" "$key" || continue ;;
+    esac
+    there+=("$p")
+  done
+  if [ ${#there[@]} -gt 0 ]; then
+    size=$({ du -scb -- "${there[@]}" 2>/dev/null || true; } | tail -n 1 | cut -f1)   # a file linked twice counts once
+  fi
+  if [[ $size =~ ^[0-9]+$ ]]; then echo "$size"; else echo 0; fi
+}
+
+same_packages() {   # HAVE KEY: whether HAVE (a cache_key, only a lane from an older install, or nothing known) is for
+  # this lane and, where both say, KEY's packages
+  local have_lane=${1%% *} have_locks="" locks=""
+  if [[ $1 == *" "* ]]; then have_locks=${1#* }; fi
+  if [[ $2 == *" "* ]]; then locks=${2#* }; fi
+  [ -z "$have_lane" ] || [ "$have_lane" = "$lane" ] || return 1
+  [ -z "$have_locks" ] || [ -z "$locks" ] || [ "$have_locks" = "$locks" ]
+}
+
+check_disk() {   # [KEY]: the lane's need against the free disk
+  local need present left free_home free_c="" on_c=""
+  need=$(($(need_gb "$lane") * GB))
+  present=$(here_bytes "${1:-}")
+  left=$((need > present ? need - present : 0))
+  free_home=$(df -B1 --output=avail -- "$HOME" | tail -n 1 | tr -d ' ')
+  if [ $in_wsl -eq 1 ] && [ -d /mnt/c ]; then free_c=$(df -B1 --output=avail -- /mnt/c 2>/dev/null | tail -n 1 | tr -d ' ' || true); fi
+  echo "lane $lane needs about $(need_gb "$lane") GB (the downloads unpacked, and 5 GB of work folders); $(gb "$present") GB of it is here already"
+  if [ -n "$free_c" ]; then on_c=", $(gb "$free_c") GB on C: (where WSL's disk grows)"; fi
+  echo "free: $(gb "$free_home") GB in $HOME$on_c"
+  if [ "$free_home" -lt "$left" ] || { [ -n "$free_c" ] && [ "$free_c" -lt "$left" ]; }; then
+    fail "not enough free disk: lane $lane needs about $(need_gb "$lane") GB, of which $(gb "$present") GB is here already: $(gb "$left") GB more are needed, and there are $(gb "$free_home") GB free in $HOME${free_c:+ and $(gb "$free_c") GB on C:}. Free some disk space first"
+  fi
+}
+
+fresh_cache() {   # uv's cache for this lane and this version's packages: emptied when it is for others, once. The key
+  # is written before the sync fills it, so an update stopped after this goes on with what it has downloaded
+  local key
+  key=$(cache_key "$app" "$lane")
+  if [ -d "$uv_cache" ] && [ -f "$uv_key" ] && [ "$(cat "$uv_key")" != "$key" ]; then
+    check_disk "$key"
+    echo "uv's cache: emptied (it holds the packages of the older version or of another lane)"
+    rm -rf "$uv_cache"
+  fi
+  printf '%s\n' "$key" >"$uv_key.part"
+  mv -f "$uv_key.part" "$uv_key"
+}
+
+record() {   # ARGS...: on a terminal, the install run again inside `script`, which keeps what it shows in a log (a pipe
+  # to tee would take uv's progress bars away), and its exit status; back here when that cannot be. Closing the window
+  # ends both
+  local log code=0 old shown
+  [ -z "${SONGCHARTER_INSTALL_LOG:-}" ] && [ -t 0 ] && [ -t 1 ] && [ -f "$0" ] && have script || return 0
+  SHELL=/bin/bash script -qefc true /dev/null </dev/null >/dev/null 2>&1 || return 0
+  mkdir -p "$home/logs" 2>/dev/null || return 0
+  log=$home/logs/install-$(date +%Y%m%d-%H%M%S).log
+  { ls -1r "$home/logs"/install-*.log 2>/dev/null || true; } | tail -n +"$KEPT_LOGS" | while read -r old; do rm -f -- "$old"; done
+  trap - ERR INT TERM
+  SONGCHARTER_INSTALL_LOG=$log SHELL=/bin/bash \
+    script -qefc "$(printf '%q ' bash "$0" "$@")" "$log" || code=$?
+  if [ "$code" -gt 1 ]; then
+    shown=$(wslpath -w "$log" 2>/dev/null || true)
+    shown=${shown:-$log}
+    printf '\nIf pasting the line again does not help, send this file to the person who helps you with songcharter:\n%s\n' "$shown" >&2
+  fi
+  exit "$code"
 }
 
 running_ui() {   # "PORT VERSION" of the first songcharter server answering /api/hello on 127.0.0.1 (UI_PORTS), else
@@ -282,7 +410,7 @@ refuse_if_running() {   # before step 6 (the header): a running songcharter stop
 # ------------------------------------------------------------------------------------------------ the steps
 
 main() {
-  local lane_asked=auto yes=0 ram_gb=${SONGCHARTER_WINDOWS_RAM_GB:-}
+  local lane_asked=auto yes=0 ram_gb=${SONGCHARTER_WINDOWS_RAM_GB:-} args=("$@")
   from=""
   while [ $# -gt 0 ]; do
     case $1 in
@@ -305,10 +433,12 @@ main() {
   for tool in tar xz sha256sum; do have "$tool" || fail "$tool is not installed (sudo apt install xz-utils coreutils tar)"; done
 
   home=${SONGCHARTER_HOME:-$HOME/.local/share/songcharter}
+  record "${args[@]}"
   local runtime=$home/runtime state=$home/runtime/state dl=$home/runtime/state/downloads
   local app=$home/app/$VERSION launcher=$HOME/.local/bin/songcharter
   local cache=${XDG_CACHE_HOME:-$HOME/.cache} uv=$home/bin/uv py=$home/runtime/env/bin/python
   local uv_cache=$home/runtime/uv-cache   # songcharter's own (the header): uninstall's No keeps it, Yes deletes it
+  local uv_key=$uv_cache.key               # which lane and packages it is for (cache_key)
   mkdir -p "$home/bin" "$home/app" "$dl"
   echo "songcharter $VERSION: the install, into $home"
 
@@ -337,23 +467,10 @@ main() {
   if [ -n "$before" ] && [ "$before" != "$lane" ]; then echo "the lane changes: $before → $lane (uv swaps torch and the CUDA wheels)"; fi
 
   header disk 3 "Disk"
-  local need present=0 free_home free_c="" left there=()
-  need=$(($(need_gb "$lane") * GB))
-  for p in "$runtime" "$cache/songcharter"; do if [ -e "$p" ]; then there+=("$p"); fi; done   # uv's cache is in runtime/
-  if [ ${#there[@]} -gt 0 ]; then
-    present=$({ du -scb -- "${there[@]}" 2>/dev/null || true; } | tail -n 1 | cut -f1)
-    [[ $present =~ ^[0-9]+$ ]] || present=0
-  fi
-  left=$((need > present ? need - present : 0))
-  free_home=$(df -B1 --output=avail -- "$HOME" | tail -n 1 | tr -d ' ')
-  if [ $in_wsl -eq 1 ] && [ -d /mnt/c ]; then free_c=$(df -B1 --output=avail -- /mnt/c 2>/dev/null | tail -n 1 | tr -d ' ' || true); fi
-  echo "lane $lane needs about $(need_gb "$lane") GB (the downloads unpacked, and 5 GB of work folders); $(gb "$present") GB of it is here already"
-  local on_c=""
-  if [ -n "$free_c" ]; then on_c=", $(gb "$free_c") GB on C: (where WSL's disk grows)"; fi
-  echo "free: $(gb "$free_home") GB in $HOME$on_c"
-  if [ "$free_home" -lt "$left" ] || { [ -n "$free_c" ] && [ "$free_c" -lt "$left" ]; }; then
-    fail "not enough free disk: $(gb "$left") GB more are needed, and there are $(gb "$free_home") GB free in $HOME${free_c:+ and $(gb "$free_c") GB on C:}"
-  fi
+  local key=""
+  # this version's packages, when an earlier run has unpacked it
+  if [ -f "$app/uv.lock" ]; then key=$(cache_key "$app" "$lane"); fi
+  check_disk "$key"
 
   if [ $in_wsl -eq 1 ]; then
     header memory 4 "WSL's memory"
@@ -413,10 +530,20 @@ main() {
     rm -f "$dl/$tarball"
     echo "songcharter $VERSION: in $app"
   fi
-  for old in "$home/app"/*; do [ "$old" = "$app" ] || rm -rf -- "$old"; done
+  for old in "$home/app"/*; do
+    [ "$old" != "$app" ] || continue
+    # an install by 0.5.1 or older has no key: what its cache and environments are for, from its locks before they go
+    if [ ! -f "$uv_key" ] && [ -n "$before" ] && [ -f "$old/uv.lock" ]; then
+      key=$(cache_key "$old" "$before")
+      if [ -f "$state/install.done" ]; then printf 'packages=%s\n' "$key" >>"$state/install.done"; fi
+      printf '%s\n' "$key" >"$uv_key"
+    fi
+    rm -rf -- "$old"
+  done
   "$uv" python install --no-bin "$PYTHON_VERSION" || fail "uv python install $PYTHON_VERSION exited $?"
 
   header environments 7 "The environments (uv sync)"
+  fresh_cache
   sync_env "songcharter's environment" "$app" "$runtime/env" --no-editable --extra app
   sync_env "allin1's environment" "$app/packaging/allin1" "$runtime/allin1"
 
@@ -437,7 +564,7 @@ main() {
   rm -f "$flag"
   if [ $in_wsl -eq 1 ]; then
     header windows 9 "The Windows side: WSL's memory and the Start-menu shortcut"
-    local args=(apply --home "$home" --launcher "$launcher" --restart-flag "$flag")
+    args=(apply --home "$home" --launcher "$launcher" --restart-flag "$flag")
     if [ $yes -eq 1 ]; then args+=(--yes); fi
     if [ -n "$ram_gb" ]; then args+=(--windows-ram-gb "$ram_gb"); fi
     helper "python -m songcharter.wslsetup apply" "$py" -P -m songcharter.wslsetup "${args[@]}"
@@ -448,7 +575,7 @@ main() {
   printf '#!/bin/sh\nexec "%s" -P -m songcharter.launch "$@"\n' "$py" >"$launcher.part"
   chmod 755 "$launcher.part"
   mv -f "$launcher.part" "$launcher"
-  printf 'version=%s\nlane=%s\n' "$VERSION" "$lane" >"$state/install.done.part"
+  printf 'version=%s\nlane=%s\npackages=%s\n' "$VERSION" "$lane" "$(cat "$uv_key")" >"$state/install.done.part"
   mv -f "$state/install.done.part" "$state/install.done"
   echo "launcher: $launcher"
   # doctor.json's summary. Step 8 wrote it before step 9 set WSL's memory, which applies once WSL restarts: when step 9

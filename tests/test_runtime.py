@@ -72,6 +72,8 @@ class Server:
                 else:
                     self.send_response(200)
                 self.send_header("Content-Length", str(len(data) - start))
+                if self.path.endswith("/"):   # a package's page in an index
+                    self.send_header("Content-Type", "text/html")
                 self.end_headers()
                 body = data[start:]
                 cut = server.drop.pop(self.path, None) or server.every.get(self.path)
