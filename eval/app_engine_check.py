@@ -33,7 +33,8 @@ and seed. Then:
   * the files in the cache must still be the test's, byte for byte, and no job folder of an engine run may be there.
 **Nobody can take such a chart for a real one.** Its title says "engine check" and its artist "not a real chart"; each part's
 `devices` in its report.json say that the engine did not run, as does a warning of the run; the folder holds
-NOT-A-REAL-CHART.txt; and no audio is kept, so no game plays it. Nothing goes into the person's own cache ($SONGCHARTER_CACHE is the work folder).
+NOT-A-REAL-CHART.txt; and no audio is kept, so no game plays it. Nothing goes into the person's own cache ($SONGCHARTER_CACHE is in the
+work folder).
 
 **Check 1, same notes.** No human chart is read. Both charts are read by scan-chart, not by the app's importer. An engine's
 onset and the app's are the same when they are within 5 ms once the lead-in of report.json is taken off. What differs is put down to
@@ -95,6 +96,7 @@ STRINGS = ("guitar", "bass")
 MIN_FREE_GB = 8
 STAND_IN_EXIT = 97
 MARK = "engine check"                # in every title, and in the warning
+WHOLE = ("decode and files", "seed 1", "seed 2")   # the seconds that make up a song's (made.json has each stage's too)
 NOT_REAL = ("engine check: made by eval/app_engine_check.py from engine files of an earlier run, put into the cache. "
             "The engine did not run. Not a real chart.")
 
@@ -147,7 +149,8 @@ def rules_now() -> dict:
     c = Q.CHORD_LIMITS["expert"]
     return {"trim dB": ASM.TRIM_DB, "silent dB": ASM.SILENT_DB, "silent window": tuple(ASM.SILENT_WINDOW),
             "level frame": ASM.LEVEL_FRAME_S, "clip margin": ASM.CLIP_MARGIN_S, "strum spacing": Q.STRUM_SPACING_S,
-            "hopo spacing": Q.HOPO_SPACING_S, "hopo threshold": Q.HOPO_THRESHOLD, "expert chord": (c.max_notes, c.max_span, c.top_lane)}
+            "hopo spacing": Q.HOPO_SPACING_S, "hopo threshold": Q.HOPO_THRESHOLD,
+            "expert chord": (c.max_notes, c.max_span, c.top_lane)}
 
 
 def check_rules() -> None:
@@ -300,9 +303,10 @@ def tree_size(folder: Path) -> int:
 def make_charts(songs: str, label: str, places: Places, say: Callable[[str], None]) -> None:
     """The song's two charts, and what the measures need of them, into <out>/<label>/; made.json last."""
     kept, parts = places.out / label, parts_of(songs, label)
-    work = places.out / "work" / label
+    room = places.out / "work" / label
+    work = room / "app"                          # the app wants its work folder and the song's folder apart
     shutil.rmtree(kept, ignore_errors=True)
-    shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(room, ignore_errors=True)
     work.mkdir(parents=True)
     kept.mkdir(parents=True)
     (kept / "NOT-A-REAL-CHART.txt").write_text(NOT_REAL + "\n")
@@ -319,7 +323,7 @@ def make_charts(songs: str, label: str, places: Places, say: Callable[[str], Non
         check_disk(places.out)
         t0 = time.perf_counter()
         placed = place(work, files[seed], seed, install)
-        built, into = work / f"song-seed{seed}", kept / f"seed{seed}"
+        built, into = room / f"song-seed{seed}", kept / f"seed{seed}"
         args = chart_args(label, places.audio(label), built, work, parts, seed, preview=seed == SEEDS[0])
         with open(kept / "log.txt", "a", encoding="utf-8") as log:
             code = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT).returncode
@@ -344,25 +348,25 @@ def make_charts(songs: str, label: str, places: Places, say: Callable[[str], Non
         lag = F.audio_lag(str(places.audio(label)), str(folder), warns)
         made["seeds"][str(seed)] = {"lag_ms": lag, "gate_ok": code == 0, "gate": (report.get("gate") or {}).get("by_kind"),
                                     "warnings": warns, "placed": placed}
-        made["work_bytes"] = max(made["work_bytes"], tree_size(work))
+        made["work_bytes"] = max(made["work_bytes"], tree_size(room))
         for s in run.get("stages") or []:
             seconds[f"seed {seed} {s['stage']}"] = s["seconds"]
         seconds[f"seed {seed}"] = round(time.perf_counter() - t0, 1)
         if seed == SEEDS[0]:
             levels = {}
             for name in STRINGS:
-                y, sr = A.read_wav(report["stems"][name]["path"])
+                y, sr = A.read_wav(work / report["stems"][name]["path"])   # report.json names them from the work folder
                 levels[name] = ASM.frame_levels(y, sr)
             np.savez(kept / "levels.npz", **levels)
             if "drums" in parts:
                 (kept / "adtof").mkdir()
-                shutil.copyfile(report["parts"]["drums"]["source"], kept / "adtof" / "notes.chart")
+                shutil.copyfile(work / report["parts"]["drums"]["source"], kept / "adtof" / "notes.chart")
             if (work / "preview").is_dir():
                 shutil.copytree(work / "preview", kept / "preview")
         shutil.rmtree(folder)
-    shutil.rmtree(work)
+    shutil.rmtree(room)
     write_json(kept / "made.json", made)
-    say(f"{label}: charted in {sum(v for k, v in seconds.items() if k in ('decode and files', 'seed 1', 'seed 2')):.0f} s, "
+    say(f"{label}: charted in {sum(seconds.get(k, 0) for k in WHOLE):.0f} s, "
         f"{made['work_bytes'] / 2 ** 30:.2f} GB of work")
 
 
@@ -695,7 +699,7 @@ def measure_song(songs: str, label: str, places: Places) -> dict:
                 if part in report["parts"]:
                     silent = silent_ticks(csc, part, pad, levels[part])
                     said = report["parts"][part]["silent_onsets"]
-                    if said != {**said, "stem": part, "count": len(silent)}:
+                    if (said["stem"], said["count"]) != (part, len(silent)):
                         raise ToolError(f"{label} seed {seed} {part}: {len(silent)} notes over silence here, "
                                         f"{said['count']} over the {said['stem']} stem in report.json")
                     out["silence"][part].append(over_silence(rsc, csc, part, lag, pad, silent))
@@ -705,7 +709,8 @@ def measure_song(songs: str, label: str, places: Places) -> dict:
         if "drums" in made["parts"]:
             m = out.setdefault("moved", {"app": [], "chart": [], "old": moved_share(old_report)})
             m["app"].append(moved_share(report))
-            m["chart"].append(moved_in_chart(csc, S.scan(str(kept / "adtof")), pad, report["parts"]["drums"]["offset"]["applied"]))
+            offset = report["parts"]["drums"]["offset"]["applied"]
+            m["chart"].append(moved_in_chart(csc, S.scan(str(kept / "adtof")), pad, offset))
     for part in made["parts"]:
         out["scores"][part]["old"] = measures(rsc, osc, part, old_lag, old_pad)
     out["lines"]["old"] = lines_f1(rsc, osc, old_lag)
@@ -852,8 +857,9 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
     got = summarise(songs, results)
     c, out = got["check1"], [f"# The app against the engine's own files: {songs}", ""]
     last = readings[-1] if readings else {}
-    out += [f"Reading {last.get('reading', '?')} of these songs" + (f", because: {last['because']}" if last.get("because") else "")
-            + f". Songs by label. App at {str(last.get('app'))[:12]}. **{'Everything held.' if got['ok'] else 'NOT everything held.'}**", ""]
+    because = f", because: {last['because']}" if last.get("because") else ""
+    out += [f"Reading {last.get('reading', '?')} of these songs{because}. Songs by label. App at {str(last.get('app'))[:12]}. "
+            f"**{'Everything held.' if got['ok'] else 'NOT everything held.'}**", ""]
     out += ["## Check 1, the same notes", "", f"Bar: {CHECK1}.", "",
             f"**{c['verdict']}**: {c['files']} of {c['wanted']} files, {c['onsets']} onsets, {len(c['unexplained'])} unexplained, "
             f"{len(c['added'])} added, at most {c['max_ms']} ms apart.", ""]
@@ -861,17 +867,19 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
     out += [f"Not in the set: {', '.join(c['strangers'])}", ""] if c["strangers"] else []
     out += [f"- unexplained: {k} at {t} s: {what}, {a} -> {b}" for k, t, what, a, b in c["unexplained"]]
     out += [f"- added: {k} at {t} s" for k, t in c["added"]] + [f"- the counts disagree: {k}: {b}" for k, b in c["books"]]
-    out += ["", "| song | file | onsets | trim | clip | 20 ms | limits | state after one | most ms |", "|---|---|---|---|---|---|---|---|---|"]
+    out += ["", *head("song | file | onsets | trim | clip | 20 ms | limits | state after one | most ms")]
     for s, r in sorted(results.items()):
         for name, v in r["check1"].items():
             n = v["counts"]
-            out.append(f"| {s} | {name} | {v['onsets']} | {n['trim']} | {n['clip']} | {n['spacing']} | {n['limits']} | {n['after']} | {v['max_ms']} |")
+            cells = [s, name, v["onsets"], *(n[k] for k in ("trim", "clip", "spacing", "limits", "after")), v["max_ms"]]
+            out.append(f"| {' | '.join(map(str, cells))} |")
     refused = [f"{s} seed {k}" for s, r in sorted(results.items()) for k in r["gate_refused"]]
     out += ["", "Charts the app's own gate refused: " + (", ".join(refused) or "none") + ".", ""]
     out += ["## Check 2, our own rules cost nothing", "", "The seeds averaged; the bar is on the 95 % interval's worse end "
-            f"({DRAWS} draws of songs, seed {DRAW_SEED}).", "", "| measure | songs | mean | 95 % | bar | verdict |", "|---|---|---|---|---|---|"]
+            f"({DRAWS} draws of songs, seed {DRAW_SEED}).", "", *head("measure | songs | mean | 95 % | bar | verdict")]
     for r in got["rows"]:
-        out.append(f"| {r.words} | {len(r.values)} | {num(mean(list(r.values.values())), '%+.4f')} | {ends_of(r)} | {r.bar} | **{r.verdict}** {r.why} |")
+        out.append(f"| {r.words} | {len(r.values)} | {num(mean(list(r.values.values())), '%+.4f')} | {ends_of(r)} | {r.bar} | "
+                   f"**{r.verdict}** {r.why} |")
     hand = {s: (difference(r, "guitar_hand"), None if (a := seeds_mean(r["scores"]["guitar"]["limits"], "hand")) is None
                 else a - seeds_mean(r["scores"]["guitar"]["f3"], "hand")) for s, r in results.items()}
     known = [v for v in hand.values() if None not in v]
@@ -882,10 +890,9 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
         if not rows:
             continue
         string = part in STRINGS
-        out += [f"### {part}", "", "| song | F1@50 app | " + ("F3's file | " if string else "") + "v0.5.0 | metronome | "
-                + ("hand app | F3's file | v0.5.0 | " if string else "moved over 25 ms app | v0.5.0 | ")
-                + "late ms app | " + ("F3's file | " if string else "") + "v0.5.0 |",
-                "|" + "---|" * (11 if string else 8)]
+        out += [f"### {part}", "", *head(
+            "song | F1@50 app | F3's file | v0.5.0 | metronome | hand app | F3's file | v0.5.0 | late ms app | F3's file | v0.5.0"
+            if string else "song | F1@50 app | v0.5.0 | metronome | moved over 25 ms app | v0.5.0 | late ms app | v0.5.0")]
         sums: list[list] = []
         for s, x in rows:
             old, m = x["old"] or {}, results[s].get("moved")
@@ -897,9 +904,10 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
             sums.append([*cells, *late])
             out.append(f"| {s} | " + " | ".join([num(v) for v in cells] + [num(v, "%+.1f") for v in late]) + " |")
         n = len(sums[0]) - (3 if string else 2)
-        out += ["| mean | " + " | ".join(num(mean([r[k] for r in sums]), "%.4f" if k < n else "%+.1f") for k in range(len(sums[0]))) + " |", ""]
+        means = [num(mean([r[k] for r in sums]), "%.4f" if k < n else "%+.1f") for k in range(len(sums[0]))]
+        out += [f"| mean | {' | '.join(means)} |", ""]
     ln = got["lines"]
-    out += ["## Measure lines (no bar)", "", f"The trigger: {LINES_RULE}.", "", "| song | app | v0.5.0 |", "|---|---|---|",
+    out += ["## Measure lines (no bar)", "", f"The trigger: {LINES_RULE}.", "", *head("song | app | v0.5.0"),
             *(f"| {s} | {num(a, '%.3f')} | {num(o, '%.3f')} |" for s, (a, o) in sorted(ln["songs"].items())),
             f"| mean | {num(ln['app'], '%.3f')} | {num(ln['old'], '%.3f')} |", "",
             "**Trigger: " + ("cannot tell" if ln["trigger"] is None else "HIT" if ln["trigger"] else "not hit") + f"** {ln['why']}", ""]
@@ -915,8 +923,8 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
         wrong = count(d, SONGS[songs][part])
         ends = None if wrong else interval([d[s] for s in SONGS[songs][part]])
         out += [f"### {part}: {num(mean(list(d.values())), '%+.4f')} " + (f"[{ends[0]:+.4f}, {ends[1]:+.4f}]" if ends else f"({wrong})")
-                + f", {len(d)} songs", "", "| song | notes | over silence | F1@50 with | without | change | human's notes lost | "
-                "over silence with a partner | the others with one |", "|---|---|---|---|---|---|---|---|---|"]
+                + f", {len(d)} songs", "", *head("song | notes | over silence | F1@50 with | without | change | human's notes "
+                                                 "lost | over silence with a partner | the others with one")]
         total = np.zeros(6)
         for s, two in rows:
             add = [sum(x["human_lost"] for x in two), sum(x["human"] for x in two),
@@ -931,7 +939,7 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
     doubled = [s for s, r in sorted(results.items()) if r["rates"]["doubled"]]
     out += ["## Notes a second at the lower levels (no bar)", "", "The songs v0.5.0 charted on a doubled grid: "
             + (", ".join(doubled) or "none here, so every song is shown") + ".", "",
-            "| song | part | hard app | v0.5.0 | medium app | v0.5.0 | easy app | v0.5.0 |", "|---|---|---|---|---|---|---|---|"]
+            *head("song | part | hard app | v0.5.0 | medium app | v0.5.0 | easy app | v0.5.0")]
     for s in doubled or sorted(results):
         r = results[s]["rates"]
         for part in results[s]["parts"]:
@@ -948,10 +956,16 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
     said = [f"- {s}: {w}" for s, r in sorted(results.items()) for w in r["warnings"]]
     out += ["## Warnings of the scorer", "", *(said or ["none"]), ""]
     if costs:
-        total = [sum(v["seconds"].get(k, 0) for k in ("decode and files", "seed 1", "seed 2")) + v.get("measure_s", 0) for v in costs.values()]
-        out += ["## What it took", "", f"{len(costs)} songs, {sum(total) / 60:.0f} minutes in the lock ({min(total):.0f} to {max(total):.0f} s a song), "
+        total = [sum(v["seconds"].get(k, 0) for k in WHOLE) + v.get("measure_s", 0) for v in costs.values()]
+        out += ["## What it took", "", f"{len(costs)} songs, {sum(total) / 60:.0f} minutes in the lock ({min(total):.0f} to "
+                f"{max(total):.0f} s a song), "
                 f"at most {max(v['work_bytes'] for v in costs.values()) / 2 ** 30:.2f} GB of work at a time.", ""]
     return "\n".join(out) + "\n", got["ok"]
+
+
+def head(names: str) -> list[str]:
+    """A table's first two lines."""
+    return [f"| {names} |", "|" + "---|" * (names.count("|") + 1)]
 
 
 def share(n: float, of: float) -> str:
