@@ -109,8 +109,8 @@ onnxruntime-node 1.27.0, and its CUDA provider
   What:     runs autochart's models; the provider runs them on the GPU.
   Licence:  MIT (the npm package; the provider's NuGet package, Microsoft.ML.OnnxRuntime.Gpu.Linux
             1.27.0, has an MIT LICENSE and a ThirdPartyNotices.txt).
-  How:      downloaded at install (npm); the provider on the GPU lanes only, by onnxruntime-node's own
-            installer from NuGet, its two libraries checked by SHA-256.
+  How:      downloaded at install (npm); the provider on the GPU lanes only, downloaded at
+            install from NuGet, its two libraries SHA-256 pinned.
 
 scan-chart 8.0.3
   What:     reads the finished chart as Clone Hero would, for the checks and the preview.

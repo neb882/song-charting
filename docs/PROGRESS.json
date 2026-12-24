@@ -127,7 +127,10 @@
         "gate-broken-only (729beaf): the final check refuses only a broken chart; docs/reports/gate-broken-only.md",
         "keep-earlier (212103b): charting a song again never destroys the chart that was there; docs/reports/keep-earlier.md",
         "shuffle-swing: a shuffle keeps its swing; docs/reports/shuffle-swing.md",
-        "allin1-memory: the runner's own beat decoder; docs/reports/allin1-memory.md"
+        "allin1-memory: the runner's own beat decoder; docs/reports/allin1-memory.md",
+        "install-downloads: the install's downloads outlast a cut line and a lost host; docs/reports/install-downloads.md",
+        "page-keeps: the page keeps what a person is at, and takes any drop; docs/reports/page-keeps.md",
+        "front-page: the README, CHANGES.md and what is new in the update box, a smaller release, a shorter CI; docs/reports/front-page.md"
       ],
       "golden": "v0.5.1 against 729beaf, and against shuffle-swing with allin1-memory (sections rerun on both sides): the six references' notes.chart byte-identical"
     }
@@ -153,14 +156,14 @@
       "then": "the verdict, read once when both have charted all 24, goes to the owner: which parts come from the new engine"
     },
     {
-      "order": "an install that survives lost lines and lost files, and repairs itself (branches install-downloads, then install-repair)",
-      "stage": "building",
-      "then": "review, CI, merge A then B"
+      "order": "an install that repairs itself (branch install-repair, on top of install-downloads)",
+      "stage": "built, CI green; in review",
+      "then": "the orchestrator reads the diff, CI on the merged tree, merge; then the install canary once by hand"
     },
     {
-      "order": "the page keeps what is open, takes any drop and shows the right screen (branch page-keeps)",
-      "stage": "building",
-      "then": "two reviews in a real browser, the orchestrator's look at the screens, CI, merge"
+      "order": "measuring tools that check the right things (branch scorer-checks): wrong pads and frets, a constant offset, a metronome's score beside each score",
+      "stage": "built; in review",
+      "then": "merge only after the fair test's verdict is read, since its scorer is fixed until then"
     }
   ],
   "next": [
@@ -300,7 +303,10 @@
     "keep-earlier: replaced/ is never pruned (a GPU chart differs every time, so each re-chart leaves about 20 MB there); an edited file in '<name> (stems)' is still overwritten; a cancelled 'Chart it differently' can leave its pictures under the first chart's Look; Look and Listen stay away after a put-back until the song is charted again.",
     "shuffle-swing: no real shuffle has been charted and listened to (the owner's song, before a release); assemble._offset passes no rules, so the doubled-grid bass is measured with the default triplet slots (about neutral on made-up parts); a pure shuffle 50 ms or more late at 167 BPM or faster can keep the wrong sign; light swing and swung 16ths have no slot.",
     "allin1-memory: the install still leaves allin1 out under 11 GB of WSL memory, though by the new line 8 GiB fits about 14 minutes; the parent's memory line is fitted to 9:43 only; allin1's memory on CUDA not measured again.",
-    "Separation: at 3 threads one song's stems no longer matched those cached under the same key before the dev machine restarted; the thread count and the processor are not in the cache key."
+    "Separation: at 3 threads one song's stems no longer matched those cached under the same key before the dev machine restarted; the thread count and the processor are not in the cache key.",
+    "page-keeps: Look in a 'Your songs' row leaves a form that is open, as decided before (P-F2): ask first when something was typed in it. An install answered while another song's screen is open is said nowhere. Not tried: a drag from a real Windows File Explorer, a screen reader, a PC that really slept.",
+    "install-downloads: the guitar engine's archive cannot go on from where it stopped (its host sends no ranges); the files with one source have no copy elsewhere, which is the owner's decision; the canary's cu132 leg, GitHub's scheduler and a real opened issue have not been seen working.",
+    "front-page: the package's licence expression (MIT AND CC-BY-NC-SA-4.0, for the drums module) waits for the owner's word: commit 7103709, reverted on main. For a release, 'Next' in docs/CHANGES.md is renamed to the version, or build.sh stops; start ci by hand on a release commit that took the docs-only path."
   ],
   "open_questions": "DESIGN 9. Answered: Q1 (Guitar, Expert), Q18 and Q19 (applied), Q30 (the work folder goes to the per-user cache). Check the others' status there before relying on them.",
   "how_work_is_run": "docs/PIPELINE.md. Sources: anthropic.com/engineering/multi-agent-research-system, /building-effective-agents, /effective-context-engineering-for-ai-agents, /effective-harnesses-for-long-running-agents, /harness-design-long-running-apps, /demystifying-evals-for-ai-agents; claude.com/blog/multi-agent-coordination-patterns; code.claude.com/docs/en/best-practices, /prompt-caching, /sub-agents, /settings",

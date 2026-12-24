@@ -13,7 +13,8 @@ newest entry at the top of the release's guide as "What's new", and refuses to b
 - Chart a song again and your earlier chart is kept, with every change you made to it by hand.
 - Shuffled songs keep their swing: notes land where the band plays them, not on straight lines.
 - Finding a song's sections takes less than half the memory, so long songs fit on a 16 GB PC.
-- The page shows what is new when a newer version is out.
+- The page keeps the song you are looking at open while others finish, and takes songs dropped anywhere on it.
+- An install whose connection keeps dropping goes on where it stopped, and says so when a file is gone for good.
 
 ## 0.5.1
 

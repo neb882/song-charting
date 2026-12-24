@@ -87,6 +87,9 @@ ones then, but the CI runs they link still name the old ones.
 | `keep-earlier.md` | After v0.5.1: charting a song again never destroys the chart that was there (report.json's `files`, replaced/, the put-back after a cancel, a crash or a killed songcharter); two reviews and their fixes |
 | `shuffle-swing.md` | After v0.5.1: a shuffle's offset is read at the 1/12-note level, so its swung 8ths keep their triplet slots; a light swing and straight parts left as they were; the review's fixes |
 | `allin1-memory.md` | After v0.5.1: the allin1 runner's own beat decoder (the library's result to the last bit, 40 to 46 % of the memory), the stems scaled in place; the review's fixes |
+| `install-downloads.md` | After v0.5.1: the install's own downloads go on after a cut line, try a second host and say when a file is gone for good; the weekly install canary; the review's fixes |
+| `page-keeps.md` | After v0.5.1: the page keeps the song, form or text a person is at while others finish, takes any drop, and follows a lost chart again; two reviews in a real browser and their fixes |
+| `front-page.md` | After v0.5.1: the README, CHANGES.md and the update box's "What's new", a release archive of 95 files, CI in 14 to 18 minutes and about one for docs alone; the review's fixes |
 | `M8-video-review2.md` | The owner's second video review (pm2's v0.4.0 GPU chart): its claims checked; solos' remainder, HOPO chords and the GPU intro's taps measured |
 | `M8-video-review3.md` | The owner's third video review (his full v0.4.0 GPU chart of sooth): solos merged, the tail's tempo and the outro trim measured (none clears) |
 | `M8-compare-autochart-eu.md` | AutoChart.eu against songcharter on take_me_out (the owner's MP3), and a half-beat grid slip on that master |
