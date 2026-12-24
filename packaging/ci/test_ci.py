@@ -457,7 +457,9 @@ class Repo:
 
 FILES = {"code": "songcharter/cli.py", "design": "docs/DESIGN.md", "report": "docs/reports/M9-made-up.md",
          "guide": "docs/guide/windows-wsl.md", "changes": "docs/CHANGES.md", "readme": "README.md",
-         "umlaut": "docs/größe und mehr.md"}
+         "umlaut": "docs/größe und mehr.md",
+         "workflow": ".github/workflows/ci.yml", "test": "tests/test_cli.py", "measure": "eval/stress.py",
+         "hook": "packaging/ci/linux.d/30-made-up.sh", "scan": "tools/scan-chart/scan.cjs"}
 
 
 @pytest.fixture
@@ -482,7 +484,7 @@ def test_a_push_of_docs_after_a_green_commit_takes_the_short_path(made_up):
     assert scope(green, made_up.git("rev-parse", "HEAD"))[0]   # passed on another branch: still a docs push here
 
 
-@pytest.mark.parametrize("name", ["code", "guide", "changes", "readme"])
+@pytest.mark.parametrize("name", ["code", "guide", "changes", "readme", "workflow", "test", "hook", "scan", "measure"])
 def test_a_file_that_is_no_doc_runs_everything(made_up, name):
     green = made_up.commit(code="1", design="1", guide="1", changes="1", readme="1")
     made_up.commit(design="2", **{name: "2"})
@@ -567,14 +569,16 @@ def test_only_passed_runs_of_the_commit_itself_count(monkeypatch):
 
 def test_no_test_hook_or_build_reads_what_counts_as_docs():
     """A docs-only push runs no test, so nothing that CI runs may read such a file: the paths written as code are found
-    in the tests, the hooks, the release build and the program (a mention in a comment is not quoted)."""
+    in the tests, the hooks, the release build, the program and eval/, which the tests import (a mention in a comment is
+    not quoted, and "docs/x.md's ..." is prose)."""
     root, read = HERE.parents[1], {}
-    for folder, pattern in (("tests", "*.py"), ("packaging", "*.py"), ("packaging", "*.sh"), ("songcharter", "*.py")):
+    for folder, pattern in (("tests", "*.py"), ("packaging", "*.py"), ("packaging", "*.sh"), ("songcharter", "*.py"),
+                            ("eval", "*.py")):
         for path in (root / folder).rglob(pattern):
             if path in (Path(__file__).resolve(), HERE / "scope.py"):   # the rule itself, and its tests
                 continue
             text = path.read_text(encoding="utf-8")
-            found = re.findall(r"""(?:["']|HEAD:)(docs/[\w./-]+)\b""", text)
+            found = re.findall(r"""(?:["']|HEAD:)(docs/[\w./-]++)(?!'s )""", text)
             for chain in re.findall(r"""["']docs["']((?:\s*/\s*["'][^"']+["'])+)""", text):
                 found.append("/".join(["docs", *re.findall(r"""["']([^"']+)["']""", chain)]))
             for name in found:
@@ -597,9 +601,36 @@ def test_ci_yml_leaves_out_only_what_scope_py_allows():
     for step in steps[2:]:
         name = step.split("\n", 1)[0].split(": ", 1)[1]
         conditions[name] = re.findall(r"^        if: (.*)$", step, re.M)
+    assert conditions.pop("Check the repository holds no audio") == []   # no condition: on the short path too
     assert conditions.pop("Suite") == conditions.pop("Test the CI tools") == [f"matrix.part == 'suite' && {full}"]
     assert conditions.pop("Hooks") == [f"matrix.part == 'hooks' && {full}"]
     assert conditions.pop("Check the artifacts hold no audio") == [
         "always() && matrix.part == 'hooks' && env.CI_ART != ''"]
     assert conditions.pop("Upload the artifacts") == ["always() && steps.no_audio.outcome == 'success'"]
     assert len(conditions) == 6 and all(c == [full] for c in conditions.values()), conditions
+
+
+@need_bash
+@pytest.mark.parametrize("name, data", [("docs/reports/take.ogg", b"made up"), ("tests/data/clip.ogg", b"made up"),
+                                        ("docs/reports/take.bin", HEADERS["id3"]), ("eval/clip.json", HEADERS["wav"])])
+def test_ci_yml_fails_on_audio_committed_anywhere(made_up, tmp_path, name, data):
+    """ci.yml's own step, run as it is written, in a repository that holds `name`: outside the release's folders."""
+    text = (HERE.parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    step = text.split("      - name: Check the repository holds no audio\n")[1].split("\n\n")[0]
+    script = step.removeprefix("        run: |\n")
+    assert script != step and "continue-on-error" not in step
+    tool = made_up.folder / "packaging" / "ci" / "check_no_audio.py"
+    tool.parent.mkdir(parents=True)
+    shutil.copy(HERE / tool.name, tool)
+
+    def check():
+        return run([BASH, "-eo", "pipefail", "-c", script], cwd=made_up.folder,
+                   env={**os.environ, "RUNNER_TEMP": str(tmp_path)})
+    made_up.commit(code="1", design="1")
+    code, out = check()
+    assert code == 0 and "3 archive members, no audio" in out, out
+    (made_up.folder / name).parent.mkdir(parents=True, exist_ok=True)
+    (made_up.folder / name).write_bytes(data)
+    made_up.commit()
+    code, out = check()
+    assert code == 1 and "FAIL, 1 found" in out and f"repository.tar!{name}: " in out, out

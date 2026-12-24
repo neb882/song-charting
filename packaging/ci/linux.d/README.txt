@@ -8,7 +8,7 @@ How they run
   `bash -euo pipefail <hook>`, from the repository's root, with stdin from /dev/null.
 - The suite runs beside them, in a job of its own (`linux (suite)`), with the same Python. So a hook does not run the
   suite's tests again: only those that the suite skips and the hook makes possible (10's real allin1, 30's LnkParse3).
-- A push that changes only docs runs neither (scope.py, below).
+- A push that changes only docs runs neither (scope.py, below). Every push has the whole commit checked for audio.
 - Each hook gets a header and its time in the log. The first hook that exits non-zero fails the job, and the hooks
   after it do not run.
 - Only README.txt and *.sh files belong here: anything else (another extension such as .bash, no extension, a hidden

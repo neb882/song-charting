@@ -4,7 +4,8 @@
 # every branch on 2026-11-09, at the owner's approval.
 #
 # A push that changes only docs skips the Linux jobs' steps and ends green (the steps with `steps.scope.outputs.short`;
-# packaging/ci/scope.py has the rule, and runs everything whenever it is in doubt). To run all of it on such a commit,
+# packaging/ci/scope.py has the rule, and runs everything whenever it is in doubt). The check that no commit holds audio
+# runs on every push. To run all of it on such a commit,
 # start this workflow by hand (workflow_dispatch).
 name: ci
 
@@ -49,6 +50,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 packaging/ci/scope.py
+
+      # The whole commit, on the short path too: the release's own check (build.sh) sees only what a release holds.
+      - name: Check the repository holds no audio
+        run: |
+          git archive --format=tar -o "$RUNNER_TEMP/repository.tar" HEAD
+          python3 packaging/ci/check_no_audio.py "$RUNNER_TEMP/repository.tar"
 
       - name: Prepare the CI folders
         if: steps.scope.outputs.short != 'yes'
