@@ -2359,15 +2359,18 @@ later than Expert.
     `<home>/replaced`) [code: `assemble.as_built`, `_swap`; tests/test_keep_earlier.py]: nothing a person put or
     changed in a chart's folder is destroyed by charting the song again, by a cancel, or by a later good chart.
     report.json's `files` has the SHA-256 of every other file of the folder as built, and `as_built` compares: True
-    (every file there and unchanged, nothing else but dotfiles, `Thumbs.db` and `desktop.ini`), False (one changed,
-    added or removed) or None (no record: an older version's chart). The new build replaces the earlier folder in
-    place only when that is True and the notes.chart is the same; else the whole folder moves to
-    `DIR/<yyyyMMdd-HHmmss>/<its name>` when the new build takes its place, never before. So a new cover, an edited
-    song.ini and another song.ogg are kept as edited notes are, and an older version's chart is moved, not
-    overwritten. It is two renames; when DIR is on another file system, the old folder is copied there first and
-    deleted last. A swap that fails leaves the old chart where it was, and the chart stops with an error (exit 2).
-    The next good build clears a `.failed` one only when `as_built` is True. An edit of report.json itself is not
-    seen. Nothing prunes `replaced/`. Without the option, a folder with files of the person's own is refused as above.
+    (every file there and unchanged, nothing else but `Thumbs.db` and `desktop.ini`; a dotfile counts, as it can be a
+    hidden note or an editor's swap file), False (one changed, added or removed) or None (no record: an older version's
+    chart). The new build replaces the earlier folder in place only when that is True and every file of it is the same
+    as the new build's (the audio is byte-identical too, `audio.py`); else, as with a cover given for the earlier chart
+    alone, the whole folder moves to `DIR/<yyyyMMdd-HHmmss>/<its name>` when the new build takes its place, never
+    before. So a new cover, an edited song.ini and another song.ogg are kept as edited notes are, and an older version's
+    chart is moved, not overwritten. It is two renames; when DIR is on another file system, the old folder is copied
+    there first and deleted last, once the copy is the same: what was saved after its file was copied is copied again. A
+    swap that fails leaves the old chart where it was, and the chart stops with an error (exit 2). The next good build
+    deletes a `.failed` one only when `as_built` is True; None moves it to DIR too, so the list does not show an older
+    version's failed chart for ever, and False leaves it where it is. An edit of report.json itself is not seen. Nothing
+    prunes `replaced/`. Without the option, a folder with files of the person's own is refused as above.
   - song.ini needs album, genre and year (charter defaults to "songcharter"); the config's numbers must be JSON
     numbers.
   - **The end of the audio.** `noteAfterAudio` is our own rule, not scan-chart's. scan-chart 8.0.3 measures no audio:
@@ -3304,12 +3307,15 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     and the refusal is cleared when a later open is asked.
   - **The chart it replaced** [tests/test_keep_earlier.py]: when a song charted again took the place of a chart with
     other notes, or one somebody changed a file of, that chart is in `replaced/` (§2.13), and the Done screen says
-    "Your earlier chart of this song was kept." with **Open** (`POST /api/open {"what": "earlier"}`). The options say
-    beforehand when files in the folder it would replace were changed (the upload's answer, `edited`; nothing for an
-    older version's chart, where that is not known). A cancel or a crash after the swap (the preview runs after it)
-    puts the earlier chart back (`Jobs._put_back`), and the new one, when somebody changed it meanwhile, goes into
-    `replaced/` instead of being deleted; if songcharter itself is killed at that moment, the
-    earlier chart stays in `replaced/`.
+    "Your earlier chart of this song was kept." with **Open** (`POST /api/open {"what": "earlier"}`); a chart that
+    failed its check replaces only an earlier failed one, and the line says that. The options say beforehand when files
+    in the folder it would replace were changed (the upload's answer, `edited`; nothing for an older version's chart,
+    where that is not known). A cancel or a crash after the swap (the preview runs after it) puts the earlier chart back
+    (`jobs.put_back`). The new one is deleted after a cancel, but goes into `replaced/` when somebody changed it
+    meanwhile, or when it had passed its check and the chart then crashed (killed for memory in the preview, say), which
+    the error's text says. If songcharter itself is killed at that moment, its next start does the same as a cancel
+    (`stop_orphan`, by chart.pid's `earlier`). The song's work folder then holds the preview of the chart that went, so
+    that preview is deleted and Look is not offered until the song is charted again.
   - **Flags to pictures and sound:** the results carry each flag's part, start and page (`flag_at`: the start read
     from the flag's own text, `preview.Flag`'s "m:ss.s"; the page `floor(start / 60) + 1`, 60 s being
     `preview.render_pages`' default page, which the pipeline uses, kept among the pages there are, so a flag on a
@@ -3392,11 +3398,12 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     install one song never starts a 10 GB chart under a game. A server killed outright (SIGKILL, a crash) cannot
     clean up, and its chart, in a session of its own, ran on under init, so Carry on started a second chart on the
     same work folder (a second advisor's finding 7). `<home>/state/chart.pid` names the running chart (its pid,
-    which is its process group's, and its start time from /proc) and its server (pid and start time) from its start
-    to its end, and the next start, once its port is bound, stops that group only while its leader is the process
-    named (a pid used again is never touched) and its server is gone: a start that missed a live songcharter (slow
-    to answer its hello, or on another --port) and cannot bind never touches that one's chart (the re-review's R1). A parent-death signal (PR_SET_PDEATHSIG) was not used: it follows the thread that started the
-    child, and charts start from request and queue threads that end at once.
+    which is its process group's, and its start time from /proc), its server (pid and start time) and, once the build
+    has replaced a chart, where that one went, from its start to its end, and the next start, once its port is bound,
+    stops that group only while its leader is the process named (a pid used again is never touched) and its server is
+    gone: a start that missed a live songcharter (slow to answer its hello, or on another --port) and cannot bind never
+    touches that one's chart (the re-review's R1). A parent-death signal (PR_SET_PDEATHSIG) was not used: it follows the
+    thread that started the child, and charts start from request and queue threads that end at once.
   - **Cancel** ends the charting song only, and the next starts; **Pause after this song** lets it finish and starts
     none; a waiting song has **Remove**; no reordering. **Two songs in a row that do not finish** (exit 2 or 3,
     killed, or one whose file is gone) pause the list, as exit 2 is often the machine; a failed check is a finished

@@ -35,7 +35,7 @@ songcharter chart song.mp3 --out "Songs/Artist - Title"
 
 - **Charting a song again** replaces the chart in the output folder, your edits of its notes or song.ini included.
   A folder with files or pictures of your own in it is refused. `--keep-earlier DIR` moves the earlier folder into
-  DIR instead, unless nobody touched its files and the notes come out the same.
+  DIR instead, unless nobody touched its files and the new chart comes out the same.
 - **Expert only by default:** `--levels all` writes every difficulty.
 - **Guitar takes:** 4 on a CUDA GPU and 1 on the CPU; `--takes N` overrides.
 - **A take that fails on the GPU** is run again on the CPU, once per chart, and the page says so;
@@ -67,7 +67,7 @@ songcharter chart song.mp3 --out "Songs/Artist - Title"
 - **The page:** `songcharter ui` opens a local page in the browser: drop a song, keep or change the options (paste
   the lyrics and choose the pictures, if you want them), watch each stage and cancel. Then look at the preview, install the song
   into Clone Hero's Songs folder or save it as a zip. Chart a song again and the earlier chart is kept, whole, in
-  `~/.local/share/songcharter/replaced/`, unless nobody touched its files and the notes come out the same.
+  `~/.local/share/songcharter/replaced/`, unless nobody touched its files and the new chart comes out the same.
   `songcharter chart --events` writes the same progress as JSON
   lines for other programs.
 - **Updates:** the page says when a newer version is out, with its install line and a Copy button: paste it in
