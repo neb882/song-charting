@@ -131,7 +131,8 @@
         "install-downloads: the install's downloads outlast a cut line and a lost host; docs/reports/install-downloads.md",
         "page-keeps: the page keeps what a person is at, and takes any drop; docs/reports/page-keeps.md",
         "front-page: the README, CHANGES.md and what is new in the update box, a smaller release, a shorter CI; docs/reports/front-page.md",
-        "install-repair: an install closed or damaged is whole after the next paste, one at a time, with a log; docs/reports/install-repair.md"
+        "install-repair: an install closed or damaged is whole after the next paste, one at a time, with a log; docs/reports/install-repair.md",
+        "queue: the night's list outlives a bad file, a killed chart and a second start, and a song that did not finish has Try again; docs/reports/queue.md"
       ],
       "golden": "v0.5.1 against 729beaf, and against shuffle-swing with allin1-memory (sections rerun on both sides): the six references' notes.chart byte-identical"
     }
@@ -157,9 +158,9 @@
       "then": "the verdict, read once when both have charted all 24, goes to the owner: which parts come from the new engine"
     },
     {
-      "order": "the queue survives a bad file, a killed chart and a second start (branch queue), then Install puts the song where the game looks (branch clone-hero, on top of it)",
-      "stage": "being built, one after the other, since 2026-12-24",
-      "then": "the orchestrator reads both diffs and looks at the screens; clone-hero changes report.json's paths, so a golden diff before its merge"
+      "order": "Install puts the song where the game looks (branch clone-hero, on top of the merged queue)",
+      "stage": "being built since 2026-12-24",
+      "then": "the orchestrator reads the diff and looks at the screens; it changes report.json's paths, so a golden diff before its merge"
     },
     {
       "order": "measuring tools that check the right things (branch scorer-checks): wrong pads and frets, a constant offset, a metronome's score beside each score",
@@ -308,7 +309,8 @@
     "page-keeps: Look in a 'Your songs' row leaves a form that is open, as decided before (P-F2): ask first when something was typed in it. An install answered while another song's screen is open is said nowhere. Not tried: a drag from a real Windows File Explorer, a screen reader, a PC that really slept.",
     "install-downloads: the guitar engine's archive cannot go on from where it stopped (its host sends no ranges); the files with one source have no copy elsewhere, which is the owner's decision; the canary's cu132 leg, GitHub's scheduler and a real opened issue have not been seen working.",
     "front-page: the package's licence expression (MIT AND CC-BY-NC-SA-4.0, for the drums module) waits for the owner's word: commit 7103709, reverted on main. For a release, 'Next' in docs/CHANGES.md is renamed to the version, or build.sh stops; start ci by hand on a release commit that took the docs-only path.",
-    "install-repair: an update that changes one small package is asked for the lane's full free space (about 13 GB on a graphics card's lane): credit the packages that stay. A RECORD cut exactly between two rows reads as whole. Uninstall does not ask for the installer's lock. Not tried on WSL: a window closed by hand, a GPU lane."
+    "install-repair: an update that changes one small package is asked for the lane's full free space (about 13 GB on a graphics card's lane): credit the packages that stay. A RECORD cut exactly between two rows reads as whole. Uninstall does not ask for the installer's lock. Not tried on WSL: a window closed by hand, a GPU lane.",
+    "queue: an upload that meets a failing or read-only disk still says \"internal error\" (a full disk is in plain words). ffmpeg calls some damaged full-size files a PC error, so such a file is taken at the drop and counts towards the pause: telling them apart needs a second read. An engine left by an older version whose chart died is not stopped (no job id in its environment). While an old chart is being stopped at a start, an open tab waits up to about 5 s for its list. Not tried on Windows: the console's own pause, a really full C: under WSL, the shortcut's double click."
   ],
   "open_questions": "DESIGN 9. Answered: Q1 (Guitar, Expert), Q18 and Q19 (applied), Q30 (the work folder goes to the per-user cache). Check the others' status there before relying on them.",
   "how_work_is_run": "docs/PIPELINE.md. Sources: anthropic.com/engineering/multi-agent-research-system, /building-effective-agents, /effective-context-engineering-for-ai-agents, /effective-harnesses-for-long-running-agents, /harness-design-long-running-apps, /demystifying-evals-for-ai-agents; claude.com/blog/multi-agent-coordination-patterns; code.claude.com/docs/en/best-practices, /prompt-caching, /sub-agents, /settings",
