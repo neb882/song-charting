@@ -3485,7 +3485,9 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     touches that one's chart (the re-review's R1). A chart
     killed before its engine leaves a group without its leader, which that start check missed: it is stopped too, when
     a member is in the session the chart led and has the chart's job id in its environment (`SONGCHARTER_JOB`), so a
-    number given out again is never signalled. A parent-death signal (PR_SET_PDEATHSIG) was not used: it follows the
+    number given out again is never signalled. A tab left open can ask for Carry on as soon as the port answers, while
+    that chart takes up to 5 s to die: every request that touches the list waits until it is gone (`Queue.held`), or a
+    second chart of the song would start beside it. A parent-death signal (PR_SET_PDEATHSIG) was not used: it follows the
     thread that started the child, and charts start from request and queue threads that end at once.
   - **Cancel** ends the charting song only, and the next starts; **Pause after this song** lets it finish and starts
     none; a waiting song has **Remove**; no reordering. **Two songs in a row that do not finish** (exit 2 or 3,
@@ -3523,15 +3525,20 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     another song charts, it waits in its place. A pasted song text is deleted once its chart has read it, so a song
     that had one asks for it again, or goes on without. "Try again on the CPU" is offered only when the closing event
     says the graphics card failed (`kind: "gpu"`), never after a kill for memory, which the CPU would meet too. With
-    the song file gone (7 days, or deleted), the page asks for it and fills the form with the old options. A chart that
+    the song file gone (7 days, or deleted), the page asks for it and charts it with the old options; while the
+    form for another song is open, or its upload runs, that stays, and the row says to chart it first. A chart that
     failed its check has no Try again: the same song and options make the same chart.
   - **A song file that cannot be read** [here, ffmpeg 6.1.1, made-up files; code, tests] is refused at the drop, in
     plain words ("... it may be damaged or copy-protected. Try another copy of it."): the server decodes the first 10 s
     and measures the sound that comes out. An exit code does not tell: ffmpeg ends 0 on a FLAC whose sound is noise,
-    with nothing decoded. MP3, FLAC, OGG and M4A files with a few damaged spots still gave 5 s or more of the 10, and
+    with nothing decoded, and ffmpeg 9 (the one a PC without its own gets) ends 69 on an M4A whose first 8 s are gone and
+    whose rest plays. MP3, FLAC, OGG and M4A files with a few damaged spots still gave 5 s or more of the 10, and
     pass. A file damaged further in fails in the decode stage, whose errors carry `kind: "song"`; that song does not
-    count towards the pause, so two bad files no longer stop the three good ones behind them for the night. A disk
-    error in that stage keeps its own kind, and counts.
+    count towards the pause, so two bad files no longer stop the three good ones behind them for the night. What
+    ffmpeg says of the PC itself (a disk error, no memory left, no permission, too many open files:
+    `audio.pc_failed`) is not the song's: the drop takes the file, and in the decode stage it keeps its own kind, and
+    counts. Some files with a damaged header read as "no memory left" too (8 of about 1,200 made for it, ffmpeg 9): they are
+    taken at the drop and fail in the chart.
   - **A disk that fails, and a bug** [code, tests]: a song that cannot start because the disk is full (507) or cannot be
     written (500) says so in plain words, with what to do, instead of "internal error". A bug while the next song starts
     pauses the list with "songcharter had a problem starting the next song", so Carry on is there to press; before, the

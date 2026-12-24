@@ -1662,6 +1662,9 @@ async function retry(e, r, o) {
       endAgain();
       await refreshQueue();
       if (a.data.job) attach(true);
+    } else if (a.status === 400 && a.data.drop && (adding() || state.up)) {   // what he is adding stays
+      text(msg, `songcharter no longer has the song file of ${a.data.name || r.name} and will ask you for it. First ` +
+        `chart the song you are adding, then press ${r.buttons[0].textContent} on this one.`);
     } else if (a.status === 400 && a.data.drop) {
       text(msg, a.data.error);
       askForFile(e.id, { name: a.data.name || r.name, lyrics: o.lyrics,

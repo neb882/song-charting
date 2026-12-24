@@ -1150,6 +1150,45 @@ def test_try_again_in_the_list(page):
     assert [e["state"] for e in page.app.queue.snapshot()["entries"]] == ["ready"] * 3
 
 
+def test_try_again_without_its_file_leaves_the_form_he_is_filling(page, monkeypatch):
+    """Try again on a song whose file has gone, while the form for another is open: the form stays, with the title he
+    typed, and the row says what to do first. So does an upload under way: its song is not taken for the one that has
+    gone. Once that song is in the list, Try again asks for the file. (Before, the drop screen took the form's place,
+    and nothing brought it back.)"""
+    b = page.open()
+    page.end("Glass Harbour", "stop")
+    page.chart("Glass Harbour")
+    page.ended("Glass Harbour", "not_finished")
+    shutil.rmtree(S.uploads_folder(page.home) / page.app.queue._find(page.entry("Glass Harbour")["id"])["upload"]["id"])
+    b.wait("document.getElementById('done-title').innerText === 'It did not finish'")
+    go, real = threading.Event(), S.Handler._upload
+    monkeypatch.setattr(S.Handler, "_upload", lambda self: (go.wait(30), real(self))[1])
+    b.drag([page.song("Moth Parade")])
+    b.wait("state.up")
+    said = "[...document.querySelectorAll('#queue-list .queue-msg')].map((x) => x.innerText).join('')"
+    page.press("Glass Harbour", "Try again")
+    b.wait(f"{said}.includes('will ask you for it')")
+    go.set()
+    b.wait("adding() && !state.up")
+    b.js("document.querySelector('#options').elements.title.value = ''")
+    b.click("#options input[name=title]")
+    b.type("My Typed Title")
+    b.js("document.querySelectorAll('#queue-list .queue-msg').forEach((x) => { x.innerText = ''; })")
+    page.press("Glass Harbour", "Try again")
+    b.wait(f"{said}.includes('will ask you for it')")
+    assert b.js(said) == ("songcharter no longer has the song file of The Placeholders - Glass Harbour.wav and will ask "
+                          "you for it. First chart the song you are adding, then press Try again on this one.")
+    assert b.js(SCREENS) == ["options-screen"] and b.js("adding()") and b.js("state.again === null")
+    assert b.js("document.querySelector('#options').elements.title.value") == "My Typed Title"
+    b.click("#chart-top")
+    page.charting()
+    assert page.app.jobs.current.options.metadata["title"] == "My Typed Title"
+    b.js("document.getElementById('queue-earlier').open = true")   # a new evening: its row is folded with the last one's
+    page.press("Glass Harbour", "Try again")
+    b.wait("!document.getElementById('again-drop').hidden")
+    assert b.js(SCREENS) == ["drop-screen"]
+
+
 def test_the_keyboard_reaches_the_file_choosers(page):
     """The drop zone is no stop of its own: Tab goes to the file input itself, named by its button, which shows the
     focus; every chooser is one; and the page has one live region."""
