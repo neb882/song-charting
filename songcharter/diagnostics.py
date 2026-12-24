@@ -4,7 +4,9 @@
 
 **What it holds** ($SONGCHARTER_HOME's files under their own names):
   * doctor.json (the install's), runtime/runtime.json and ui.json;
-  * logs/: the newest LOGS (10) of logs/*.log;
+  * logs/: the newest LOGS (10) of logs/*.log; an install's (install-<time>.log, what install.sh recorded of the
+    terminal: the only word of an install that failed) as the screen showed it at the end (`screen`: no control
+    characters, no redrawn progress bar), from its last SCREEN_BYTES;
   * doctor-now.json: a fresh device.report(full=False) (its error, when it fails);
   * clonehero.json: the Songs folder as the page sees it (clonehero.describe: folder, windows_path, source,
     under_onedrive) and doctor.json's wsl.documents (the registry's raw value, its expansion and the Linux path), so a
@@ -62,6 +64,7 @@ from . import __version__, cache, clonehero
 LOGS = 10                      # the newest logs
 WORK_FOLDERS = 5               # the newest work folders
 MAX_BYTES = 5 * 10 ** 6        # 5 MB (10^6 bytes, the project's unit): a file over this stays out
+SCREEN_BYTES = 10 ** 7         # of an install's log at most: uv redraws its progress bars many times a second
 HEAD = 512
 # packaging/ci/check_no_audio.py's AUDIO_EXTENSIONS and magic_reason (tests/test_diagnostics.py checks they agree)
 AUDIO_EXTENSIONS = {".wav", ".mp3", ".ogg", ".flac", ".m4a", ".opus", ".aac", ".wma", ".aif", ".aiff"}
@@ -116,6 +119,81 @@ def scrub(text: str, home: re.Pattern | None) -> str:
     return home.sub("~", text) if home is not None else text
 
 
+_CONTROL = re.compile(r"(\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][ -~]|\x1b.|[\x00-\x1f\x7f])",
+                      re.DOTALL)
+
+
+def screen(text: str, width: int | None = None) -> str:
+    """What a terminal `width` columns wide shows once it got `text`: the lines without control characters, a line or a
+    block of progress bars that was drawn over and over once, as it was last. uv pads its bars to the width and counts
+    on the terminal to go on in the next row; a line that only wraps so is one line here. Of the control sequences, the
+    cursor's moves and the erasing of a line or of all below count; colours, titles and the rest are dropped."""
+    rows, wrapped, row, col = [""], [False], 0, 0   # wrapped: this row goes on with the one before
+
+    def down(n: int) -> None:
+        nonlocal row
+        row += n
+        while len(rows) <= row:
+            rows.append("")
+            wrapped.append(False)
+
+    for i, part in enumerate(_CONTROL.split(text)):
+        if not i % 2:   # text, written over what is there
+            while part:
+                if width and col >= width:
+                    down(1)
+                    wrapped[row], col = True, 0
+                now, part = (part[:width - col], part[width - col:]) if width else (part, "")
+                line = rows[row].ljust(col)
+                rows[row] = line[:col] + now + line[col + len(now):]
+                col += len(now)
+        elif part == "\n":
+            down(1)
+            wrapped[row], col = False, 0
+        elif part == "\r":
+            col = 0
+        elif part == "\b":
+            col = max(0, col - 1)
+        elif part == "\t":
+            rows[row] = rows[row].ljust(col := col + 8 - col % 8)
+        elif part.startswith("\x1b["):
+            digits = part[2:-1]
+            n = min(int(digits), 1000) if digits.isdecimal() else None
+            if part[-1] in "AF":
+                row, col = max(0, row - (n or 1)), 0 if part[-1] == "F" else col
+            elif part[-1] in "BE":
+                down(n or 1)
+                col = 0 if part[-1] == "E" else col
+            elif part[-1] == "G":
+                col = (n or 1) - 1
+            elif part[-1] in "KJ":
+                rows[row] = "" if n == 2 else rows[row][:col] if not n else " " * col + rows[row][col:]
+                if not rows[row]:
+                    wrapped[row] = False
+                if part[-1] == "J" and n in (None, 0, 2):
+                    del rows[row + 1:], wrapped[row + 1:]
+    lines: list[str] = []
+    for line, goes_on in zip(rows, wrapped, strict=True):
+        if goes_on:
+            lines[-1] = lines[-1].ljust(-(-len(lines[-1]) // width) * width) + line
+        else:
+            lines.append(line)
+    return "\n".join(line.rstrip() for line in lines)
+
+
+def console_log(path: Path) -> bytes:
+    """An install's log as `screen` shows its last SCREEN_BYTES, at the width `script` wrote in its first line."""
+    with open(path, "rb") as f:
+        width = re.search(rb' COLUMNS="(\d+)"', f.readline(4096))
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - SCREEN_BYTES))
+        data = f.read()
+    text = screen(data.decode("utf-8", "replace"), min(int(width[1]), 1000) or None if width else None)
+    if size > SCREEN_BYTES:
+        text = f"(the first {size - SCREEN_BYTES} bytes are left out)\n{text}"
+    return text.encode("utf-8")
+
+
 def magic_reason(head: bytes) -> str | None:
     """Why bytes starting with `head` are audio, or None (check_no_audio.py's test)."""
     for magic, what in MAGIC.items():
@@ -167,17 +245,19 @@ class Bundle:
 
     def file(self, arcname: str, path: Path) -> bool:
         """`path` into the zip as `arcname`, without the user's name, when it exists and passes (judged on what is
-        written; a file over MAX_BYTES on disk is not read); whether it went in."""
+        written; a file over MAX_BYTES on disk is not read, but for an install's log, whose size is its progress
+        bars': console_log); whether it went in."""
+        console = path.name.startswith("install-") and path.suffix == ".log"
         try:
             size = path.stat().st_size
         except OSError as e:
             if not isinstance(e, FileNotFoundError):
                 self.left.append((str(path), f"unreadable ({e.strerror or type(e).__name__})"))
             return False
-        why = refused(path.name, None, size)
+        why = refused(path.name, None, None if console else size)
         if why is None:
             try:
-                data = self.text(path.read_bytes())
+                data = self.text(console_log(path) if console else path.read_bytes())
             except OSError as e:
                 why = f"unreadable ({e.strerror or type(e).__name__})"
             else:

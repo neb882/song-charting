@@ -282,6 +282,61 @@ def test_the_home_as_json_writes_it_and_by_its_real_path(tmp_path, monkeypatch):
     assert D.scrub(f"{real}/x", home) == "~/x"
 
 
+# ------------------------------------------------------------------------------------------------ an install's log
+
+def bars(done: int, width: int) -> str:
+    """uv's block of bars as it writes it: each line padded to the terminal's width, no line feed between them, then
+    the cursor back up over them; the next block first erases these rows, going down over them."""
+    rows = [" Preparing packages... (0/2)", *(f"\x1b[2m{name}\x1b[0m \x1b[32m{'-' * done}\x1b[0m {done} MiB/9 MiB"
+                                             for name in ("torch", "numpy"))]
+    shown = [len(D._CONTROL.sub("", r)) for r in rows]
+    return "".join(r + " " * (width - n) for r, n in zip(rows, shown, strict=True)) + (
+        "\x1b[2A\r" + "\x1b[2K\x1b[1B\r" * 2 + "\x1b[2K\x1b[2A")
+
+
+def console(width: int, home: Path, redraws: int = 3) -> str:
+    """What `script` records of an install, by hand after a real one of uv 0.13.5 at 80 and 100 columns."""
+    return (f'Script started on 2026-01-01 00:00:00+00:00 [COMMAND="bash {home}/install.sh" TERM="xterm" '
+            f'COLUMNS="{width}" LINES="30"]\n'
+            f"{'x' * (width - 10)} {home}/.local/share\r\nContinue? [Y/n] yn\b \b\r\n"
+            "\x1b[2mResolved 2 packages\x1b[0m\r\n" + "".join(bars(n % 10, width) for n in range(redraws)) +
+            "\x1b[2K\x1b[1mPrepared\x1b[0m 2 packages\r\n\x1b]0;a title\x07fetch x: 5 MB\rfetch x: 10 MB\x1b[K\r\n"
+            "songcharter: it failed\r\n")
+
+
+@pytest.mark.parametrize("width", [80, 100])
+def test_an_installs_log_goes_in_as_the_terminal_showed_it(tmp_path, monkeypatch, width):
+    """No control character, no redrawn bar, no home path, not even one the terminal broke over two rows; a log over
+    MAX_BYTES of redrawn bars goes in too (breaks: the raw bytes; the size on the disk; no wrapping, which leaves
+    bars or eats lines; a wrapped line written as two)."""
+    home = tmp_path / "users" / "madeup"
+    monkeypatch.setenv("HOME", str(home))
+    h = home / ".songcharter"
+    shown = (f"{'x' * (width - 10)} ~/.local/share\nContinue? [Y/n] y\nResolved 2 packages\nPrepared 2 packages\n"
+             "fetch x: 10 MB\nsongcharter: it failed\n")
+    write(h / "logs" / "install-20260101-000000.log", console(width, home))
+    big = write(h / "logs" / "install-20260102-000000.log", console(width, home, redraws=26_000))
+    assert D.MAX_BYTES < big.stat().st_size < D.SCREEN_BYTES
+    z = bundle(h, tmp_path / "cache", tmp_path)
+    for name in ("logs/install-20260101-000000.log", "logs/install-20260102-000000.log"):
+        text = z.read(name).decode("utf-8")
+        assert text.split("\n", 1)[1] == shown and "madeup" not in text and 'COMMAND="bash ~/install.sh"' in text
+    monkeypatch.setattr(D, "SCREEN_BYTES", 200)   # only the end of an even bigger one
+    text = D.console_log(big).decode("utf-8")
+    assert text.startswith(f"(the first {big.stat().st_size - 200} bytes are left out)\n")
+    assert text.endswith("Prepared 2 packages\nfetch x: 10 MB\nsongcharter: it failed\n")
+
+
+def test_the_screen_of_odd_input():
+    """A log cut anywhere, or a program's own control sequences, never stops the zip."""
+    text = console(20, Path("/fixture/home/madeup"))
+    for cut in range(len(text)):
+        D.screen(text[cut:], 20)
+        D.screen(text[:cut])
+    assert D.screen("a\x1b[99999999Bb\x1b[99999999Gc\x1b[2Jd").count("\n") == 1000
+    assert D.screen("one\ntwo\x1b[1Aup\x1b[J") == "oneup" and D.screen("a\tb\x1b[1Kc") == "         c"
+
+
 # ------------------------------------------------------------------------------------------------ the lyrics
 
 sys.path.insert(0, str(Path(__file__).parent))
