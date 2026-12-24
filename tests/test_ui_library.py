@@ -457,6 +457,16 @@ def test_a_chart_changed_or_deleted_in_clone_hero_says_so(library_server):
     assert marks(ctx) == {}
     status, answer = post(ctx, by_id(first, "/install"), {})
     assert status == 200 and answer["already"] is False and marks(ctx) == {first: "in"}
+    # his own version under his own name, from before the file list: the question is about the other one, and it stays
+    mine = shutil.copytree(ctx.songs / FIRST, ctx.songs / "My easy version")
+    (mine / "notes.chart").write_text("[Song]\n{\n}\n// my easy version\n", encoding="utf-8")
+    (ctx.lib.first / "notes.chart").write_text("[Song]\n{\n}\n// charted again\n", encoding="utf-8")
+    status, answer = post(ctx, by_id(first, "/install"), {})
+    assert (status, answer["folder"], answer["edited"]) == (409, str(ctx.songs / FIRST), False), answer
+    status, answer = post(ctx, by_id(first, "/install"), {"replace": True})
+    assert status == 200 and "my easy version" in (mine / "notes.chart").read_text(), answer
+    assert answer["note"] == ("another chart of this song, My easy version, stays in Clone Hero: it may have been "
+                              "changed by hand")
 
 
 def test_a_full_drive_is_called_a_full_drive(library_server, monkeypatch):
@@ -578,15 +588,16 @@ const settle = () => new Promise((ok) => setImmediate(ok));
     await press(now(), "Keep both");
   }
   installs = [[409, { exists: true, ours: true, relation: "same", edited: true }],
-    [200, { installed: "/s", already: true }]];
+    [200, { installed: "/s", already: true, note: "another chart of this song, Mine, stays in Clone Hero" }]];
   button(now(), "Install").on.click();
   await settled();
   out.edited = says(now());
   await press(now(), "Replace it");
   out.already = says(now());
-  installs = [[409, { exists: true, ours: true, relation: "same", edited: false }]];
+  installs = [[409, { exists: true, ours: true, relation: "same", edited: null }]];
   button(now(), "Install").on.click();
   await settled();
+  out.unsure = says(now());
   await press(now(), "Leave it");
   out.left = says(now());
   out.sent = asked.filter((a) => a[1].endsWith("/install")).map((a) => a[2]);
@@ -704,7 +715,7 @@ def test_the_page_lists_your_charts(tmp_path):
                                                   "the older chart?", "buttons": ["Replace it", "Leave it"]}
     assert out["install"] == {"msg": f"Installed into /s. {scan} songcharter kept the older chart.",
                               "buttons": ["Open the older chart", ""],
-                              "state": "Passed its check  · In Clone Hero"}   # the row made again keeps its message
+                              "state": "Passed its check \u00a0· In Clone Hero"}   # the row made again keeps its message
     assert out["gone0"].strip() == "Passed its check"   # break: the mark left once the library says it is gone
     q = out["questions"]
     assert q["file"]["buttons"] == ["Replace it", "Keep both", "Leave it"]
@@ -717,7 +728,12 @@ def test_the_page_lists_your_charts(tmp_path):
     assert out["edited"]["msg"].endswith("Replace the older chart? That chart was changed by hand: if you replace it, "
                                          "those changes leave the game. songcharter keeps the changed chart.")
     assert out["already"] == {"msg": "It is in Clone Hero already, in /s. If the game does not list it, open Settings > "
-                                     "General there and press Scan Songs.", "buttons": []}
+                                     "General there and press Scan Songs. (another chart of this song, Mine, stays in "
+                                     "Clone Hero)", "buttons": []}   # break: the note not shown
+    # a chart from before the record: songcharter cannot tell, and says what a replace does (break: that not said)
+    assert out["unsure"] == {"msg": "First Song is in Clone Hero already, from an earlier chart. Replace the older "
+                                    "chart? If you changed that chart by hand, your changes leave the game with it. "
+                                    "songcharter keeps the older chart.", "buttons": ["Replace it", "Leave it"]}
     assert out["left"] == {"msg": "Not installed: what is in Clone Hero stays as it is.", "buttons": []}
     ask, both = {"replace": False}, {"replace": False, "keep_both": True}
     assert out["sent"] == [ask, {"replace": True}, ask, both, ask, both, ask, both, ask,

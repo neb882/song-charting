@@ -3189,7 +3189,8 @@ def test_the_ui_pass_page(tmp_path):
     away = "Your Songs folder D:\\CH\\Songs is not there: is its drive connected? Connect it, then press Try again, or "
     assert out["missing"] == {"where": away + "give another folder.", "form": True, "again": False, "change": False,
                               "install": True}
-    assert out["missingBox"] == {"where": away + "give another folder below.", "form": False, "again": True,
+    # (break: the button hidden while the box is open, and the line still naming it)
+    assert out["missingBox"] == {"where": away + "give another folder below.", "form": False, "again": False,
                                  "change": True, "install": True, "value": "D:\\CH\\Songs"}
     assert out["inner"] == {"where": "Into D:\\CH\\Songs, the Songs folder inside the one you gave", "form": True,
                             "again": True, "change": False, "install": False}

@@ -1718,7 +1718,8 @@ async function clearList() {
 // "In Clone Hero" (GET /api/library's `clone_hero`): the chart is in the Songs folder as songcharter put it there, or
 // was changed there since. On its row in Your charts, and on its song's row here, once the library is read
 function sayMark(mark, there) {
-  const word = there === "in" ? " · In Clone Hero" : there === "changed" ? " · In Clone Hero, changed by hand" : "";
+  const word = there === "in" ? "\u00a0· In Clone Hero" :   // (a no-break space: no line starts with the dot)
+    there === "changed" ? "\u00a0· In Clone Hero, changed by hand" : "";
   text(mark, word).hidden = !word;
 }
 
@@ -2140,7 +2141,7 @@ function renderCloneHero(editing) {
   const form = $("ch-form");
   form.hidden = (known || !!ch.missing) && !editing;
   $("install").hidden = !known || editing;
-  $("ch-again").hidden = !ch.missing || editing;   // the folder he gave is not there today: Try again, or another
+  $("ch-again").hidden = !ch.missing;   // the folder he gave is not there today: Try again, or another
   $("ch-change").hidden = !(known || ch.missing) || editing;
   text($("ch-error"), "").hidden = true;
   text($("ch-still"), "").hidden = true;

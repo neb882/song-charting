@@ -953,12 +953,12 @@ def test_install_asks_the_right_question_and_the_lists_say_in_clone_hero(page, t
 
     scan = "In Clone Hero, open Settings > General and press Scan Songs."
     assert install() == (f"Installed into {glass}.\n{scan}", [])
-    marked("Glass Harbour", " · In Clone Hero")
+    marked("Glass Harbour", "\u00a0· In Clone Hero")
     assert install()[0].startswith(f"It is in Clone Hero already, in {glass}.")
     # edited in the game's folder: the lists say so, and the row asks, and still does when Moth Parade ends
     with (glass / "notes.chart").open("a") as f:
         f.write("// my own fix\r\n")
-    marked("Glass Harbour", " · In Clone Hero, changed by hand")
+    marked("Glass Harbour", "\u00a0· In Clone Hero, changed by hand")
     state, msg, buttons = press_and_read("Glass Harbour", "Install", "Glass Harbour? is in Clone Hero already")
     assert msg.endswith("That chart was changed by hand: if you replace it, those changes leave the game. songcharter "
                         "keeps the changed chart.") and buttons == ["Replace it", "Leave it"]
@@ -977,7 +977,7 @@ def test_install_asks_the_right_question_and_the_lists_say_in_clone_hero(page, t
     b.click("#install-buttons button")
     b.wait("document.getElementById('install-text').innerText.startsWith('Installed into ')")
     assert b.text("#install-buttons") == "Open the older chart"
-    marked("Glass Harbour", " · In Clone Hero")
+    marked("Glass Harbour", "\u00a0· In Clone Hero")
     [kept] = (page.home / "replaced").glob("*/*/notes.chart")
     assert "my own fix" in kept.read_text() and "my own fix" not in (glass / "notes.chart").read_text()
     # another maker's folder of that name stays, and Keep both puts ours beside it
@@ -987,7 +987,7 @@ def test_install_asks_the_right_question_and_the_lists_say_in_clone_hero(page, t
     assert "songcharter did not make it" in press_and_read("Moth Parade", "Install", "A folder named like")[1]
     assert press_and_read("Moth Parade", "Keep both", "Installed into ")[1].startswith(f"Installed into {theirs} (2).")
     assert [p.name for p in theirs.iterdir()] == ["song.ini"]
-    marked("Moth Parade", " · In Clone Hero")
+    marked("Moth Parade", "\u00a0· In Clone Hero")
     # the drive away, and back
     songs.parents[1].rename(tmp_path / "away")
     says = press_and_read("Moth Parade", "Install", "Your Songs folder")
@@ -998,6 +998,9 @@ def test_install_asks_the_right_question_and_the_lists_say_in_clone_hero(page, t
     b.wait("document.getElementById('ch-again').checkVisibility()")
     assert b.text("#ch-where").startswith(f"Your Songs folder {songs} is not there") and not b.shown("#install")
     assert b.shown("#ch-change") and not b.shown("#ch-form")
+    b.click("#ch-change")   # the box for another folder: Try again, which the line names, is still there
+    b.wait("document.getElementById('ch-form').checkVisibility()")
+    assert "press Try again" in b.text("#ch-where") and b.shown("#ch-again")
     b.click("#ch-again")
     b.wait("document.getElementById('ch-still').checkVisibility()")
     (tmp_path / "away").rename(songs.parents[1])
@@ -1009,7 +1012,7 @@ def test_install_asks_the_right_question_and_the_lists_say_in_clone_hero(page, t
     shutil.rmtree(glass)
     marked("Glass Harbour", "")
     assert install()[0].startswith(f"Installed into {glass}.")
-    marked("Glass Harbour", " · In Clone Hero")
+    marked("Glass Harbour", "\u00a0· In Clone Hero")
 
 
 def test_a_song_dropped_while_chart_it_is_sent_is_not_lost(page):
