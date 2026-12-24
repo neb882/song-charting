@@ -3,7 +3,8 @@ to touch is seen (DESIGN.md 3.6). Run from the root of a checkout (Linux or WSL)
 
     python -m eval.golden run --out DIR [--code CHECKOUT] [--rerun drums,bass,sections,guitar] [--songs id,id]
                               [--refs DIR] [--work DIR] [--stems DIR] [--threads N]
-    python -m eval.golden diff OLD NEW --expect PARTS [--out DIR]
+    python -m eval.golden diff OLD NEW --expect PARTS [--accept-drop PART=SIZE,...] [--out DIR]
+    python -m eval.golden rescore DIR [--refs DIR]
 
 **run** builds every song of the reference set with `songcharter chart` from the checkout `--code` (default: this
 one): every level (--levels all), one guitar take, no preview, on the CPU. It writes the song folders to <out>/<id>/
@@ -65,8 +66,20 @@ that does not record the kinds is only noted). So are, for the runs as a whole, 
 rerun in one run and not the other, an engine that answered from a kept folder its code no longer matches, and a
 sections backend that differs between the runs (named above the verdict). Writes report.md and report.json (default:
 beside NEW's summary): a table per song (status, onsets old -> new, F1@50 old -> new) and the F1 pooled over the
-songs per part and difficulty (2 x matched onsets over reference plus candidate onsets). Exit 0, or 1 when anything
-is UNEXPECTED, 2 when the summaries cannot be compared.
+songs per part and difficulty (2 x matched onsets over reference plus candidate onsets), each beside the metronome's
+(score.py's: a note on every 8th or 16th of the human's tempo map).
+
+  * **WORSE** is apart from UNEXPECTED: a part and difficulty whose pooled F1@50, or the pooled beat F1, fell by more
+    than 0.002, whether --expect names it or not. A part one song lost counts there as nothing matched. A fall that is
+    meant is let through with `--accept-drop guitar:expert=0.01` (a part, a part:difficulty or `beat`, and the most it
+    may fall; report.json keeps who was let through and how far). What an expected change did to the pooled F1s is
+    printed even when all is well.
+  * Notes that did not change (one hash) whose F1 moved are noted: the scorer or the alignment moved it.
+
+Exit 0, or 1 when anything is UNEXPECTED or WORSE, 2 when the summaries cannot be compared.
+
+**rescore** reads and scores the song folders of an earlier run again with this checkout's scorer, building nothing, and
+writes its scores/ and summary.json anew: for a base made with an older scorer, whose numbers diff could not compare.
 """
 from __future__ import annotations
 
@@ -95,6 +108,7 @@ FORMAT = 1                                  # summary.json's format: bump it whe
 KEPT_FORMAT = 1                             # a kept folder's layout (its KEPT marker): bump it to make them again
 PARTS = ("guitar", "bass", "drums")
 LEVELS = ("expert", "hard", "medium", "easy")
+WORSE = 0.002                               # diff: a pooled F1 that fell by more than this is WORSE
 ENGINES = ("drums", "bass", "sections", "guitar")   # what --rerun may name
 # the files each engine's output depends on, besides its inputs and settings (which its cache key holds): when they
 # differ between the commit that made a kept folder and the code a run builds, the kept output is not that code's
@@ -379,8 +393,8 @@ def _prf(d: dict) -> dict:
 
 
 def score(song: Song, folder: Path, out_json: Path, env: dict | None = None) -> dict:
-    """score.py against the song's human chart: F1@50 and F1@100 per part and difficulty both charts have, the beat
-    F1 and the audio alignment's lag."""
+    """score.py against the song's human chart: F1@50 and F1@100 per part and difficulty both charts have, the
+    metronome's beside them, the beat F1 and the audio alignment's lag."""
     p = subprocess.run([sys.executable, str(SCORE), "--ref", str(song.folder), "--cand", str(folder), "--input",
                         str(song.input), "--out", str(out_json)], capture_output=True, text=True, env=env)
     if p.returncode != 0:
@@ -389,7 +403,9 @@ def score(song: Song, folder: Path, out_json: Path, env: dict | None = None) -> 
     tracks: dict[str, dict[str, dict]] = {}
     for key, t in sorted(d["tracks"].items()):
         part, level = key.split("/")
-        tracks.setdefault(part, {})[level] = {"f1_50": _prf(t["onset_50ms"]), "f1_100": _prf(t["onset_100ms"])}
+        beside = t.get("metronome") or {}
+        tracks.setdefault(part, {})[level] = {"f1_50": _prf(t["onset_50ms"]), "f1_100": _prf(t["onset_100ms"]), **{
+            f"metronome_{ms}": _prf(beside[k]) for ms in (50, 100) if beside.get(k := f"onset_{ms}ms")}}
     beat = (d.get("tempo_map") or {}).get("beat_f1_70ms")
     return {"tracks": tracks, "beat_f1": _prf(beat) if beat else None, "lag_ms": d["alignment"]["lag_ms"],
             "warnings": d.get("warnings") or []}
@@ -595,6 +611,46 @@ def build_song(song: Song, ctx: Context, logs: Path) -> tuple[dict, dict]:
     return entry, timing
 
 
+def rescore(folder: Path, refs: Path | None = None, env: dict | None = None, scanner=scan, scorer=score,
+            say: Callable[[str], None] = print) -> dict:
+    """The run in `folder` read and scored again from its song folders by this checkout's scorer; its new summary."""
+    summary, file = load_summary(folder)
+    refs = refs or Path((summary.get("run") or {}).get("refs") or "")
+    kept = [(sid, folder / e["folder"]) for sid, e in summary["songs"].items() if e.get("folder")]
+    gone = [str(f) for sid, f in kept if not f.is_dir()] + [
+        str(refs / sid / "ref") for sid, _ in kept if summary["songs"][sid].get("has_ref")
+        and not (refs / sid / "ref").is_dir()]
+    if gone:
+        raise Refused(f"nothing was scored again: no {', no '.join(gone)}")
+    (folder / "scores").mkdir(exist_ok=True)
+    for sid, f in kept:
+        entry = summary["songs"][sid]
+        entry.update(song_entry(scanner(f, env)))
+        if entry.get("has_ref"):
+            got = scorer(Song(sid, refs / sid, sid, "", True), f, folder / "scores" / f"{sid}.score.json", env)
+            entry.update(scores=got["tracks"], beat_f1=got["beat_f1"], lag_ms=got["lag_ms"])
+        say(f"  {sid}: scored again")
+    summary["tools"] = tools()
+    summary.setdefault("run", {})["rescored"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), **checkout(ROOT)}
+    write_json(file, summary)
+    return summary
+
+
+def cmd_rescore(a: argparse.Namespace) -> int:
+    folder = Path(a.folder).resolve()
+    load_summary(folder)                    # refused before the lock file is made
+    env = {**os.environ, "SONGCHARTER_SCAN_CHART": str(scan_chart_script())}
+    with locked(folder / ".golden.lock", wait=False), heavy(f"golden rescore {folder}"):
+        summary = rescore(folder, Path(a.refs).resolve() if a.refs else None, env)
+    print(f"golden rescore: {len(summary['songs'])} songs; summary: {folder / 'summary.json'}")
+    return 0
+
+
+def tools() -> dict:
+    """What read and scored the charts."""
+    return {"scan_chart": _scan_chart_version(), "scan_notes_sha256": sha256(SCAN_NOTES), "score_sha256": sha256(SCORE)}
+
+
 def _clear_stale_runs(runs: Path) -> None:
     """Remove the run folders a killed run left (<pid>-<hex>, its process gone)."""
     for d in sorted(runs.iterdir()) if runs.is_dir() else []:
@@ -679,8 +735,7 @@ def run(songs: list[Song], ctx: Context, *, holding: bool = False) -> tuple[dict
         "code": {"commit": code["commit"], "dirty": code["dirty"]},
         "options": {"levels": "all", "takes": 1, "device": "cpu", "preview": False, "rerun": list(ctx.rerun),
                     "songs": [s.id for s in songs]},
-        "tools": {"scan_chart": _scan_chart_version(), "scan_notes_sha256": sha256(SCAN_NOTES),
-                  "score_sha256": sha256(SCORE)},
+        "tools": tools(),
         "songs": results,
         "run": {"code": {"path": str(ctx.code), "branch": code["branch"]}, "golden": {"path": str(ROOT),
                 **tool}, "out": str(ctx.out), "work": str(ctx.work), "refs": str(ctx.refs),
@@ -788,6 +843,24 @@ def parse_expect(text: str) -> frozenset[tuple[str, str | None]]:
     return frozenset(out)
 
 
+def parse_accept(text: str | None) -> dict[tuple[str, str | None], float]:
+    """--accept-drop: part, part:difficulty or beat, each with the most its pooled F1 may fall: {(part or "beat F1",
+    difficulty or None): size}."""
+    out = {}
+    for w in _words(text or ""):
+        name, _, size = w.partition("=")
+        try:
+            most = float(size)
+        except ValueError:
+            most = 0.0
+        if not 0 < most < 1:
+            raise Refused(f"--accept-drop: {w!r} does not say how far: write it as guitar:expert=0.01")
+        out[("beat F1", None) if name == "beat" else next(iter(parse_expect(name)), None)] = most
+    if None in out or (text is not None and not out):
+        raise Refused(f"--accept-drop takes a part, part:difficulty or beat with a size, not {text!r}")
+    return out
+
+
 def expected(expect: frozenset[tuple[str, str | None]], part: str, level: str) -> bool:
     return (part, None) in expect or (part, level) in expect
 
@@ -802,8 +875,13 @@ def load_summary(path: Path) -> tuple[dict, Path]:
     return data, file
 
 
-def _f1(entry: dict | None, part: str, level: str) -> dict | None:
-    return (((entry or {}).get("scores") or {}).get(part) or {}).get(level, {}).get("f1_50")
+def _f1(entry: dict | None, part: str, level: str, which: str = "f1_50") -> dict | None:
+    return (((entry or {}).get("scores") or {}).get(part) or {}).get(level, {}).get(which)
+
+
+def _nothing(prf: dict) -> dict:
+    """The F1 of a part one of the two charts does not have: the human's notes, and none of ours."""
+    return {"matched": 0, "n_ref": prf["n_ref"], "n_cand": 0, "f1": 0.0}
 
 
 def _pool(prfs: list[dict]) -> float | None:
@@ -866,9 +944,10 @@ def run_findings(old: dict, new: dict) -> list[dict]:
     return out
 
 
-def compare(old: dict, new: dict, expect: frozenset[tuple[str, str | None]]) -> dict:
+def compare(old: dict, new: dict, expect: frozenset[tuple[str, str | None]],
+            accept: dict[tuple[str, str | None], float] | None = None) -> dict:
     """The diff (the module docstring): per song its rows and song-level findings, the pooled F1, what is
-    UNEXPECTED."""
+    UNEXPECTED and what is WORSE."""
     order = list(old["songs"]) + [s for s in new["songs"] if s not in old["songs"]]
     findings = run_findings(old, new)
     songs, unexpected = [], [f"runs: {f['text']}" for f in findings if f["unexpected"]]
@@ -915,34 +994,48 @@ def compare(old: dict, new: dict, expect: frozenset[tuple[str, str | None]]) -> 
                 song["rows"].append({"part": part, "level": level, "status": status,
                                      "onsets": [a and a["onsets"], b and b["onsets"]],
                                      "f1_50": [fa and fa["f1"], fb and fb["f1"]],
+                                     "metronome": (_f1(n, part, level, "metronome_50") or {}).get("f1"),
                                      "hash": [a and a["hash"], b and b["hash"]],
                                      "note": "only in the new build" if a is None else "only in the old build"
-                                     if b is None else None})
+                                     if b is None else "the same notes, another F1: the scorer or the alignment moved it"
+                                     if not changed and fa and fb and fa["f1"] != fb["f1"] else None})
                 if changed:
                     touched.add((part, level))
                 if status == "UNEXPECTED":
                     unexpected.append(f"{sid}: {part} {level}")
-    pooled = []
+    accept = accept or {}
+    pooled, worse, accepted = [], [], []
+
+    def pool(part: str, level: str | None, pairs: list[tuple], beside: list) -> None:
+        pairs = [(a or _nothing(b), b or _nothing(a)) for a, b in pairs if a or b]
+        if not pairs:
+            return
+        po, pn = _pool([a for a, _ in pairs]), _pool([b for _, b in pairs])
+        change = None if po is None or pn is None else pn - po
+        pooled.append({"part": part, "level": level, "songs": len(pairs), "old": po, "new": pn, "change": change,
+                       "metronome": _pool(beside) if len(beside) == len(pairs) else None})
+        if change is None or change >= -WORSE - 1e-9:
+            return
+        name = part if level is None else f"{part} {level} pooled F1@50"
+        most = accept.get((part, level), accept.get((part, None)))
+        if most is not None and change >= -most - 1e-9:
+            accepted.append(f"{name} {po:.4f} -> {pn:.4f}, up to {most:g} accepted")
+        else:
+            worse.append(f"{name} {po:.4f} -> {pn:.4f}" + ("" if most is None else f", more than the {most:g} accepted"))
+
+    scored = [(old["songs"][s], new["songs"][s]) for s in order if s in old["songs"] and s in new["songs"]]
+    scored = [(o, n) for o, n in scored if o.get("scores") is not None and n.get("scores") is not None]
     for part in PARTS:
         for level in LEVELS:
-            both = [(_f1(old["songs"][s], part, level), _f1(new["songs"][s], part, level)) for s in order
-                    if s in old["songs"] and s in new["songs"]]
-            both = [(a, b) for a, b in both if a and b]
-            if both:
-                po, pn = _pool([a for a, _ in both]), _pool([b for _, b in both])
-                pooled.append({"part": part, "level": level, "songs": len(both), "old": po, "new": pn,
-                               "change": None if po is None or pn is None else pn - po})
-    beats = [(old["songs"][s].get("beat_f1"), new["songs"][s].get("beat_f1")) for s in order
-             if s in old["songs"] and s in new["songs"]]
-    beats = [(a, b) for a, b in beats if a and b]
-    if beats:
-        po, pn = _pool([a for a, _ in beats]), _pool([b for _, b in beats])
-        pooled.append({"part": "beat F1", "level": None, "songs": len(beats), "old": po, "new": pn,
-                       "change": None if po is None or pn is None else pn - po})
+            pool(part, level, [(_f1(o, part, level), _f1(n, part, level)) for o, n in scored],
+                 [m for _, n in scored if (m := _f1(n, part, level, "metronome_50"))])
+    pool("beat F1", None, [(o.get("beat_f1"), n.get("beat_f1")) for o, n in scored], [])
     quiet = sorted(f"{p}:{lv}" if lv else p for p, lv in expect
                    if not any(tp == p and (lv is None or tl == lv) for tp, tl in touched))
     return {"golden": FORMAT, "expect": sorted(f"{p}:{lv}" if lv else p for p, lv in expect) or ["none"],
-            "unexpected": unexpected, "exit": 1 if unexpected else 0,
+            "unexpected": unexpected, "worse": worse, "accepted": accepted,
+            "accept_drop": {f"{p}:{lv}" if lv else p: size for (p, lv), size in accept.items()},
+            "exit": 1 if unexpected or worse else 0,
             "identical": json.dumps(old["songs"], sort_keys=True) == json.dumps(new["songs"], sort_keys=True),
             "expected_but_unchanged": quiet, "pooled": pooled, "songs": songs, "run_findings": findings,
             "tools_differ": old.get("tools") != new.get("tools")}
@@ -1012,6 +1105,10 @@ def render(report: dict, old_file: Path, new_file: Path) -> str:
                      f"{'; ...' if len(report['unexpected']) > 12 else ''}).")
     else:
         lines.append("**No UNEXPECTED change.**")
+    if report["worse"]:
+        lines.append(f"**WORSE: {'; '.join(report['worse'])}.**")
+    if report["accepted"]:
+        lines.append(f"Worse, and let through by --accept-drop: {'; '.join(report['accepted'])}.")
     changed = sum(r["status"] == "changed" for s in report["songs"] for r in s["rows"])
     lines.append(f"Parts changed as expected: {changed}. Every song's results (hashes, counts, scores) identical: "
                  f"{'yes' if report['identical'] else 'no'}.")
@@ -1019,13 +1116,15 @@ def render(report: dict, old_file: Path, new_file: Path) -> str:
         lines.append(f"Expected but unchanged on every song: {', '.join(report['expected_but_unchanged'])}.")
     if report["tools_differ"]:
         lines.append("Warning: the two summaries were made with different scorers (scan-chart, scan_notes.cjs or "
-                     "score.py): hashes and F1 may differ for that reason alone.")
+                     f"score.py): hashes and F1 may differ for that reason alone. {RESCORE}")
     lines += ["", "## F1@50 pooled over the songs with a human chart", "",
-              "| part | level | songs | old | new | change |", "|---|---|---|---|---|---|"]
+              "Metronome: the same F1 for a note on every 8th or 16th of the human's tempo map, the best case for a "
+              "chart that hears nothing (no such number for the beat F1: that grid is the human's own).", "",
+              "| part | level | songs | old | new | change | metronome |", "|---|---|---|---|---|---|---|"]
     for p in report["pooled"]:
         ch = "—" if p["change"] is None else f"{p['change']:+.4f}"
         lines.append(f"| {p['part']} | {p['level'] or ''} | {p['songs']} | {_num(p['old'], 4)} | {_num(p['new'], 4)} | "
-                     f"{ch} |")
+                     f"{ch} | {_num(p['metronome'], 4)} |")
     lines += ["", "## Per song"]
     for s in report["songs"]:
         lines += ["", f"### {s['id']}", "",
@@ -1033,20 +1132,31 @@ def render(report: dict, old_file: Path, new_file: Path) -> str:
         lines += [f"**UNEXPECTED: {f['text']}.**" if f["unexpected"] else f"{f['text'][0].upper()}{f['text'][1:]}."
                   for f in s["findings"]]
         if s["rows"]:
-            lines += ["", "| part | level | status | onsets | F1@50 |", "|---|---|---|---|---|"]
+            lines += ["", "| part | level | status | onsets | F1@50 | metronome |", "|---|---|---|---|---|---|"]
             for r in s["rows"]:
                 status = f"**{r['status']}**" if r["status"] == "UNEXPECTED" else r["status"]
                 note = f" ({r['note']})" if r["note"] else ""
                 lines.append(f"| {r['part']} | {r['level']} | {status}{note} | {_pair(*r['onsets'])} | "
-                             f"{_pair(*r['f1_50'])} |")
+                             f"{_pair(*r['f1_50'])} | {_num(r['metronome'])} |")
     return "\n".join(lines) + "\n"
 
 
+RESCORE = "Score the old run again first: python -m eval.golden rescore OLD."
+
+
+def _moves(report: dict) -> str:
+    """The pooled F1 of what --expect names, old -> new, for the console: a pass that says what the change did."""
+    expect = parse_expect(",".join(report["expect"]))
+    got = [f"{p['part']} {p['level']} {p['old']:.4f} -> {p['new']:.4f}" for p in report["pooled"]
+           if p["level"] and expected(expect, p["part"], p["level"]) and p["change"] is not None]
+    return f"; pooled F1@50: {', '.join(got)}" if got else ""
+
+
 def cmd_diff(a: argparse.Namespace) -> int:
-    expect = parse_expect(a.expect)
+    expect, accept = parse_expect(a.expect), parse_accept(a.accept_drop)
     old, old_file = load_summary(Path(a.old).resolve())
     new, new_file = load_summary(Path(a.new).resolve())
-    report = compare(old, new, expect)
+    report = compare(old, new, expect, accept)
     report.update(old={**_side(old), "summary": str(old_file)}, new={**_side(new), "summary": str(new_file)})
     out = Path(a.out).resolve() if a.out else new_file.parent
     out.mkdir(parents=True, exist_ok=True)
@@ -1055,7 +1165,14 @@ def cmd_diff(a: argparse.Namespace) -> int:
     bad = report["unexpected"]
     verdict = (f"UNEXPECTED: {len(bad)} ({'; '.join(bad[:6])}{'; ...' if len(bad) > 6 else ''})" if bad
                else "no UNEXPECTED change")
-    print(f"golden diff: {verdict}; report: {out / 'report.md'}")
+    if report["worse"]:
+        verdict += f"; WORSE: {'; '.join(report['worse'])}"
+    if report["accepted"]:
+        verdict += f"; let through: {'; '.join(report['accepted'])}"
+    print(f"golden diff: {verdict}{_moves(report)}; report: {out / 'report.md'}")
+    if report["tools_differ"]:
+        print(f"golden diff: the two runs were scored by different tools, so an F1 may have moved for that alone. "
+              f"{RESCORE}")
     return report["exit"]
 
 
@@ -1081,10 +1198,15 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("new", help="the new summary.json, or its folder")
     d.add_argument("--expect", required=True, metavar="PARTS",
                    help="the parts the change was meant to touch: none, or guitar, bass:hard, ... comma-separated")
+    d.add_argument("--accept-drop", metavar="PART=SIZE", help="a fall of the pooled F1 that is meant, and the most it "
+                   "may be: guitar:expert=0.01, bass=0.005, beat=0.01, comma-separated")
     d.add_argument("--out", help="where report.md and report.json go (default: beside the new summary)")
+    s = sub.add_parser("rescore", help="score an earlier run's song folders again with this checkout's scorer")
+    s.add_argument("folder", help="the run's --out folder")
+    s.add_argument("--refs", help="the reference set (default: the run's)")
     a = ap.parse_args(argv)
     try:
-        return cmd_run(a) if a.command == "run" else cmd_diff(a)
+        return {"run": cmd_run, "diff": cmd_diff, "rescore": cmd_rescore}[a.command](a)
     except (Refused, OSError) as e:  # bad input or environment: a folder that is a file, a missing file, ...
         print(f"golden: error: {e}", file=sys.stderr)
         return 2

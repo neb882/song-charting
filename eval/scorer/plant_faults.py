@@ -24,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SCORE = "eval/scorer/score.py"
 SCAN = "eval/scorer/scan_notes.cjs"
 SCORER_TESTS = ("tests/test_scorer.py",)
+GOLDEN = "eval/golden.py"
+GOLDEN_TESTS = ("tests/test_golden.py",)
 
 
 class Fault(NamedTuple):
@@ -88,6 +90,16 @@ FAULTS = [
     Fault("a noflip section flipped too", SCAN,
           "!n.flags.includes('disco')", "!n.flags.some(f => /^disco/.test(f))"),
     Fault("a flipped hi-hat is a tom", SCAN, "['yellowDrum', ['cymbal']]", "['yellowDrum', ['tom']]"),
+    # golden diff
+    Fault("a worse F1 passes", GOLDEN, '"exit": 1 if unexpected or worse else 0,', '"exit": 1 if unexpected else 0,',
+          GOLDEN_TESTS),
+    Fault("WORSE begins at any fall", GOLDEN, "change >= -WORSE - 1e-9", "change >= -1e-9", GOLDEN_TESTS),
+    Fault("a part that is gone is left out of the pool", GOLDEN, "for a, b in pairs if a or b]",
+          "for a, b in pairs if a and b]", GOLDEN_TESTS),
+    Fault("--accept-drop takes any fall", GOLDEN, "if most is not None and change >= -most - 1e-9:",
+          "if most is not None:", GOLDEN_TESTS),
+    Fault("a moved F1 on the same notes is not noted", GOLDEN, "if not changed and fa and fb and fa[\"f1\"] != fb[\"f1\"]",
+          "if False", GOLDEN_TESTS),
 ]
 
 
