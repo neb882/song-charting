@@ -13,6 +13,11 @@ pipeline's models, then runtime.json and doctor.json.
   * **Rerunnable.** Each step first checks its result (a version, a stamp, every file's size and SHA-256) and is done
     at once when it is there. Otherwise it makes it again through a `.part` file or folder renamed into place last, so
     a run cut off anywhere leaves nothing half made that counts as made; `fetch` resumes a download.
+  * **A lost line and a lost host** (order 9). Each file of songcharter's own has a list of addresses (the _URLS below),
+    one size and one hash for all of them: `fetch` goes on to the next when one is gone, broken or wrong, and gives up
+    on a dropping line only after ATTEMPTS tries in a row that bring nothing new. When every address says the file is
+    gone, or gives another file twice, no rerun can help, so the last line says to look for a newer version (Gone)
+    instead of "Run the same command again".
   * **runtime.json** is written last, atomically, once every step has its result: the launcher (launch.py) reads it,
     so an install that has not finished is never taken for one that has. doctor.json follows, with the launcher's
     environment.
@@ -20,13 +25,18 @@ pipeline's models, then runtime.json and doctor.json.
     hashed: every file in it is checked against the app's packaging/autochart/engine-files.sha256 (path, size and
     SHA-256; none missing, none extra). $SONGCHARTER_AUTOCHART_URL names a mirror of the same archive (a machine that
     cannot reach GitHub's archives, such as the dev container); the check makes a mirror unable to change a byte.
-  * **The CUDA provider** comes from onnxruntime-node's own installer (NuGet's Microsoft.ML.OnnxRuntime.Gpu.Linux
-    1.27.0), which checks nothing, so its two libraries are checked against the planning job's hashes. On the cpu
-    lane it is removed; on cu126 it is installed too, though it needs CUDA 13 (cu132) to load, so the switch to cu132
-    after a driver update downloads less.
+  * **The CUDA provider**, two libraries npm's package leaves out, is in the NuGet package onnxruntime-node's own
+    installer would fetch (Microsoft.ML.OnnxRuntime.Gpu.Linux 1.27.0, 212 MB). That installer neither resumes nor
+    retries, and exits 0 when the line drops, so the package comes through `fetch` (its own size and hash) and the two
+    libraries out of it, each checked too. They are kept in runtime/cuda-provider and hard-linked into node_modules,
+    which `npm ci` empties whenever its lock changes. On the cpu lane they are removed; on cu126 they are installed
+    too, though they need CUDA 13 (cu132) to load, so the switch to cu132 after a driver update downloads less.
+  * **allin1's folds** are the one part an install can do without: gone from the hub, they are a warning that says what
+    is lost (runtime.json's `warnings`, doctor's notes and install.sh's closing summary), not a failed install.
   * **Exit status** of setup: 0 ok; 1 doctor found problems (doctor.json lists them); 2 a step failed (`songcharter:
-    <step> failed: <one line>. Run the same command again to continue.`, also written to $SONGCHARTER_FAILURE when
-    install.sh sets it); 3 a bug, with its traceback and that line. check: 0, or 2 with each step that failed.
+    <step> failed: <one line>. Run the same command again to continue.`, or Gone's words, also written to
+    $SONGCHARTER_FAILURE when install.sh sets it); 3 a bug, with its traceback and that line. check: 0, or 2 with each
+    step that failed.
 """
 from __future__ import annotations
 
@@ -48,44 +58,80 @@ import traceback
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Callable
+from typing import Callable, Sequence
 
 from .errors import SongcharterError, ToolError
+from .updates import REPO
 
 LANES = ("cpu", "cu126", "cu132")
 GPU_LANES = ("cu126", "cu132")
 NODE_VERSION = "24.19.0"      # autochart's own pin (its scripts/runtime-artifacts.json), as the SHA-256 and size
 NODE_FILE = f"node-v{NODE_VERSION}-linux-x64.tar.gz"
-NODE_URL = f"https://nodejs.org/dist/v{NODE_VERSION}/{NODE_FILE}"
+# Every _URLS is a file's addresses in the order they are tried: ones its publisher runs, seen to serve the pinned bytes
+# (2026-12-24). A copy anywhere else is one more line here; the size and hash are the same for all, so an address cannot
+# change a byte. (ADTOF's are in engines/adtof.py; the hub's models have the hub alone.)
+NODE_URLS = (f"https://nodejs.org/dist/v{NODE_VERSION}/{NODE_FILE}",)
 NODE_SHA256 = "f625d97cd707df4ff96254916fbc5ff014f09c09effe5a1e0ca8f6d41a8789d4"
 NODE_SIZE = 57_409_532
 AUTOCHART_COMMIT = "b5a41e8e44db84d4c7288c946cf35aa2264dcbf5"   # packaging/autochart/make_engine_list.py's
-AUTOCHART_URL = f"https://github.com/dvar0/autochart/archive/{AUTOCHART_COMMIT}.zip"
+AUTOCHART_URLS = (f"https://github.com/dvar0/autochart/archive/{AUTOCHART_COMMIT}.zip",)
 ENGINE_LIST = "packaging/autochart/engine-files.sha256"          # in the app folder
 DRIVER_FILES = ("ac_headless.cjs", "package.json", "package-lock.json")   # from the app's eval/tools/autochart
 SCAN_FILES = ("scan.cjs", "package.json", "package-lock.json")            # from the app's tools/scan-chart
 MODELS_COMPONENT = "fretformer-2-onnx"   # in the engine's catalog.json: Fretformer 2, as fetch_models.sh fetches it
-MODELS_URL = "https://huggingface.co/Dvaro/autochart-models/resolve/8a88855d745f0b508f68ac606d7cbdac2878c87d"
+MODELS_URLS = (   # folders: each file's path in the catalog follows
+    "https://huggingface.co/Dvaro/autochart-models/resolve/8a88855d745f0b508f68ac606d7cbdac2878c87d",)
 ORT_BIN = "node_modules/onnxruntime-node/bin/napi-v6/linux/x64"   # in runtime/autochart
-ORT_INSTALL = "node_modules/onnxruntime-node/script/install.js"
-PROVIDER = {"libonnxruntime_providers_cuda.so":     # SHA-256 and size of the planning job's copy of 1.27.0
+# the CUDA provider's NuGet package, as onnxruntime-node's script/install-metadata.js names it (tests/test_runtime.py
+# compares the two: another onnxruntime-node needs another package, size and hashes here)
+ORT_VERSION = "1.27.0"
+PROVIDER_PACKAGE = "Microsoft.ML.OnnxRuntime.Gpu.Linux"
+PROVIDER_URLS = (   # NuGet's package store, then its website's download, which another host serves
+    f"https://api.nuget.org/v3-flatcontainer/{PROVIDER_PACKAGE.lower()}/{ORT_VERSION}/"
+    f"{PROVIDER_PACKAGE.lower()}.{ORT_VERSION}.nupkg",
+    f"https://www.nuget.org/api/v2/package/{PROVIDER_PACKAGE}/{ORT_VERSION}")
+PROVIDER_SHA256 = "b3c00b65eabf9d17ee038f49fae4f126cd28c0ccfc91deab556307497c71ee7b"
+PROVIDER_SIZE = 211_908_180
+PROVIDER_IN_PACKAGE = "runtimes/linux-x64/native"
+PROVIDER = {"libonnxruntime_providers_cuda.so":     # each library's SHA-256 and size
                 ("0d3171e422fc7b554cb05af69009b519beec03d6084ebe924782307b29338f39", 251_623_184),
             "libonnxruntime_providers_shared.so":
-                ("c6a12593396095f5670160e284c35d1700b7708cf3037b7042e2a5200ccae772", None)}
-PROVIDER_OTHER = ("libonnxruntime_providers_tensorrt.so",)   # the installer's third file: not used, removed with them
+                ("c6a12593396095f5670160e284c35d1700b7708cf3037b7042e2a5200ccae772", 14_632)}
+# the package's third library, which nothing uses: never taken out; one its installer left (0.5.1 and older) goes on
+# the cpu lane
+PROVIDER_OTHER = ("libonnxruntime_providers_tensorrt.so",)
 STAMP = ".songcharter-npm"   # in a folder npm ci filled: its lock's SHA-256 and Node's version
 NPM_CI = ("ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund")   # no audit or funding request either
 PROGRESS_BYTES = 50 * 10 ** 6   # fetch prints a line every 50 MB
 TIMEOUT_S = 60.0                # fetch's socket timeout
-ATTEMPTS = 4                    # fetch's tries (3 retries), each resuming the last
+ATTEMPTS = 4                    # fetch's tries in a row that bring nothing new, each resuming the last
+KEPT_BYTES = 10 ** 5            # a try that adds this much to the .part is not counted: the line drops, but it works
 RETRY_PAUSE_S = 2.0             # the pause before retry n is n times this
 MB = 10 ** 6
+# the answers that say the file is gone, or closed to us, for good: 451 is a legal takedown's (GitHub's for one)
+GONE_CODES = (401, 403, 404, 410, 451)
+RELEASES_PAGE = f"https://github.com/{REPO}/releases"
+GONE = ("this version of songcharter can no longer be installed, because a file it needs was removed or changed by its "
+        f"publisher. Look for a newer version at {RELEASES_PAGE}")
 
 
 class StepFailed(ToolError):
     """A step that could not make its result: the message is its one line."""
+
+
+class Refused(StepFailed):
+    """An address that answered with one of GONE_CODES."""
+
+
+class Gone(StepFailed):
+    """A file no address has any more: running the same command again cannot help, so main() does not say to. The
+    addresses and their answers are said before it is raised."""
+
+    def __init__(self):
+        super().__init__(GONE)
 
 
 def _say(text: str) -> None:
@@ -146,25 +192,27 @@ def _total(response, have: int) -> int | None:
 def download_part(url: str, part: Path | str, size: int | None = None, *, name: str | None = None,
                   say: Callable[[str], None] = _say, attempts: int = ATTEMPTS, timeout: float = TIMEOUT_S,
                   pause: Callable[[float], None] = time.sleep) -> Path:
-    """`url` into `part`: the downloader every download of songcharter's own goes through (fetch, and the engines'
-    weights in engines/adtof.py and engines/lyrics.py). Resumed with a Range request where `part` holds a start (a
-    server that ignores Range sends the whole file again), up to `attempts` tries (3 retries by default, each resuming
-    the last) with a `timeout`-s socket timeout. Its lines (`name`: the file's, by default `part`'s name without
-    .part): `fetch <name>: <N> MB` (or `resuming at`) first, one every 50 MB, and `fetch <name>: done, <N> MB` once it is
-    whole, so every download ends with one (ADTOF's and the lyrics aligner's weights too: M5-08). It is whole once it
-    holds `size` bytes, or the length the server gives (Content-Length or Content-Range): a body that ends short of
-    that is a cut connection and is tried again, never taken for the file; so is one that breaks off mid-chunk
-    (http.client's IncompleteRead). Raises StepFailed, at once for a 4xx but 408 and 429, else after the last try. It
-    checks no SHA-256 and renames nothing (the caller does both), and a part left by a failure is resumed by the next
-    call."""
+    """`url` into `part`: the downloader every download of songcharter's own goes through (fetch, and the lyrics
+    aligner's weights in engines/lyrics.py). Resumed with a Range request where `part` holds a start (a server that
+    ignores Range sends the whole file again), with a `timeout`-s socket timeout, until `attempts` tries in a row have
+    brought nothing new: a try that takes `part` KEPT_BYTES past the most it has held starts the count again, so a line
+    that drops every few MB still brings a file of any size. Its lines (`name`: the file's, by default `part`'s name
+    without .part): `fetch <name>: <N> MB` (or `resuming at`) first, one every 50 MB, and `fetch <name>: done, <N> MB`
+    once it is whole, so every download ends with one (ADTOF's and the lyrics aligner's weights too: M5-08). It is whole
+    once it holds `size` bytes, or the length the server gives (Content-Length or Content-Range): a body that ends short
+    of that is a cut connection and is tried again, never taken for the file; so is one that breaks off mid-chunk
+    (http.client's IncompleteRead). Raises Refused at once for GONE_CODES, StepFailed at once for another 4xx but 408
+    and 429, else after the last try. It checks no SHA-256 and renames nothing (the caller does both), and a part left
+    by a failure is resumed by the next call."""
     part = Path(part)
     name = name or part.name.removesuffix(".part")
     part.parent.mkdir(parents=True, exist_ok=True)
-    for attempt in range(attempts):
+    tries, most = 0, part.stat().st_size if part.is_file() else 0
+    while True:
         have = part.stat().st_size if part.is_file() else 0
         if size is not None and have > size:
             part.unlink()
-            have = 0
+            have = most = 0
         if size is not None and have == size:
             break
         headers = {"User-Agent": "songcharter-install", **({"Range": f"bytes={have}-"} if have else {})}
@@ -180,7 +228,8 @@ def download_part(url: str, part: Path | str, size: int | None = None, *, name: 
                 t0, done = time.monotonic(), have
                 mark = (have // PROGRESS_BYTES + 1) * PROGRESS_BYTES
                 with open(part, "ab" if have else "wb") as f:
-                    for block in iter(lambda: r.read(1 << 20), b""):
+                    # read1: what has come, at once, so a cut loses nothing that arrived (read(n) drops a part-filled n)
+                    for block in iter(lambda: r.read1(1 << 16), b""):
                         f.write(block)
                         done += len(block)
                         if done >= mark:
@@ -193,6 +242,8 @@ def download_part(url: str, part: Path | str, size: int | None = None, *, name: 
         except urllib.error.HTTPError as e:
             if e.code == 416 and have:   # nothing after `have`: the .part is whole
                 break
+            if e.code in GONE_CODES:
+                raise Refused(f"could not download {url}: HTTP {e.code} {e.reason}") from e
             if 400 <= e.code < 500 and e.code not in (408, 429):   # no use asking again
                 raise StepFailed(f"could not download {url}: HTTP {e.code} {e.reason}") from e
             error = f"HTTP {e.code} {e.reason}"
@@ -200,38 +251,68 @@ def download_part(url: str, part: Path | str, size: int | None = None, *, name: 
             # a timeout, a reset, no network; HTTPException for a chunked response cut mid-chunk (IncompleteRead) and
             # the other ends http.client sees that are not OSErrors
             error = f"{type(e).__name__}: {getattr(e, 'reason', None) or e}"
-        if attempt == attempts - 1:
+        now = part.stat().st_size if part.is_file() else 0
+        if now >= most + KEPT_BYTES:
+            tries, most = 0, now
+        else:
+            tries += 1
+        if tries >= attempts:
             raise StepFailed(f"could not download {url} ({attempts} tries): {error}")
         say(f"fetch {name}: {error}; trying again")
-        pause(RETRY_PAUSE_S * (attempt + 1))
+        pause(RETRY_PAUSE_S * tries)
     say(f"fetch {name}: done, {part.stat().st_size // MB} MB")
     return part
 
 
-def fetch(url: str, dest: Path | str, sha256: str | None, size: int | None = None, *,
-          say: Callable[[str], None] = _say, attempts: int = ATTEMPTS, timeout: float = TIMEOUT_S,
-          pause: Callable[[float], None] = time.sleep) -> Path:
-    """`url` downloaded to `dest` through dest.part (download_part: resumed, retried, its lines and the done line),
-    then checked (its size and SHA-256, where given) and renamed into place. A `dest` already there and right is kept,
-    with no request. SONGCHARTER_OFFLINE=1 refuses the download. Raises StepFailed."""
+def fetch(urls: str | Sequence[str], dest: Path | str, sha256: str | None, size: int | None = None, *,
+          check: Callable[[Path], str | None] | None = None, say: Callable[[str], None] = _say,
+          attempts: int = ATTEMPTS, timeout: float = TIMEOUT_S, pause: Callable[[float], None] = time.sleep) -> Path:
+    """The file at any of `urls` (one address, or several of the same file, tried in order) downloaded to `dest` through
+    dest.part (download_part: resumed, retried, its lines and the done line), then checked and renamed into place. The
+    check is its size and SHA-256, where given, and `check(path)`, which returns what is wrong with the file, or None:
+    the same for every address, so none can bring another file. A `dest` already there and right is kept, with no
+    request. SONGCHARTER_OFFLINE=1 refuses the download.
+
+    A wrong file is deleted and downloaded once more from the start (its .part may have been a bad line's, or another
+    address's); wrong again, that address is given up. So is one that answers with GONE_CODES, at once, and one that
+    fails otherwise (download_part). Raises Gone when every address was gone or wrong; StepFailed when one failed in a
+    way that may pass, as running the same command again may then help."""
     dest = Path(dest)
-    if file_ok(dest, sha256, size):
+    urls = (urls,) if isinstance(urls, str) else tuple(urls)
+
+    def wrong(path: Path) -> str | None:
+        got_size = path.stat().st_size
+        if size is not None and got_size != size:
+            return f"the file has {got_size} bytes, not {size}"
+        if sha256 is not None and (got := file_sha256(path)) != sha256:
+            return f"the file has SHA-256 {got}, not the pinned {sha256}"
+        return check(path) if check is not None else None
+
+    if dest.is_file() and wrong(dest) is None:
         return dest
     if offline():
         raise StepFailed(f"{dest.name} is not here and SONGCHARTER_OFFLINE=1 forbids downloading it")
-    part = download_part(url, dest.with_name(dest.name + ".part"), size, name=dest.name, say=say, attempts=attempts,
-                         timeout=timeout, pause=pause)
-    got_size = part.stat().st_size
-    if size is not None and got_size != size:
-        part.unlink()
-        raise StepFailed(f"{url} gave {got_size} bytes, not {size}")
-    if sha256 is not None:
-        got = file_sha256(part)
-        if got != sha256:
-            part.unlink()
-            raise StepFailed(f"{url} has SHA-256 {got}, not the pinned {sha256}")
-    os.replace(part, dest)
-    return dest
+    part, passing = dest.with_name(dest.name + ".part"), None
+    for i, url in enumerate(urls):
+        if i:
+            say(f"fetch {dest.name}: trying the next address")
+        try:
+            for last in (False, True):
+                download_part(url, part, size, name=dest.name, say=say, attempts=attempts, timeout=timeout, pause=pause)
+                problem = wrong(part)
+                if problem is None:
+                    os.replace(part, dest)
+                    return dest
+                part.unlink()
+                say(f"fetch {dest.name}: {problem} ({url}){'' if last else '; downloading it again from the start'}")
+        except Refused as e:
+            say(f"fetch {dest.name}: {e}")
+        except StepFailed as e:
+            passing = e
+            say(f"fetch {dest.name}: {e}")
+    if passing is not None:
+        raise passing
+    raise Gone()
 
 
 # ------------------------------------------------------------------------------------------------ the engine list
@@ -303,6 +384,7 @@ class Setup:
     say: Callable[[str], None] = _say
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run
     done: dict = field(default_factory=dict)  # step name -> when it was done or verified
+    warnings: list = field(default_factory=list)   # what this install goes without (runtime.json's, doctor's notes)
 
     @property
     def runtime(self) -> Path:
@@ -319,6 +401,11 @@ class Setup:
     @property
     def autochart(self) -> Path:
         return self.runtime / "autochart"
+
+    @property
+    def provider(self) -> Path:
+        """onnxruntime-node's CUDA provider, outside its node_modules (step_provider)."""
+        return self.runtime / "cuda-provider"
 
     def need(self, what: str) -> None:
         """Refuses to make `what` again when only checking, or when offline."""
@@ -341,7 +428,7 @@ def step_node(s: Setup) -> None:
     if _node_version(s) == f"v{NODE_VERSION}":
         return
     s.need(f"Node {NODE_VERSION}")
-    tarball = fetch(NODE_URL, s.downloads / NODE_FILE, NODE_SHA256, NODE_SIZE, say=s.say)
+    tarball = fetch(NODE_URLS, s.downloads / NODE_FILE, NODE_SHA256, NODE_SIZE, say=s.say)
     part = s.runtime / "node.part"
     _rmtree(part)
     part.mkdir(parents=True)
@@ -417,55 +504,111 @@ def step_autochart(s: Setup) -> None:
     problems = check_tree(src, listing) if src.is_dir() else ["no src/"]
     if problems:
         s.need(f"autochart's engine ({problems[0]})")
-        archive = fetch(os.environ.get("SONGCHARTER_AUTOCHART_URL") or AUTOCHART_URL,
-                        s.downloads / f"autochart-{AUTOCHART_COMMIT}.zip", None, say=s.say)
         part = s.autochart / "src.part"
-        _rmtree(part)
+
+        def unpacked(archive: Path) -> str | None:   # into src.part; what is wrong with it
+            _rmtree(part)
+            try:
+                extract_zip(archive, part)
+            except (zipfile.BadZipFile, EOFError, zlib.error) as e:
+                return f"it is not a whole zip: {e}"
+            except StepFailed as e:   # another archive altogether, or an unsafe path
+                return str(e)
+            differs = check_tree(part, listing)
+            return f"it differs from {ENGINE_LIST}: {len(differs)} files, {'; '.join(differs[:3])}" if differs else None
+
+        mirror = os.environ.get("SONGCHARTER_AUTOCHART_URL")
         try:
-            extract_zip(archive, part)
-        except (zipfile.BadZipFile, EOFError) as e:
-            archive.unlink()
-            raise StepFailed(f"{archive.name} is not a whole zip ({e}): it is downloaded again next time") from e
+            archive = fetch(mirror or AUTOCHART_URLS, s.downloads / f"autochart-{AUTOCHART_COMMIT}.zip", None,
+                            check=unpacked, say=s.say)
+        except StepFailed:
+            _rmtree(part)
+            raise
         archive.unlink()
-        problems = check_tree(part, listing)
-        if problems:
-            raise StepFailed(f"autochart's archive differs from {ENGINE_LIST}: {len(problems)} files, "
-                             f"{'; '.join(problems[:3])}")
         _rmtree(src)
         os.replace(part, src)
     _copy_files(s, s.app / "eval" / "tools" / "autochart", s.autochart, DRIVER_FILES)
+    keep_provider(s)   # before npm ci may empty node_modules
     _npm_ci(s, s.autochart, s.autochart / "node_modules" / "onnxruntime-node" / "package.json",
             "autochart's packages (onnxruntime-node)")
     step_provider(s)
 
 
-def provider_ok(s: Setup) -> bool:
-    return all(file_ok(s.autochart / ORT_BIN / name, sha, size) for name, (sha, size) in PROVIDER.items())
+def provider_ok(folder: Path) -> bool:
+    """Whether `folder` holds the CUDA provider's two libraries as pinned."""
+    return all(file_ok(folder / name, sha, size) for name, (sha, size) in PROVIDER.items())
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _link(src: Path, dest: Path) -> None:
+    """`dest` as a hard link to `src` (a copy where the disk has none), made beside it and renamed into place."""
+    if _same_file(src, dest):   # renaming one link over another of the same file would leave both
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    part.unlink(missing_ok=True)
+    try:
+        os.link(src, part)
+    except OSError:
+        shutil.copyfile(src, part)
+    os.replace(part, dest)
+
+
+def keep_provider(s: Setup) -> bool:
+    """Whether the CUDA provider is in s.provider (runtime/cuda-provider) as pinned, once an install that has it only in
+    node_modules (0.5.1 and older) has had it linked there. It writes nothing on the cpu lane or for `check`."""
+    if provider_ok(s.provider):
+        return True
+    linked = s.autochart / ORT_BIN
+    if not s.download or s.lane not in GPU_LANES or not provider_ok(linked):
+        return False
+    for name in PROVIDER:
+        _link(linked / name, s.provider / name)
+    return True
 
 
 def step_provider(s: Setup) -> None:
-    """onnxruntime-node's CUDA provider: on a GPU lane installed with its own installer and checked; on the cpu lane
-    removed."""
-    folder = s.autochart / ORT_BIN
+    """onnxruntime-node's CUDA provider: on a GPU lane its two libraries in runtime/cuda-provider, taken out of the NuGet
+    package when they are not there, and linked into node_modules; on the cpu lane removed from both."""
+    linked = s.autochart / ORT_BIN
     if s.lane not in GPU_LANES:
         if not s.download:   # `check` changes nothing
             return
+        _rmtree(s.provider)
         for name in (*PROVIDER, *PROVIDER_OTHER):
-            if (folder / name).exists():
-                (folder / name).unlink()
+            if (linked / name).exists():
+                (linked / name).unlink()
                 s.say(f"removed {name} (the cpu lane has no CUDA provider)")
         return
-    if provider_ok(s):
+    if not s.download and provider_ok(linked):
         return
-    s.need("onnxruntime-node's CUDA provider")
-    env = {**os.environ, "PATH": f"{s.node.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
-    proc = s.run([str(s.node), ORT_INSTALL, "--onnxruntime-node-install=cuda12"], cwd=str(s.autochart), env=env)
-    if proc.returncode != 0:
-        raise StepFailed(f"onnxruntime-node's installer exited {proc.returncode} (its output is above)")
+    package = s.downloads / f"{PROVIDER_PACKAGE.lower()}.{ORT_VERSION}.nupkg"
+    if not keep_provider(s):
+        s.need("onnxruntime-node's CUDA provider")
+        fetch(PROVIDER_URLS, package, PROVIDER_SHA256, PROVIDER_SIZE, say=s.say)
+        s.provider.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(package) as z:
+            for name, (sha, size) in PROVIDER.items():
+                part = s.provider / (name + ".part")
+                with z.open(f"{PROVIDER_IN_PACKAGE}/{name}") as src, open(part, "wb") as out:
+                    shutil.copyfileobj(src, out, 1 << 20)
+                if not file_ok(part, sha, size):
+                    got = file_sha256(part)
+                    part.unlink()
+                    raise StepFailed(f"the CUDA provider's {name} in the NuGet package is {got}, not the pinned {sha}")
+                os.replace(part, s.provider / name)
+    if s.download:
+        package.unlink(missing_ok=True)   # also one an install killed just here left
     for name, (sha, size) in PROVIDER.items():
-        if not file_ok(folder / name, sha, size):
-            got = file_sha256(folder / name) if (folder / name).is_file() else "no file"
-            raise StepFailed(f"the CUDA provider's {name} from NuGet is {got}, not the pinned {sha}")
+        if not (_same_file(s.provider / name, linked / name) or file_ok(linked / name, sha, size)):
+            s.need("onnxruntime-node's CUDA provider in node_modules")
+            _link(s.provider / name, linked / name)
 
 
 def model_files(s: Setup) -> list[dict]:
@@ -494,7 +637,7 @@ def step_models(s: Setup) -> None:
                 raise StepFailed(f"the bundled {f['path']} is not as the catalog pins it")
             continue
         s.need(f"autochart's model {f['path']}")
-        fetch(f"{MODELS_URL}/{f['path']}", dest, f["sha256"], f["size"], say=s.say)
+        fetch([f"{url}/{f['path']}" for url in MODELS_URLS], dest, f["sha256"], f["size"], say=s.say)
 
 
 def hf_home() -> Path:
@@ -506,6 +649,9 @@ SEPARATION, SECTIONS = "htdemucs_6s", "harmonix-all"   # the pipeline's models t
 # allin1's 8 folds are 11.2 MB (DESIGN.md 4.2): fold 0, which model "auto" runs on every device since M6-10, and
 # 9.8 MB that only a model asked for reads. Kept: about 0.1 % of a GPU lane's downloads, and the installed app
 # reads the hub offline (launch.environment), so a model asked for (harmonix-all, say) is there only if fetched now
+SECTIONS_LOST = ("the part that finds a song's sections (allin1) could not be installed, because its file was removed "
+                 "by its publisher or is not on this PC. Charts still work, but the section names in them (intro, "
+                 "verse, chorus, solo) will be rough guesses. There is nothing you need to do.")
 
 
 @contextlib.contextmanager
@@ -537,30 +683,94 @@ def hub_labels() -> dict[tuple[str, str], str]:
     return out
 
 
-def said_downloads(get: Callable[..., str], labels: dict[tuple[str, str], str],
-                   say: Callable[[str], None] = _say) -> Callable[..., str]:
+def hub_pins() -> dict[tuple[str, str], str]:
+    """(repository, file) -> the SHA-256 the pipeline's loaders check it against."""
+    from . import separate
+    from .engines import sections
+    spec = separate.MODELS[SEPARATION]
+    return {**{(spec.repo, f): sha for f, sha in spec.files.items()},
+            **{(sections.ALLIN1_REPO, f): sha for f, sha in
+               (sections.ALLIN1_FOLDS[fold] for fold in sections.ALLIN1_MODELS[SECTIONS])}}
+
+
+def hub_refused(e: BaseException | None) -> int | None:
+    """The status in `e`, an error of the hub's client, when the hub's answer was one of GONE_CODES, else None. Some of
+    its errors hold the response; one that says to check the connection has the real one as its cause."""
+    while e is not None:
+        code = getattr(getattr(e, "response", None), "status_code", None)
+        if code is not None:
+            return code if code in GONE_CODES else None
+        e = e.__cause__
+    return None
+
+
+def said_downloads(get: Callable[..., str], labels: dict[tuple[str, str], str], say: Callable[[str], None] = _say,
+                   pins: dict[tuple[str, str], str] | None = None) -> Callable[..., str]:
     """`get` (hf_hub_download with the cache's settings) with our own lines in place of the hub's bars (which
     HF_HUB_DISABLE_PROGRESS_BARS turns off): for each file it downloads, `fetch <label>: <N> MB` first, when the hub
     gives its size, and `fetch <label>: done, <N> MB` once it is there. A file already in the cache says nothing. The
     size comes from the hub's dry run (`dry_run=True`: a metadata request, none for a file the cache has at the pinned
-    commit); its errors are the download's own."""
+    commit); its errors are the download's own. As `fetch` does: a file the hub no longer has (hub_refused) is Gone, and
+    one just downloaded that is not `pins`' is downloaded once more, then deleted and Gone."""
     def download(repo_id: str, filename: str, **kw) -> str:
-        label = labels.get((repo_id, filename), filename)
-        info = get(repo_id, filename, dry_run=True, **kw)
-        if not info.will_download:
-            return get(repo_id, filename, **kw)
-        if info.file_size is not None:
-            say(f"fetch {label}: {info.file_size // MB} MB")
-        path = get(repo_id, filename, **kw)
+        label, pin = labels.get((repo_id, filename), filename), (pins or {}).get((repo_id, filename))
+        try:
+            info = get(repo_id, filename, dry_run=True, **kw)
+            if not info.will_download:
+                return get(repo_id, filename, **kw)
+            if info.file_size is not None:
+                say(f"fetch {label}: {info.file_size // MB} MB")
+            path = get(repo_id, filename, **kw)
+            if pin is not None and file_sha256(Path(path)) != pin:
+                say(f"fetch {label}: the file is not the pinned one; downloading it again from the start")
+                path = get(repo_id, filename, force_download=True, **kw)
+                if (got := file_sha256(Path(path))) != pin:
+                    say(f"fetch {label}: the file has SHA-256 {got}, not the pinned {pin}")
+                    for wrong in {Path(path).resolve(), Path(path)}:   # the cache's file and its link
+                        wrong.unlink(missing_ok=True)
+                    raise Gone()
+        except StepFailed:
+            raise
+        except Exception as e:
+            code = hub_refused(e)
+            if code is None:
+                raise
+            say(f"fetch {label}: the model hub answered HTTP {code} for {filename} of {repo_id}")
+            raise Gone() from e
         say(f"fetch {label}: done, {Path(path).stat().st_size // MB} MB")
         return path
     return download
 
 
+def get_folds(s: Setup, get: Callable[..., str]) -> None:
+    """allin1's Harmonix folds, each checked. One the hub no longer has (Gone), or that is not here and may not be
+    downloaded, does not fail the install: without the fold that model "auto" runs, songs get librosa's sections
+    (engines/sections.py), which s.warnings says; without another, only a model asked for by name is lost. A failure that
+    may pass (a dropped line, the hub down) fails the step as any other."""
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    from .engines import sections
+    local, lost = not s.download or offline(), []
+    for fold in sections.ALLIN1_MODELS[SECTIONS]:
+        try:
+            sections.checkpoint_paths(fold, get)
+        except Gone:
+            lost.append(fold)
+        except LocalEntryNotFoundError:
+            if not local:
+                raise
+            lost.append(fold)
+    if sections.AUTO_MODEL in lost:
+        s.warnings.append(SECTIONS_LOST)
+        s.say(f"warning: {SECTIONS_LOST}")
+    elif lost:
+        s.say(f"allin1: {len(lost)} of its 8 folds are not to be had; songcharter uses the first one, which is here")
+
+
 def step_pipeline_models(s: Setup) -> None:
     """The pipeline's models, through its own pinned, hash-checked loaders, into the per-user cache: the separation's
-    (htdemucs_6s), allin1's Harmonix folds and ADTOF's weights. The hub's with our lines (said_downloads), no bars
-    and no warnings (hub_quiet); ADTOF's through download_part, whose lines it has."""
+    (htdemucs_6s), allin1's Harmonix folds (get_folds: the one part that may be missing) and ADTOF's weights. The hub's
+    with our lines (said_downloads), no bars and no warnings (hub_quiet); ADTOF's through fetch, whose lines it has."""
     os.environ["HF_HOME"] = str(hf_home())   # before the hub's client is imported: it reads them then
     os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
     os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"   # bars as wide as the terminal (M4-08): said_downloads' lines
@@ -569,9 +779,9 @@ def step_pipeline_models(s: Setup) -> None:
     from huggingface_hub.errors import EntryNotFoundError
 
     from . import separate
-    from .engines import adtof, sections
+    from .engines import adtof
     get = said_downloads(functools.partial(hf_hub_download, cache_dir=str(hf_home() / "hub"), local_files_only=local),
-                         hub_labels(), s.say)
+                         hub_labels(), s.say, hub_pins())
 
     def no_download(url: str, dest: Path) -> None:
         raise StepFailed(f"the ADTOF weights are missing ({url} not downloaded: only checking)")
@@ -579,8 +789,10 @@ def step_pipeline_models(s: Setup) -> None:
     try:
         with hub_quiet():
             separate.model_paths(SEPARATION, get)
-            sections.checkpoint_paths(SECTIONS, get)
+            get_folds(s, get)
         adtof.weights_path(download=no_download if local else None)
+    except StepFailed:   # ours already: said_downloads' and ADTOF's
+        raise
     except (OSError, ValueError, RuntimeError, EntryNotFoundError) as e:   # the hub's: mostly OSErrors
         raise StepFailed(f"{type(e).__name__}: {str(e).strip().splitlines()[0] if str(e).strip() else ''}") from e
 
@@ -607,7 +819,7 @@ def runtime_record(s: Setup) -> dict:
             "allin1_python": str(allin1) if allin1.exists() else None, "node": str(s.node),
             "scan_chart": str(s.runtime / "scan-chart" / "scan.cjs"), "autochart": str(s.autochart),
             "ffmpeg": imageio_ffmpeg.get_ffmpeg_exe(), "hf_home": str(hf_home()), "models_complete": True,
-            "steps": dict(s.done)}
+            "steps": dict(s.done), "warnings": list(s.warnings)}
 
 
 def set_allin1(home: Path, keep: bool) -> bool:
@@ -627,11 +839,13 @@ def set_allin1(home: Path, keep: bool) -> bool:
 
 
 def doctor(home: Path, say: Callable[[str], None] = _say) -> int:
-    """device.report(full=True) with the launcher's environment, into H/doctor.json; 0 when ok, 1 with problems."""
+    """device.report(full=True) with the launcher's environment, into H/doctor.json, what this install goes without
+    (runtime.json's warnings) among its notes, which install.sh's closing summary prints; 0 when ok, 1 with problems."""
     from . import device, launch
     runtime = json.loads(runtime_file(home).read_text(encoding="utf-8"))
     os.environ.update(launch.environment(runtime))
     report = device.report(full=True)
+    report["notes"] = [*(report.get("notes") or []), *(runtime.get("warnings") or [])]
     _write_json(Path(home) / "doctor.json", report)
     n = len(report["problems"])
     say("doctor: OK" if report["ok"] else f"doctor: {n} problem{'s' * (n != 1)} (in {Path(home) / 'doctor.json'})")
@@ -710,8 +924,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return setup(s)
     except (SongcharterError, OSError) as e:
-        say_failed(f"songcharter: {getattr(e, 'step', 'setup')} failed: {_one_line(e)}. Run the same command again "
-                   "to continue.")
+        line = f"songcharter: {getattr(e, 'step', 'setup')} failed: {_one_line(e)}"
+        say_failed(line if isinstance(e, Gone) else f"{line}. Run the same command again to continue.")
         return 2
     except KeyboardInterrupt:
         say_failed("songcharter: setup failed: interrupted. Run the same command again to continue.")

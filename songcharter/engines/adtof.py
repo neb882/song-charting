@@ -68,12 +68,14 @@ class Weights:
     url: str             # at a pinned commit
     sha256: str
     file: str
+    size: int | None = None
+    others: tuple[str, ...] = ()   # more addresses of the same file, tried in order after `url`; none today
 
 
 WEIGHTS = Weights("https://raw.githubusercontent.com/xavriley/ADTOF-pytorch/85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9/"
                   "src/adtof_pytorch/data/adtof_frame_rnn_pytorch_weights.pth",
                   "1bc986e596ec47ba0b44916f87cd4a39f0b2bec23596df3fb5d0e87749217320",
-                  "adtof_frame_rnn_pytorch_weights.pth")  # 3,617,805 bytes
+                  "adtof_frame_rnn_pytorch_weights.pth", 3_617_805)
 
 
 @dataclass(frozen=True)
@@ -103,24 +105,22 @@ def models_dir() -> Path:
     return user_cache() / "models"
 
 
-def _download(url: str, dest: Path) -> None:
-    """runtime.download_part, songcharter's one downloader (resumed, retried, a short or broken-off body never taken
-    for the file), with its lines on stderr."""
-    from ..runtime import download_part
-    download_part(url, dest, say=lambda text: print(text, file=sys.stderr, flush=True))
-
-
 def weights_path(models: Path | str | None = None, download: Callable[[str, Path], None] | None = None) -> Path:
     """The pinned weights file, models/adtof/<file> (models: models_dir() by default), downloaded on first use to a
-    .part file and renamed once its SHA-256 matches. A file already there is checked too. SONGCHARTER_OFFLINE=1
-    forbids the download."""
+    .part file and renamed once its SHA-256 matches: by runtime.fetch, songcharter's one downloader (resumed, retried,
+    each of WEIGHTS' addresses in turn, runtime.Gone when none has the file), with its lines on stderr, or by `download`
+    (a stand-in). A file already there is checked too. SONGCHARTER_OFFLINE=1 forbids the download."""
     path = Path(models or models_dir()) / "adtof" / WEIGHTS.file
     if not path.is_file():
         if os.environ.get("SONGCHARTER_OFFLINE") == "1":
             raise FileNotFoundError(f"the ADTOF weights are not in {path.parent} and SONGCHARTER_OFFLINE=1")
         path.parent.mkdir(parents=True, exist_ok=True)
+        if download is None:
+            from ..runtime import fetch
+            return fetch((WEIGHTS.url, *WEIGHTS.others), path, WEIGHTS.sha256, WEIGHTS.size,
+                         say=lambda text: print(text, file=sys.stderr, flush=True))
         part = path.with_name(path.name + ".part")
-        (download or _download)(WEIGHTS.url, part)
+        download(WEIGHTS.url, part)
         got = _sha256(part)
         if got != WEIGHTS.sha256:
             part.unlink()

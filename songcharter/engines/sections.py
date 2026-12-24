@@ -139,6 +139,7 @@ MEMINFO = Path("/proc/meminfo")
 # what the page's banner says when the sections fall back (Allin1Error.plain; the result's info["plain"])
 FAILED_PLAIN = "allin1 failed (the diagnostics zip has the details)"
 TIMEOUT_PLAIN = "allin1 did not finish in time"
+NO_MODEL_PLAIN = "allin1's model is not on this PC"
 NOT_INSTALLED_PLAIN = "allin1 is not installed"
 LEFT_OUT_PLAIN = "allin1 is left out on this PC to save memory"   # doctor's and the install's memory rule
 KILLED = -9                 # subprocess's returncode for a child ended by SIGKILL (on Linux, the kernel's OOM killer)
@@ -585,7 +586,9 @@ def _allin1_job(song: SongArrays, payload: np.ndarray, data: bytes, out: Path, s
     try:
         checkpoints = checkpoint_paths(model, download)
     except (ImportError, OSError, RuntimeError, ValueError) as e:  # no hub client, no download, not the pinned file
-        raise Allin1Error(f"allin1 weights for {model}: {type(e).__name__}: {e}") from e
+        # an OSError: the file is not here (runtime.get_folds: an install goes on without one the hub no longer has)
+        raise Allin1Error(f"allin1 weights for {model}: {type(e).__name__}: {e}",
+                          NO_MODEL_PLAIN if isinstance(e, OSError) else None) from e
     threads = s.threads or max(1, (os.cpu_count() or 2) - 1)
     t0 = time.perf_counter()  # reported only
     with tempfile.TemporaryDirectory(prefix="allin1-") as tmp:

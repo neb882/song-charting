@@ -359,6 +359,20 @@ def test_no_huggingface_hub_falls_back_too(tmp_path, fallback, monkeypatch):
     assert r.backend == "librosa" and "allin1 weights for harmonix-fold0: ModuleNotFoundError" in fallback[0][0]
 
 
+def test_a_fold_that_is_not_here_falls_back_in_plain_words(tmp_path, fallback):
+    """An install goes on without a fold the hub no longer has (runtime.get_folds): each chart then takes the fallback,
+    and the page says why in words of its own."""
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    def no_download(repo, file, *, revision):
+        raise LocalEntryNotFoundError(f"{file} is not in the cache")
+
+    mix, stems = song(2.0)
+    r = find_sections(mix, stems, tmp_path / "out", Settings(python="py"), run=FakeAllin1(), download=no_download)
+    assert r.backend == "librosa" and r.info["plain"] == S.NO_MODEL_PLAIN == "allin1's model is not on this PC"
+    assert "allin1 weights for harmonix-fold0: LocalEntryNotFoundError" in fallback[0][0]
+
+
 def test_the_python_comes_from_the_setting_the_environment_or_this_python(monkeypatch):
     monkeypatch.setenv(S.ENV_PYTHON, "/from/env/python")
     assert S.allin1_python(Settings()) == "/from/env/python"
