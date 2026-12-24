@@ -635,7 +635,8 @@ def made_up_run(tmp_path) -> tuple[Path, Path]:
     run = tmp_path / "run"
     (run / "aaa").mkdir(parents=True)
     (run / "summary.json").write_text(json.dumps({"golden": 1, "code": {"commit": "c0ffee", "dirty": []}, "songs": {
-        "aaa": {"exit": 0, "gate_ok": True, "folder": "aaa"}, "bbb": {"exit": 2, "gate_ok": None, "folder": None}},
+        "aaa": {"exit": 0, "gate_ok": True, "gate_kinds": {"warning:share": 1}, "folder": "aaa"},
+        "bbb": {"exit": 2, "gate_ok": None, "folder": None}},
         "run": {"refs": str(refs), "work": str(tmp_path / "work")}}))
     return run, refs
 
@@ -654,6 +655,7 @@ def test_score_scores_ours_against_every_chart_and_the_humans_against_the_primar
     assert calls == [("stress/aaa", "run/aaa", None, 30), (f"stress/aaa/alt/{md5(2)}", "run/aaa", None, 30),
                      ("stress/aaa", f"stress/aaa/alt/{md5(2)}/ref", "input.wav", 30)]
     a = scores["songs"]["aaa"]
+    assert a["gate_kinds"] == {"warning:share": 1} and scores["songs"]["bbb"]["gate_kinds"] is None
     assert a["refs"] == ["primary", "alt1", "alt2"] and a["unscored"] == {"alt2": "no guitar, bass or drums notes"}
     assert list(a["ours"]) == ["primary", "alt1"] and list(a["humans"]) == ["alt1"]
     g = a["ours"]["primary"]["parts"]["guitar"]
@@ -690,6 +692,17 @@ def test_compare_exits_1_when_a_primary_f1_falls_by_more_than_001(tmp_path, caps
     assert f"F1@50 down by more than 0.01): {code}" in out
     assert f"| aaa | guitar | primary | 0.800 → {new['guitar']:.3f} ({new['guitar'] - 0.8:+.3f})" in out
     assert f"| 0.950 → {new.get('f100', 0.95):.3f} (" in out
+
+
+def test_compare_exits_1_on_a_new_kind_of_gate_issue():
+    old, new = scores_with(guitar=0.8), scores_with(guitar=0.8)
+    new["songs"]["aaa"]["gate_kinds"] = {"warning:ladder": 1, "warning:share": 2}
+    text, code, bad = S.compare_scores(old, new)   # scores made before they were recorded
+    assert code == 0 and "were not compared (the old scores do not record them): aaa." in text
+    old["songs"]["aaa"]["gate_kinds"] = {"warning:share": 1, "warning:noStarPower": 1}
+    text, code, bad = S.compare_scores(old, new)
+    assert code == 1 and bad == ["aaa: the gate finds a new kind of issue: warning:ladder"] and bad[0] in text
+    assert S.compare_scores(new, new)[1] == 0
 
 
 def test_compare_ignores_an_alt_and_refuses_what_is_not_scores(tmp_path, capsys):

@@ -93,7 +93,8 @@ solo would move.
 - **`diff`** compares two summaries. `--expect` names the parts the change was meant to touch: `none`, or parts and
   `part:difficulty` pairs. A part and difficulty whose hash changed, appeared or vanished is "changed" when it is
   expected and UNEXPECTED when it is not. So is a song that is missing from either summary, whose build failed, or
-  whose gate changed, and, for the runs as a whole, an engine rerun in one run only, an engine whose kept output is
+  whose gate changed or finds a kind of issue it did not find in the old run (a warning passes the gate, so it shows
+  here), and, for the runs as a whole, an engine rerun in one run only, an engine whose kept output is
   another commit's, and sections from different backends (named above the verdict). `report.md` and `report.json`
   (beside the new summary unless `--out` says otherwise) give a table per song (status, onsets old → new, F1@50 old →
   new), the F1 pooled over the songs per part and difficulty, and which engines ran. Exit 0, or 1 when anything is
@@ -155,7 +156,8 @@ python eval/stress.py align break /path/to/a/file/of/the/song.mp3               
   `silent_onsets`, and `songcharter.preview`'s flags with the kept folder's stems). Repeat consistency (the feel
   note's 4) is not measured yet (M5-99).
 - **`stress.py compare OLD NEW`** (stress_scores.json files or the run folders holding them) puts every number of
-  ours side by side and exits 1 when any part's F1@50 against the primary chart falls by more than 0.01 or is gone:
+  ours side by side and exits 1 when any part's F1@50 against the primary chart falls by more than 0.01 or is gone,
+  or when a song's gate finds a new kind of issue:
   the stress check of `docs/work-orders/M5-00-plan.md` section 7.
 - **`stress.py lyrics ID [--run RUN_DIR]`** reads the words of the primary package's lyric events in memory, charts
   the song's input.wav with them through `songcharter.pipeline` in process (1 take, CPU, no preview) into a temporary

@@ -8,8 +8,9 @@ to touch is seen (DESIGN.md 3.6). Run from the root of a checkout (Linux or WSL)
 **run** builds every song of the reference set with `songcharter chart` from the checkout `--code` (default: this
 one): every level (--levels all), one guitar take, no preview, on the CPU. It writes the song folders to <out>/<id>/
 (<id>.failed when the gate fails) and <out>/summary.json:
-  * `songs`: for each song, its build's exit status and gate, and for each part and difficulty the number of onsets
-    (a chord is one), of notes and the track's hash as Clone Hero reads the folder (scan-chart through
+  * `songs`: for each song, its build's exit status and gate (`gate_kinds`: its issues counted per kind, warnings
+    too, report.json's gate.by_kind), and for each part and difficulty the number of onsets (a chord is one), of
+    notes and the track's hash as Clone Hero reads the folder (scan-chart through
     eval/scorer/scan_notes.cjs: its calculateTrackHash, which covers the tempo map, the star power, solos and drum
     fills and every note's tick, length, type and flags); for the songs with a human chart, eval/scorer/score.py's
     F1@50 and F1@100 of every part and difficulty both charts have, and the beat F1;
@@ -58,7 +59,9 @@ golden set's.
 **diff** compares two summaries (files, or the folders holding them). `--expect` names the parts the change was
 meant to touch: `guitar`, `bass:hard`, ... (comma-separated), or `none`. A part and difficulty whose hash changed (or
 that appeared or vanished, or whose song's chart delay changed) is "changed" when expected, else UNEXPECTED; so is a
-song missing from either, or whose build's exit status or gate changed. So are, for the runs as a whole, an engine
+song missing from either, or whose build's exit status or gate changed, or whose gate finds a kind of issue it did
+not find in the old run (`warning:ladder`, ...: a chart with one passes the gate, so it shows here; an old summary
+that does not record the kinds is only noted). So are, for the runs as a whole, an engine
 rerun in one run and not the other, an engine that answered from a kept folder its code no longer matches, and a
 sections backend that differs between the runs (named above the verdict). Writes report.md and report.json (default:
 beside NEW's summary): a table per song (status, onsets old -> new, F1@50 old -> new) and the F1 pooled over the
@@ -575,7 +578,8 @@ def build_song(song: Song, ctx: Context, logs: Path) -> tuple[dict, dict]:
     entry: dict = {"has_ref": song.has_ref, "exit": code, "gate_ok": None, "folder": None}
     folder = out if out.is_dir() else failed if failed.is_dir() else None
     if code in (0, 1) and folder is not None:
-        entry.update(gate_ok=code == 0, folder=folder.name)
+        entry.update(gate_ok=code == 0, folder=folder.name,
+                     gate_kinds=((read_json(folder / "report.json") or {}).get("gate") or {}).get("by_kind"))
         t1 = time.perf_counter()
         entry.update(song_entry(ctx.scan(folder, ctx.env)))
         timing["scan_seconds"] = round(time.perf_counter() - t1, 1)
@@ -889,6 +893,12 @@ def compare(old: dict, new: dict, expect: frozenset[tuple[str, str | None]]) -> 
                  f"{_gate(n.get('gate_ok'))}")
         elif o.get("exit") not in (0, 1):
             find(f"not compared: the build failed in both runs (exit {o.get('exit')})")
+        if n.get("gate_kinds") is not None and o.get("gate_kinds") is None:
+            find("the old summary does not record the gate's kinds of issue: not compared", bad=False)
+        else:
+            kinds = sorted(set(n.get("gate_kinds") or {}) - set(o.get("gate_kinds") or {}))
+            if kinds:
+                find(f"the gate finds a new kind of issue: {', '.join(kinds)}")
         moved = (o.get("delay"), o.get("chart_offset")) != (n.get("delay"), n.get("chart_offset"))
         if moved:
             find(f"the chart's delay changed ({o.get('delay')} / {o.get('chart_offset')} -> {n.get('delay')} / "

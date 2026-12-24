@@ -4,7 +4,8 @@ of a checkout:
 
     python eval/stress.py songs [--json] [--local FILE]       the set: eval/stress.json and the owner's local list
     python eval/stress.py score RUN_DIR [--refs DIR] [--work DIR] [--windows 30]
-    python eval/stress.py compare OLD NEW                      exit 1 when a primary F1@50 falls by more than 0.01
+    python eval/stress.py compare OLD NEW                      exit 1 when a primary F1@50 falls by more than 0.01 or
+                                                               the gate finds a new kind of issue
     python eval/stress.py align ID FILE [--refs DIR]           a file's audio against the song's input.wav
     python eval/stress.py lyrics ID [--run RUN_DIR] [--refs DIR] [--tmp DIR]
     python eval/stress.py baseline RUN_DIR OUT                 summary.json and stress_scores.json, scrubbed
@@ -30,7 +31,9 @@ measured here (M5-99). A human chart with no guitar, bass or drums part is liste
 
 **compare** puts two stress_scores.json (files or the run folders holding them) side by side: every number of
 ours against the primary, old and new. Exit 1 when any part's F1@50 against the primary falls by more than 0.01 or
-is gone (the stress check's regression rule), 0 otherwise, 2 when they cannot be compared.
+is gone (the stress check's regression rule), or when a song's gate finds a kind of issue it did not find in the old
+run (golden's summary.json records them; scores made before it did are not compared, and it says so), 0 otherwise,
+2 when they cannot be compared.
 
 **align** runs score.py's windowed cross-correlation of a file against the song's input.wav: aligned when most
 windows peak at 0.3 or more and the lags' MAD is under 2 ms (exit 0), else exit 1.
@@ -267,7 +270,8 @@ def score_run(run_dir: Path, refs: Path | None = None, work: Path | None = None,
         primary, inp = Path(song["folder"]), Path(song["folder"]) / "input.wav"
         alts = song.get("alts") or []
         res: dict = {"slot": song.get("slot"), "charts": 1 + len(alts), "gate_ok": entry.get("gate_ok"),
-                     "refs": ["primary"] + [a["label"] for a in alts], "unscored": {}, "ours": {}, "humans": {}}
+                     "gate_kinds": entry.get("gate_kinds"), "refs": ["primary"] + [a["label"] for a in alts],
+                     "unscored": {}, "ours": {}, "humans": {}}
         songs[sid] = res
         folder = run_dir / entry["folder"] if entry.get("folder") else None
         if folder is None or not folder.is_dir():
@@ -401,17 +405,24 @@ def _ours(x):
 
 def compare_scores(old: dict, new: dict) -> tuple[str, int, list[str]]:
     """The two runs' tables side by side (ours against every human chart), and the regressions: a part whose F1@50
-    against the primary fell by more than REGRESSION, or that is gone."""
+    against the primary fell by more than REGRESSION, or that is gone; or a song whose gate finds a kind of issue it did
+    not find in the old run."""
     lines = [f"# Stress check: {(old.get('code') or {}).get('commit') or '?'} → "
              f"{(new.get('code') or {}).get('commit') or '?'}", "",
              "| song | part | vs | " + " | ".join(n for n, _, _ in COMPARED) + " |",
              "|---|---|---|" + "---|" * len(COMPARED)]
-    bad = []
+    bad, unknown = [], []
     for sid in list(old["songs"]) + [s for s in new["songs"] if s not in old["songs"]]:
         o, n = old["songs"].get(sid), new["songs"].get(sid)
         if o is None or n is None:
             bad.append(f"{sid}: only in the {'new' if o is None else 'old'} scores")
             continue
+        if n.get("gate_kinds") is not None and o.get("gate_kinds") is None:
+            unknown.append(sid)
+        else:
+            kinds = sorted(set(n.get("gate_kinds") or {}) - set(o.get("gate_kinds") or {}))
+            if kinds:
+                bad.append(f"{sid}: the gate finds a new kind of issue: {', '.join(kinds)}")
         labels = list(o.get("ours", {})) + [k for k in n.get("ours", {}) if k not in o.get("ours", {})]
         for part in PARTS:
             for lab in labels:
@@ -434,8 +445,11 @@ def compare_scores(old: dict, new: dict) -> tuple[str, int, list[str]]:
         if to and tn:
             lines.append(f"| {sid} | beat lines | primary | beat F1 {_f(to['beat_f1'])} → {_f(tn['beat_f1'])}; "
                          f"downbeat F1 {_f(to['downbeat_f1'])} → {_f(tn['downbeat_f1'])} |" + " |" * (len(COMPARED) - 1))
-    lines += ["", f"**Regressions (a primary F1@50 down by more than {REGRESSION}): {len(bad)}**"
-              + (f": {'; '.join(bad)}." if bad else ".")]
+    lines += ["", f"**Regressions (a new kind of gate issue, or a primary F1@50 down by more than {REGRESSION}): "
+              f"{len(bad)}**" + (f": {'; '.join(bad)}." if bad else ".")]
+    if unknown:
+        lines += ["", f"The gate's kinds of issue were not compared (the old scores do not record them): "
+                      f"{', '.join(unknown)}."]
     return "\n".join(lines) + "\n", 1 if bad else 0, bad
 
 
