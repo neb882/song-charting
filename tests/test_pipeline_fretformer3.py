@@ -2,13 +2,16 @@
 its stand-in separation, drums and sections, with the real module (engines/fretformer3.py) running test_fretformer3's
 stand-in engine: a node program that writes the files the real one writes. Decode, assembly, the gate and the readers are
 the real ones. Every name and tune is made up."""
+import gc
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import weakref
 import zipfile
 from pathlib import Path
 
@@ -25,6 +28,7 @@ from songcharter.importers import read_song
 from songcharter.ui import estimate, feedback
 from songcharter.ui import jobs as J
 from test_fretformer3 import NODE, Stand
+from test_lyrics import TEXT, WORDS, with_lyrics
 from test_pipeline import (DURATION, codec, default_work, drum_times, kept_codec, own_cache, standins,  # noqa: F401
                            write_song)
 
@@ -236,6 +240,64 @@ def test_a_second_run_is_answered_from_the_kept_files(new):
     assert not any(e["event"] == "progress" for e in new.events)
 
 
+def test_one_part_made_again_is_not_a_cached_stage(new):
+    """Golden runs trust the stage's word that the engine did not run (eval/golden.py, `_ran`)."""
+    first = new.chart(instruments=("guitar", "bass"))
+    (first.work / "f3" / "bass_seed1" / "take.json").unlink()
+    again = new.chart("Again", instruments=("guitar", "bass"))
+    assert [c["part"] for c in new.calls()] == ["guitar", "bass", "bass"]
+    assert [s.cached for s in again.stages if s.name == "guitar"] == [False]
+    assert [s["cached"] for s in json_of(again.work / "pipeline.json")["stages"] if s["stage"] == "guitar"] == [False]
+
+
+def test_a_work_folder_of_the_persons_own_holds_the_engines_scratch(new, tmp_path):
+    """--work, as the golden runs give it: the scratch goes inside it, nothing beside the song, and a second run is fed."""
+    work, beside = tmp_path / "mine", sorted(new.song.parent.iterdir())
+    first = new.chart(work=work, instruments=("guitar", "bass"))
+    [folder] = (work / "f3" / "work" / "f3").iterdir()
+    assert first.ok and first.scratch is None and folder.name.endswith("-cpu3") and list(folder.rglob("*"))
+    assert all(c["job"]["cacheDir"] == str(folder) for c in new.calls())
+    assert set(new.song.parent.iterdir()) - set(beside) <= {work, tmp_path / "out", cache.cache_root()}
+    again = new.chart("Again", work=work, instruments=("guitar", "bass"))
+    assert len(new.calls()) == 2 and [s.cached for s in again.stages if s.name == "guitar"] == [True]
+    assert (first.folder / "notes.chart").read_bytes() == (again.folder / "notes.chart").read_bytes()
+
+
+def test_the_lyrics_are_in_a_chart_of_the_new_engine(new):
+    """Aligned as with today's engine, and in the chart alone: no word in the records or among the engine's files."""
+    engines = with_lyrics()()
+    result = new.chart(engines=engines, instruments=("bass",), lyrics=TEXT)
+    assert result.ok and names(engines.calls) == ["separate", "sections", "lyrics"]
+    assert len(re.findall(r'E "lyric ', (result.folder / "notes.chart").read_text(encoding="utf-8"))) >= len(WORDS)
+    assert result.lyrics["added"] and json_of(result.work / "pipeline.json")["lyrics"]["added"]
+    said = json.dumps([new.calls(), new.events, new.said])
+    texts = [p for top in (result.folder, result.work, result.scratch) for p in top.rglob("*")
+             if p.is_file() and p.name != "notes.chart" and p.suffix in (".json", ".log", ".ini")]
+    said += "".join(p.read_text(encoding="utf-8") for p in texts)
+    assert texts and not [w for w in WORDS if re.search(rf"\b{re.escape(w)}\b", said)]
+
+
+def test_the_songs_arrays_are_let_go_before_the_engine_runs(new, monkeypatch):
+    """The engine needs the memory, about 1.5 GB of them on a song of 10 minutes."""
+    read, held = [], []
+    real = P._reload
+
+    def reload(*a):
+        mix, stems = real(*a)
+        read.extend(weakref.ref(y) for y in (mix, *stems.values()))
+        return mix, stems
+    monkeypatch.setattr(P, "_reload", reload)
+
+    class Counts(standins()):
+        def fretformer3(self, *a, **k):
+            gc.collect()
+            held.append(sum(r() is not None for r in read))
+            return super().fretformer3(*a, **k)
+    engines = Counts()
+    assert new.chart(engines=engines, instruments=("bass",)).ok
+    assert len(read) == 7 and engines.alive == [0] and held == [0]
+
+
 def test_a_seed_is_one_other_chart(new):
     first, other = new.chart(), new.chart("Other", seed=3)
     assert [c["job"]["generation"]["resolved"]["seed"] for c in new.calls()] == [1, 1, 4, 4]
@@ -322,6 +384,34 @@ def test_a_failure_reads_as_the_module_words_it(new, monkeypatch, capsys, tmp_pa
     assert "Traceback" not in out.err and not (tmp_path / "Out").exists()
 
 
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+def test_a_disk_that_stays_full_says_so(new, monkeypatch, capsys, tmp_path):
+    """The run's record cannot be written either, onto the same disk: the module's words still reach the person, and no
+    empty record is left."""
+    new.behave(**FAILS["disk"][0])
+    monkeypatch.setattr(P, "Engines", standins())
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "pipeline.json").symlink_to("/dev/full")
+    assert run(new, tmp_path, "--work", str(work)) == 2
+    err = capsys.readouterr().err
+    assert ("songcharter: error: The disk is full, so the new engine could not finish the guitar. Free some space and chart "
+            "the song again.") in err
+    assert "record of this run could not be saved" in err and "Traceback" not in err
+    assert not (work / "pipeline.json").is_symlink() and not (work / "pipeline.json").exists()
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize("engine", P.ENGINES)
+def test_a_finished_chart_stands_without_its_record(new, tmp_path, engine):
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "pipeline.json").symlink_to("/dev/full")
+    result = new.chart(engine=engine, work=work, instruments=("guitar",))
+    assert result.ok and read_song(result.folder).parts and not (work / "pipeline.json").is_symlink()
+    assert [w for w in result.warnings if "record of this run could not be saved" in w] == result.warnings[-1:]
+
+
 def test_for_terminal_leaves_other_words_alone():
     assert F.for_terminal("Free some space and chart the song again.") == "Free some space and chart the song again."
     assert F.for_terminal('To chart now, choose "The one from 0.5".') == "To chart now, add --engine fretformer2."
@@ -331,6 +421,14 @@ def test_for_terminal_leaves_other_words_alone():
 
 def _file_gone(new, home, monkeypatch):
     (new.root / "models3/f3-bass-1" / Path(F.needed(("bass",))[-1]).name).unlink()
+
+
+def _cut_short(new, home, monkeypatch):
+    (new.root / "src3/engine/manifest.json").write_bytes(b"")
+
+
+def _node_gone(new, home, monkeypatch):
+    monkeypatch.setenv("SONGCHARTER_NODE", str(home / "gone" / "node"))
 
 
 def _runtime(**says):
@@ -344,6 +442,8 @@ def _runtime(**says):
 
 NOT_READY = {
     "a file gone": (_file_gone, "1 of its files is missing"),
+    "a list cut short": (_cut_short, "1 of its files is missing or damaged"),
+    "node gone": (_node_gone, "1 of its files is missing"),
     "the install says so": (_runtime(engine3={"ready": False, "missing": ["a", "b"]}), "2 of its files are missing"),
     "it says so and cannot say what": (_runtime(engine3={"ready": False}), "some of its files are missing"),
     "an update that stopped": (_runtime(songcharter="0.0.1", engine3={"ready": True}), "some of its files are missing")}

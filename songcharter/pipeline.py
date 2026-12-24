@@ -115,7 +115,7 @@
     without the guitar charted is refused, as more than one take is.
   * **Errors.** What the user can act on (a bad input or option, a missing or failing component) raises an
     errors.InputError or errors.ToolError, or an OSError; anything else is a bug. Either way pipeline.json keeps
-    the error and its traceback.
+    the error and its traceback; when it cannot be written (a full disk) that is a warning, and the run ends as it did.
   * **The work folder** is <cache>/work/<name>-<key> in the per-user cache (cache.py: %LOCALAPPDATA%\\songcharter
     on Windows, $XDG_CACHE_HOME/songcharter (else ~/.cache/songcharter) elsewhere, or $SONGCHARTER_CACHE), keyed
     by the song file's SHA-256, so the same file reuses it whatever the output; autochart's own scratch folder sits
@@ -153,6 +153,7 @@ The heavy stages are the methods of `Engines`, so tests stand in for them; impor
 """
 from __future__ import annotations
 
+import contextlib
 import errno
 import functools
 import hashlib
@@ -1402,8 +1403,14 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
         report["warnings"] = warnings
         report["total_seconds"] = round(sum(s.seconds for s in stages), 2)
         report["peak_rss_mb"] = _peak_rss_mb()
-        (work / "pipeline.json").write_text(json.dumps(report, indent=1, ensure_ascii=False, default=str) + "\n",
-                                            encoding="utf-8")
+        try:
+            (work / "pipeline.json").write_text(json.dumps(report, indent=1, ensure_ascii=False, default=str) + "\n",
+                                                encoding="utf-8")
+        except OSError as e:   # the disk that is full: how the run ended stands, and its own words reach the person
+            with contextlib.suppress(OSError):
+                (work / "pipeline.json").unlink()   # cut short, or an earlier run's
+            warn(f"the record of this run could not be saved ({e.strerror or type(e).__name__}), so a diagnostics zip "
+                 "will not have it")
 
 
 def _engine_stages(audio: Path, work: Path, scratch: Path | None, options: Options, engines: Engines, meta: dict,
