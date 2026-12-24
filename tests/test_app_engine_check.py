@@ -362,6 +362,11 @@ def test_a_whole_song_from_the_engines_files_to_its_numbers(whole_song):
             C.make_charts("public6", label, places, lambda line: None)
     assert not (places.out / label / "made.json").exists()
     assert (places.out / "work" / label / "app" / "no-engine" / "ENGINE-WAS-STARTED").exists()
+    with pytest.MonkeyPatch.context() as mp:                          # a chart is there, but not of these files alone
+        mp.setattr(C, "used_the_placed", lambda *a: ["planted"])
+        with pytest.raises(ToolError, match="not made from the test's files alone: planted"):
+            C.make_charts("public6", label, places, lambda line: None)
+    assert not (places.out / label / "made.json").exists()
     commands.clear()
     assert C.main(["song", "--songs", "public6", "--only", label, "--out", str(places.out), "--refs", str(places.refs), "--engine",
                    places.engine, "--jobs", places.jobs, "--old", str(places.old)]) == 0
