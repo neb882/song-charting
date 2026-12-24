@@ -122,12 +122,24 @@ reviewed, merged work then found 3 real issues, none of them major.]
 ## Measurements and bars
 
 A plan fixes each question's bar before any number is seen, and each order restates its own.
-- **One primary measure** per question, one that sees its aim (chords: chord precision; repeats: consistency; fast
-  runs: recall in the fast windows), named before the numbers. [F1 against the human charts cannot see chords,
-  fretting or repeats, so a question about those needs a measure that can.]
-- **Adopt** when the 95 % confidence interval of that measure's difference is above 0, and the lower end of F1@50's
-  difference is above -0.005 (non-inferiority). [So a change aimed at chords or repeats cannot buy its gain with
-  timing agreement.]
+- **One primary measure** per question, one that sees its aim (chords: chord precision; repeats: consistency), named
+  before the numbers. Fast runs are two questions, never one F1 [extra notes win an F1 there wherever they land]:
+  - *thinness*: `fast_runs.notes.ratio_cand_ref` moving toward 1.0 and not above about 1.05, with `peak_1s` beside it;
+  - *placement*: `fast_runs.placement_25ms.f1`, read against `even` (as many notes spread evenly) as its floor and the
+    quantized human chart as its ceiling.
+- **The metronome beside every F1.** An F1 is reported with score.py's metronome beside it; a gain on a song where ours is
+  below it is not called a good chart. The constant offset is reported as its own number, for the player hears it.
+- **Cut the noise before widening a margin.** Compare old and new code on the same takes, or average the seeds there are.
+- **Adopt** when the 95 % confidence interval of the primary measure's difference is above 0, and the lower end of F1@50's
+  difference is above the guard: **-0.005** for a change judged on the same takes, **-0.015** only for a change that must
+  redraw the takes (an engine setting, another device). [At the spread of redrawn takes, se 0.0048, -0.005 refuses 82 % of
+  changes that cost nothing; -0.015 passes 88 % of them and 18 % of true losses of 0.01; -0.020 would pass 55 % of those,
+  so it is not used.]
+- **A limit on the sum:** the pooled F1@50 of any part stays within 0.01 of v0.5.0's on the reference set, however many
+  changes were let through one by one. [Small accepted losses add up unseen.]
+- **Compute a bar's pass rate before the run,** at the effect the bar itself names, from the spread already measured. Under
+  about 60 % the run is not made: more songs, less noise or another bar first. [M7-01's HOPO bar would have passed a true
+  +0.02 in 3 % of runs.]
 - **The worst song** is looked at or listened to, and said in the report; it is not a veto by itself. [One song's drop
   is often its alignment or its human chart; looking finds breakage a number hides.]
 - **Each bar states its smallest detectable effect** at the songs it has. [So a null result reads as "could not see
@@ -163,6 +175,10 @@ A plan fixes each question's bar before any number is seen, and each order resta
   2. The golden charts show no UNEXPECTED change on the whole reference set: `eval/README.md`'s commands (Golden
      charts), run from the release's checkout with the last friend release checked out at `/dev/shm/golden-old` and
      every variable it names set. Read `report.md`: the pooled F1 per part, and the engines that ran.
+     - `golden diff` exits 1 on WORSE too: a pooled F1@50 or beat F1 down more than 0.002, on a part `--expect` names as well.
+       A meant fall is let through with `--accept-drop part:difficulty=size`, by the orchestrator, and the merge's report says
+       which and why. A base made before a scorer change is scored again first (`python -m eval.golden rescore OLD`).
+     - A change to a measuring tool runs `python eval/scorer/plant_faults.py` and adds its own faults to it.
   3. The held-out songs are scored (Measurements and bars), and their numbers go in the gate's report. Until the
      owner has picked them, the gate skips this step and its report says so.
   4. The full review workflow runs over the integrated release only when its diff from the last friend release
