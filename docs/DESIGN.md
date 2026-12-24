@@ -2341,15 +2341,18 @@ later than Expert.
   - An output folder that holds anything the tool does not write is refused (exit 2) rather than cleaned, so an
     `--out` that points at Clone Hero's Songs folder is safe. Dotfiles, `Thumbs.db` and `desktop.ini` are tolerated.
   - **The chart that was there is kept** (`--keep-earlier DIR`, which only the page's charts pass, with
-    `<home>/replaced`) [code: `assemble._swap`; tests/test_keep_earlier.py]: someone who edits a chart by hand and
-    charts the song again (to add the stems, say) lost the edits, with no copy. Now, when the earlier folder's
-    notes.chart differs from the new one, or the folder holds files of the person's own (not refused then), the whole
-    folder moves to `DIR/<yyyyMMdd-HHmmss>/<its name>` when the new build takes its place, never before; with the
-    same notes nothing is kept. It is two renames; when DIR is on another file system, the old folder is copied there
-    first and deleted last. A swap that fails leaves the old chart where it was, and the chart stops with an error
-    (exit 2). A failed build in `.failed` that was edited, or whose hash is not recorded, is not cleared by the next
-    good one. Nothing prunes `replaced/`. The rule goes by notes.chart alone: an edit of song.ini only is still
-    replaced. report.json's `notes_sha256` is notes.chart as built, by which `assemble.edited` tells a later edit.
+    `<home>/replaced`) [code: `assemble.as_built`, `_swap`; tests/test_keep_earlier.py]: nothing a person put or
+    changed in a chart's folder is destroyed by charting the song again, by a cancel, or by a later good chart.
+    report.json's `files` has the SHA-256 of every other file of the folder as built, and `as_built` compares: True
+    (every file there and unchanged, nothing else but dotfiles, `Thumbs.db` and `desktop.ini`), False (one changed,
+    added or removed) or None (no record: an older version's chart). The new build replaces the earlier folder in
+    place only when that is True and the notes.chart is the same; else the whole folder moves to
+    `DIR/<yyyyMMdd-HHmmss>/<its name>` when the new build takes its place, never before. So a new cover, an edited
+    song.ini and another song.ogg are kept as edited notes are, and an older version's chart is moved, not
+    overwritten. It is two renames; when DIR is on another file system, the old folder is copied there first and
+    deleted last. A swap that fails leaves the old chart where it was, and the chart stops with an error (exit 2).
+    The next good build clears a `.failed` one only when `as_built` is True. An edit of report.json itself is not
+    seen. Nothing prunes `replaced/`. Without the option, a folder with files of the person's own is refused as above.
   - song.ini needs album, genre and year (charter defaults to "songcharter"); the config's numbers must be JSON
     numbers.
   - **The end of the audio.** `noteAfterAudio` is our own rule, not scan-chart's. scan-chart 8.0.3 measures no audio:
@@ -2674,10 +2677,11 @@ cannot move (no file in `eval/golden.py`'s `ENGINE_FILES` changed).
   still has the size it recorded (a picture the person put in its place under the same name is theirs). v0.1 wrote none,
   so one in a folder it made is the person's (a Clone Hero player can drop one into a song folder): the output
   check refuses that folder ("holds what a build does not write"), as v0.1.0 did, and nothing deletes the file. A
-  background a build recorded is replaced by the next one's, or removed by a build without one. (Album art was
-  among v0.1's `OUTPUT_FILES` already, so `album.*` keeps v0.1's rule: a build's own.) The page's install into
-  Clone Hero is apart: it moves an older folder of ours to `replaced/` whole (§4.5), and so does a chart made again
-  on the page (§2.13).
+  background a build recorded is replaced by the next one's, or removed by a build without one. Album art goes by the
+  same rule where the report has an `art` record that says whether the build added it; without one `album.*` keeps
+  v0.1's rule, a build's own. Where the report has `files` (§2.13), the picture's SHA-256 counts with its size. The
+  page's install into Clone Hero is apart: it moves an older folder of ours to `replaced/` whole (§4.5), and so does
+  a chart made again on the page (§2.13).
 - **The page:** two optional pickers in the options, uploaded as the song is (`POST /api/upload/image`: the same
   guards and `uploads/` pruning, 20 MB, checked as the chart checks them); the job's options carry their upload ids,
   which the server turns into paths. The Done screen shows the album art beside the song's name, and a line when there
@@ -3283,10 +3287,12 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     that has gone is refused by the song's name ("<name>'s folder is not there any more: it was moved or deleted"),
     and the refusal is cleared when a later open is asked.
   - **The chart it replaced** [tests/test_keep_earlier.py]: when a song charted again took the place of a chart with
-    other notes, that chart is in `replaced/` (§2.13), and the Done screen says "Your earlier chart of this song was
-    kept." with **Open** (`POST /api/open {"what": "earlier"}`). The options say beforehand when the chart it would
-    replace was edited by hand (the upload's answer, `edited`). A cancel or a crash after the swap (the preview runs
-    after it) puts the earlier chart back (`Jobs._put_back`); if songcharter itself is killed at that moment, the
+    other notes, or one somebody changed a file of, that chart is in `replaced/` (§2.13), and the Done screen says
+    "Your earlier chart of this song was kept." with **Open** (`POST /api/open {"what": "earlier"}`). The options say
+    beforehand when files in the folder it would replace were changed (the upload's answer, `edited`; nothing for an
+    older version's chart, where that is not known). A cancel or a crash after the swap (the preview runs after it)
+    puts the earlier chart back (`Jobs._put_back`), and the new one, when somebody changed it meanwhile, goes into
+    `replaced/` instead of being deleted; if songcharter itself is killed at that moment, the
     earlier chart stays in `replaced/`.
   - **Flags to pictures and sound:** the results carry each flag's part, start and page (`flag_at`: the start read
     from the flag's own text, `preview.Flag`'s "m:ss.s"; the page `floor(start / 60) + 1`, 60 s being
