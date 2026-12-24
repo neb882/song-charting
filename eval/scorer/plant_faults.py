@@ -73,9 +73,20 @@ FAULTS = [
     Fault("the worse grid is the metronome's", SCORE, "m['metronome'] = {'onset_%dms' % int(tol * 1000): max(",
           "m['metronome'] = {'onset_%dms' % int(tol * 1000): min("),
     Fault("a window's metronome is the worst", SCORE, "row['metronome'] = max(", "row['metronome'] = min("),
+    # fast runs
+    Fault("placement in fast runs at 50 ms", SCORE, "FAST_GAP, FAST_NOTES, FAST_TOL = 0.125, 8, 0.025",
+          "FAST_GAP, FAST_NOTES, FAST_TOL = 0.125, 8, 0.050"),
+    Fault("fast runs judged with the offset left on", SCORE, "fast_runs([o['t'] for o in ro], on_time)",
+          "fast_runs([o['t'] for o in ro], [o['t'] for o in co])"),
+    Fault("a fast run may have a gap", SCORE, "rt[i] - rt[i - 1] > FAST_GAP + EPS:", "rt[i] - rt[i - 1] > 0.130:"),
+    Fault("the even spread starts in one place", SCORE, "FAST_PHASES = 20 ", "FAST_PHASES = 1 "),
+    Fault("the ratio is the human's over ours", SCORE, "'ratio_cand_ref': ratio(nc, nr)}",
+          "'ratio_cand_ref': ratio(nr, nc)}"),
     # disco flips
-    Fault("a disco flip left as written", SCAN, "if (!n.flags.includes('disco') || !swap[n.type]) return n;", "return n;"),
-    Fault("a noflip section flipped too", SCAN, "!n.flags.includes('disco')", "!n.flags.some(f => /^disco/.test(f))"),
+    Fault("a disco flip left as written", SCAN,
+          "if (!n.flags.includes('disco') || !swap[n.type]) return n;", "return n;"),
+    Fault("a noflip section flipped too", SCAN,
+          "!n.flags.includes('disco')", "!n.flags.some(f => /^disco/.test(f))"),
     Fault("a flipped hi-hat is a tom", SCAN, "['yellowDrum', ['cymbal']]", "['yellowDrum', ['tom']]"),
 ]
 

@@ -167,7 +167,8 @@ def rows():
     # 1 of 21 onsets. Orange to red: still up from the green before it, and down to the open note after it
     yield "one fret moved, the direction kept", chart_text({**GUITAR, 3830: (1,)}), {}, but(guitar={"lanes": 0.9524})
     # orange to green: level where it was up, 1 of 20 pairs
-    yield "one fret moved, a direction lost", chart_text({**GUITAR, 3830: (0,)}), {}, but(guitar={"lanes": 0.9524, "direction": 0.95})
+    yield "one fret moved, a direction lost", chart_text({**GUITAR, 3830: (0,)}), {}, but(
+        guitar={"lanes": 0.9524, "direction": 0.95})
     yield "the run strummed", chart_text(forced=list(RUN)[1:]), {}, but(guitar={"state": 0.4762})    # 11 of 21 wrong
     # 10 of the 18 onsets hold a kick or a snare, and no kick is within 50 ms of a snare
     yield "kick and snare swapped", chart_text(drums=swapped("KS", "SK")), {}, but(
@@ -197,12 +198,12 @@ def test_each_edited_copy_gives_its_hand_worked_answer(score, name):
 def test_the_constant_the_notes_are_late_by_is_its_own_result(score):
     """Found to the millisecond, said in the summary, and none for a grid that follows nothing."""
     on_time = score(chart_text())
-    assert late(on_time, "guitar") == (0.0, 0.0, 0.0, 0.0, 21) and "x1.0, notes +0.0 ms | bass" in on_time["summary"]
+    assert late(on_time, "guitar") == (0.0, 0.0, 0.0, 0.0, 21) and "x1.0, notes +0.0 ms, fast" in on_time["summary"]
     for ms in (58, -30):
         d = score(chart_text(moved(GUITAR, ms), moved(BASS, ms), moved(DRUMS, ms)))
         for part, n in (("guitar", 21), ("bass", 10), ("drums", 18)):
             assert late(d, part) == (ms, ms, 0.0, 0.0, n)
-        assert f", notes {ms:+.1f} ms | bass" in d["summary"]
+        assert f"notes {ms:+.1f} ms | drums" in d["summary"]
     d = score(chart_text({t: (0,) for t in range(2160, 8000, 240)}))
     assert late(d, "guitar")[0] is None and "notes off by no one constant" in d["summary"]
 
@@ -238,12 +239,49 @@ def test_the_metronome_stands_beside_every_f1(score):
     assert d["summary_windows"].startswith("lowest 3-s window F1@100: guitar/expert 1.000 at 0:02.0 (metronome 0.444)")
 
 
+def without_run(**notes):
+    return {**{t: f for t, f in GUITAR.items() if t not in RUN}, **{t: (0,) for t in notes["run"]}}
+
+
+@pytest.mark.parametrize("name, run, moved_by, counts, peak, placed", [
+    ("the run itself", RUN, 0, (12, 12, 1.0), 12, 1.0),
+    ("the run 60 ms late with all the rest", RUN, 60, (12, 12, 1.0), 12, 1.0),
+    ("every other note of it", list(RUN)[::2], 0, (12, 6, 0.5), 6, 0.6667),                  # 2 x 6 / 18
+    # 23 notes, 40 ms apart: they are all there, and as many again: 2 x 12 / 35
+    ("twice the notes", range(5000, 5881, 40), 0, (12, 23, 1.9167), 23, 0.6857),
+    # as many notes, every one right for F1@50 and none within 25 ms
+    ("its notes 35 ms early and late in turn", [t + 35 * (-1) ** k for k, t in enumerate(RUN)], 0, (12, 12, 1.0), 12, 0.0),
+])
+def test_a_fast_run_has_an_answer_for_how_many_and_one_for_where(score, name, run, moved_by, counts, peak, placed):
+    d = score(chart_text(guitar=moved(without_run(run=run), moved_by)))
+    t, f = d["tracks"]["guitar/expert"], d["tracks"]["guitar/expert"]["fast_runs"]
+    assert (f["stretches"], f["seconds"]) == (1, 1.0)                       # 0.88 s and 62.5 ms at either end
+    assert (f["notes"]["ref"], f["notes"]["cand"], f["notes"]["ratio_cand_ref"]) == counts
+    assert f["peak_1s"] == {"ref": 12, "cand": peak} and f["placement_25ms"]["f1"] == placed
+    if "in turn" in name:
+        assert t["onset_50ms"]["f1"] == 1.0
+    assert f"fast runs x{counts[2]} placed {placed:.3f} (evenly spread 0." in d["summary"]
+    assert d["tracks"]["bass/expert"]["fast_runs"] is None
+
+
+def test_evenly_spread_notes_are_the_null_for_where():
+    """Ten notes 125 ms apart, 1.25 s of them: ten spread evenly keep one distance from them all, -62.5 to 62.5 ms, and
+    25 ms or less for 2 in 5 starts. Seven notes, or a gap of 126 ms after five, make no fast run."""
+    ten = [1.0 + 0.125 * k for k in range(10)]
+    got = SC.fast_runs(ten, [t + 0.03 for t in ten])
+    assert got["placement_25ms"] == {**SC.prf(0, 10, 10), "even": 0.4} and got["seconds"] == 1.25
+    assert SC.fast_runs(ten, [])["placement_25ms"] == {**SC.prf(0, 10, 0), "even": 0.0}
+    assert SC.fast_runs(ten[:7], ten) is None and SC.fast_runs(ten[:5] + [t + 0.001 for t in ten[5:]], ten) is None
+    two = SC.fast_runs(ten + [t + 60 for t in ten], ten)                    # the second one missed
+    assert (two["stretches"], two["notes"]) == (2, {"ref": 20, "cand": 10, "ratio_cand_ref": 0.5})
+
+
 def test_a_disco_flip_is_read_as_heard_and_what_was_written_is_kept(score, tmp_path):
     """In the section a red is the hi-hat, and a yellow, tom or cymbal, the snare. After it, and in a section marked
     noflip, the notes stand as written."""
     text = chart_text(guitar=None, bass=None, drums={2000: "KS", 2500: "Y", 3000: "y", 3500: "b", 4500: "S", 5500: "Sy"})
-    text = text.replace("  2000 = N 0 0", "  1900 = E [mix_3_drums0d]\n  2000 = N 0 0").replace(
-        "  4500 =", "  4000 = E [mix_3_drums0]\n  4500 =").replace("  5500 = N 1", "  5000 = E [mix_3_drums0dnoflip]\n  5500 = N 1")
+    for first, event in (("2000 = N 0 0", "drums0d"), ("4500 =", "drums0"), ("5500 = N 1", "drums0dnoflip")):
+        text = text.replace(f"  {first}", f"  {int(first[:4]) - 100} = E [mix_3_{event}]\n  {first}")
     d = SC.scan(str(folder(tmp_path / "x", text)))
     t, = d["tracks"]
     assert [(n["tick"], n["type"], n["flags"], n.get("rawType"), n.get("rawFlags")) for n in t["notes"]] == [

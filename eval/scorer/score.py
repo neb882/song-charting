@@ -37,6 +37,12 @@ What it does
          which a player feels: the summary prints it;
        lane-direction agreement (sign of lane change) on consecutive paired onsets, exact-lane agreement, and for
        drums cymbal-vs-tom agreement on paired yellow/blue/green hits.
+       fast_runs: the stretches where the human plays 8 or more onsets in a row no more than 125 ms apart (none: null),
+         our notes there with the constant taken off. Two questions, two answers:
+           is it too thin or too full: the notes' ratio and the most notes in a second. The aim is a ratio of 1.0:
+             more notes than the human's (above about 1.05) are no better than fewer;
+           are the notes in the right places: F1 at 25 ms, beside `even`, the F1 of as many notes spread evenly over
+             each stretch. At this speed any stream of notes lands near the human's: only what is above `even` was heard.
      Tempo map: quarter-note beat times of both tempo maps over the ref span, beat F1 at +-70 ms and the median
      absolute error from each ref beat to the nearest candidate beat (plus an octave-tolerant F1 for information);
      the downbeat F1 (the measure lines from each chart's time signatures, the same +-70 ms).
@@ -437,12 +443,14 @@ def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phr
             'value': round(cym_all['agree'] / cym_all['n'], 4) if cym_all['n'] else None, 'n_matched': cym_all['n'],
             'ref_pro_drums': ref_pro, 'cand_pro_drums': cand_pro,
             'note': None if cand_pro else 'candidate is not pro drums: all its Y/B/G hits count as toms'}
-    feel_metrics(m, ro, co, co_in, pairs, counted, instrument, span, windows, phrases, grids)
+    feel_metrics(m, ro, co, co_in, on_time, pairs, counted, instrument, span, windows, phrases, grids)
     return m
 
 
 # ----------------------------------------------------------------------------------------------- the feel measures
 BIG_JUMP, FAST_S = 3, 0.100      # a big fast jump: 3 or more lanes between single notes under 100 ms apart
+FAST_GAP, FAST_NOTES, FAST_TOL = 0.125, 8, 0.025     # a fast run: onsets in a row, no gap over 125 ms
+FAST_PHASES = 20                 # where its evenly spread notes start: the mean over so many places
 JUMP_BINS = 6                    # 0..5 lanes (open to orange is 5)
 
 
@@ -529,10 +537,44 @@ def phrase_rates(notes, phr):
     return round(sp, 3), round(solo / (b - a), 4)
 
 
-def feel_metrics(m, ro, co, co_in, pairs, counted, instrument, span, windows, phrases, grids):
+def fast_stretches(rt):
+    """[(start, end)] s of the human's fast runs, half a gap beyond the first and last note: no other note is in one."""
+    runs, first = [], 0
+    for i in range(1, len(rt) + 1):
+        if i == len(rt) or rt[i] - rt[i - 1] > FAST_GAP + EPS:
+            if i - first >= FAST_NOTES:
+                runs.append((rt[first] - FAST_GAP / 2, rt[i - 1] + FAST_GAP / 2))
+            first = i
+    return runs
+
+
+def fast_runs(rt, ct):
+    """rt, ct: the onsets' times, the constant offset taken off. None without a fast run."""
+    runs = fast_stretches(rt)
+    if not runs:
+        return None
+    nr = nc = hits = 0
+    even = 0.0
+    inside = ([], [])
+    for a, b in runs:
+        r, c = ([t for t in ts if a <= t <= b] for ts in (rt, ct))
+        nr, nc, hits = nr + len(r), nc + len(c), hits + len(match(r, c, FAST_TOL))
+        step = (b - a) / max(1, len(c))
+        even += np.mean([len(match(r, [a + (k + (p + 0.5) / FAST_PHASES) * step for k in range(len(c))], FAST_TOL))
+                         for p in range(FAST_PHASES)])
+        inside[0].extend(r)
+        inside[1].extend(c)
+    return {'stretches': len(runs), 'seconds': round(float(sum(b - a for a, b in runs)), 2),
+            'notes': {'ref': nr, 'cand': nc, 'ratio_cand_ref': ratio(nc, nr)},
+            'peak_1s': dict(zip(('ref', 'cand'), (density_peak(x)[0] for x in inside))),
+            'placement_25ms': {**prf(hits, nr, nc), 'even': round(2 * float(even) / (nr + nc), 4)}}
+
+
+def feel_metrics(m, ro, co, co_in, on_time, pairs, counted, instrument, span, windows, phrases, grids):
     minutes = (span[1] - span[0]) / 60.0
     rp, rat = density_peak([o['t'] for o in ro])
     cp, cat = density_peak([o['t'] for o in co_in])
+    m['fast_runs'] = fast_runs([o['t'] for o in ro], on_time)
     m['density_peak_1s'] = {'ref': rp, 'cand': cp, 'ref_at_s': rat, 'cand_at_s': cat}
     if instrument != 'drums':
         m['state_agreement'] = state_agreement(ro, co, pairs)
@@ -794,6 +836,10 @@ def main(argv=None):
             key, t['onset_50ms']['f1'], t['metronome']['onset_50ms']['f1'], t['onset_100ms']['f1'],
             t['metronome']['onset_100ms']['f1'], t['density_onsets_per_s']['ratio_cand_ref'],
             'off by no one constant' if late is None else '%+.1f ms' % late))
+        fast = t['fast_runs']
+        if fast:
+            parts[-1] += ', fast runs x%s placed %.3f (evenly spread %.3f)' % (
+                fast['notes']['ratio_cand_ref'], fast['placement_25ms']['f1'], fast['placement_25ms']['even'])
     if tempo.get('beat_f1_70ms'):
         parts.append('beatF1 %.3f err %.1f ms' % (tempo['beat_f1_70ms']['f1'], tempo['beat_median_abs_err_ms']))
     cs = out['cand_scan']

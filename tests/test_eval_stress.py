@@ -610,6 +610,7 @@ def made_up_score(f1_50: float, alt: bool = False) -> dict:
     def prf(f):
         return {"f1": f, "precision": f, "recall": f, "matched": 9, "n_ref": 10, "n_cand": 10}
     track = {"onset_50ms": prf(f1_50), "onset_100ms": prf(min(1.0, f1_50 + 0.05)),
+             "fast_runs": {"notes": {"ratio_cand_ref": 0.66}, "placement_25ms": {**prf(0.4), "even": 0.37}},
              "metronome": {"onset_50ms": prf(0.7), "onset_100ms": prf(0.75)}, "n_notes": {"ref": 100, "cand": 80},
              "timing": {"median_ms": 12.5}, "chord_share": {"ref": 0.05, "cand": 0.3},
              "density_peak_1s": {"ref": 14, "cand": 17}, "lane_direction_agreement": {"value": 0.7},
@@ -618,7 +619,7 @@ def made_up_score(f1_50: float, alt: bool = False) -> dict:
              "jumps": {"emd_lanes": 0.4, "ref": {"big_fast_per_min": 1.0}, "cand": {"big_fast_per_min": 3.0}},
              "star_power_per_min": {"ref": 2.0, "cand": 1.5}, "solo_share": {"ref": 0.1, "cand": 0.0},
              "windows_100ms": {"lowest": {"start_s": 270.0, "f1": 0.25, "metronome": 0.5}}}
-    bass = {k: v for k, v in track.items()}
+    bass = {**track, "fast_runs": None}
     return {"tracks": {"guitar/expert": track, "bass/expert": bass},
             "tempo_map": {"beat_f1_70ms": {"f1": 0.9}, "beat_f1_70ms_octave_tolerant": {"f1": 0.95},
                           "downbeat_f1_70ms": {"f1": 0.5 if alt else 0.6}},
@@ -667,8 +668,10 @@ def test_score_scores_ours_against_every_chart_and_the_humans_against_the_primar
     assert a["humans"]["alt1"]["parts"]["guitar"]["f1_50"] == 0.9 and a["ours"]["primary"]["missing"] == ["drums/expert"]
     assert scores["songs"]["bbb"]["error"] == "no song folder: the build failed"
     text = S.render(scores)
-    assert ("| aaa | guitar | ours vs primary | 0.800 (0.700) | 0.850 (0.750) | 0.80 | 0.250 (0.500) at 4:30.0 | 12.5 | 0.30/0.05 | "
-            "17/14 |") in text
+    assert ("| aaa | guitar | ours vs primary | 0.800 (0.700) | 0.850 (0.750) | 0.80 | 0.250 (0.500) at 4:30.0 | 0.66 | "
+            "0.400 (0.370) | 12.5 | 0.30/0.05 | 17/14 |") in text
+    assert ("| aaa | bass | ours vs primary | 0.800 (0.700) | 0.850 (0.750) | 0.80 | 0.250 (0.500) at 4:30.0 | — | — | "
+            "12.5 |") in text
     assert "| aaa | guitar | humans: alt1 vs primary | 0.900 (0.700) |" in text
     assert "| aaa | guitar | 3 | 2 (5) | 0 | 0 |" in text and "| aaa | alt2 | not scored" in text
     assert "| aaa | ours vs primary | 0.900 | 0.950 | 0.600 | 2500.0 |" in text
