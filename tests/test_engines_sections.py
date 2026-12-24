@@ -50,7 +50,8 @@ class FakeAllin1:
     on cuda ends with CUDA out of memory, as the runner does) or "kill" (every run on the CPU, or on cuda with fail_on
     "cuda", ends by SIGKILL, as the OOM killer ends it). during: called while a run "runs"."""
 
-    def __init__(self, cuda=False, fail=None, cuda_error=None, during=None, fail_on="cpu"):
+    def __init__(self, cuda=False, fail=None, cuda_error=None, during=None, fail_on="cpu", decoder="songcharter"):
+        self.decoder = decoder
         self.cuda, self.fail, self.cuda_error, self.during, self.fail_on = cuda, fail, cuda_error, during, fail_on
         self.calls, self.jobs, self.inputs = [], [], []
 
@@ -62,7 +63,7 @@ class FakeAllin1:
                 return subprocess.CompletedProcess(cmd, 1, "", "Traceback ...\nImportError: no All-In-One package\n")
             info = {"package": "all-in-one-infer", "module": "allin1_infer", "version": "3.1.0", "torch": "2.x",
                     "cuda": self.cuda, "cuda_error": self.cuda_error, "attention": "torch", "python": "3.13",
-                    "platform": sys.platform}
+                    "platform": sys.platform, **({"decoder": self.decoder} if self.decoder else {})}
             open(cmd[5], "w", encoding="utf-8").write(json.dumps(info))
             return subprocess.CompletedProcess(cmd, 0, "", "")
         job = json.loads(open(cmd[5], encoding="utf-8").read())
@@ -81,7 +82,7 @@ class FakeAllin1:
         if self.fail == "oom" and job["device"] == "cuda":
             return subprocess.CompletedProcess(cmd, 1, b"", OUT_OF_MEMORY)
         result = {"segments": SEGMENTS, "bpm": 120.0, "beats": [0.5, 1.0], "downbeats": [0.5], "device": job["device"],
-                  "threads": job["threads"], "attention": "torch", "peak_rss_mb": 640.5,
+                  "threads": job["threads"], "attention": "torch", "decoder": self.decoder, "peak_rss_mb": 640.5,
                   "seconds": {"spectrogram": 1.0, "load": 0.1, "inference": 2.0, "total": 3.1}}
         open(job["out"], "w", encoding="utf-8").write(json.dumps(result))
         return subprocess.CompletedProcess(cmd, 0, b"", b"")
@@ -487,11 +488,11 @@ def fake_package(tmp_path, monkeypatch):
         (root / rel).write_text(textwrap.dedent(text), encoding="utf-8")
     monkeypatch.syspath_prepend(str(root))
     for name in list(sys.modules):
-        if name.startswith(("allin1_infer", "omegaconf")):
+        if name.startswith(("allin1_infer", "omegaconf", "madmom_infer")):
             monkeypatch.delitem(sys.modules, name)
     yield root
     for name in list(sys.modules):
-        if name.startswith(("allin1_infer", "omegaconf")):
+        if name.startswith(("allin1_infer", "omegaconf", "madmom_infer")):
             del sys.modules[name]
 
 
@@ -506,6 +507,7 @@ def test_the_runner_on_a_fake_package(tmp_path, fake_package):
     R.probe(tmp_path / "probe.json")
     probe = json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
     assert probe["module"] == "allin1_infer" and probe["attention"] == "torch" and probe["cuda"] in (True, False)
+    assert probe["decoder"] == "madmom-infer ?"   # the stand-in package has no madmom_infer: nothing is replaced
     # each stem a constant of its own on stdin (bass 1, drums 2, other 3, vocals 4), so the names they get show
     stems = np.repeat(np.array([[1], [2], [3], [4]], dtype=np.int16), 4410, axis=1)
     job = {"samples": 4410, "stems": ["bass", "drums", "other", "vocals"], "checkpoints": ckpts, "device": "cpu",
@@ -521,7 +523,9 @@ def test_the_runner_on_a_fake_package(tmp_path, fake_package):
     assert allinone.loaded == [{"fold": 0}, {"fold": 1}]  # an ensemble of two
     assert res["segments"] == [[0.0, 0.02, "start"], [0.02, 0.1, "verse"]] and res["bpm"] == 120.0
     assert res["device"] == "cpu" and res["frames"] == 10 and "fallback" not in res
-    assert res["peak_rss_mb"] == R.peak_rss_mb() and (res["peak_rss_mb"] is None or res["peak_rss_mb"] > 0)
+    assert res["decoder"] == probe["decoder"]
+    now = R.peak_rss_mb()   # this process's: it can have grown a little since the run read it
+    assert res["peak_rss_mb"] is None if now is None else res["peak_rss_mb"] == pytest.approx(now, abs=5)
     with pytest.raises(ValueError, match="int16 samples on stdin"):
         R.run(tmp_path / "job.json", io.BytesIO(b"\0" * 10))
     (tmp_path / "job.json").write_text(json.dumps({**job, "stems": job["stems"][::-1]}), encoding="utf-8")
@@ -534,6 +538,36 @@ def test_the_runner_on_a_fake_package(tmp_path, fake_package):
     with pytest.raises(torch.cuda.OutOfMemoryError, match="CUDA out of memory"):
         R.run(tmp_path / "job.json", io.BytesIO(stems.astype("<i2").tobytes()))
     assert not (tmp_path / "result.json").exists() and allinone.rows == [[1, 2, 3, 4]]   # no model ran after it
+
+
+@pytest.mark.parametrize("version, decoder", [("0.2.0", "songcharter"), ("0.2.1", "madmom-infer 0.2.1")])
+def test_a_run_decodes_with_the_decoder_it_names(tmp_path, fake_package, version, decoder):
+    """run() has its own decoder in place when allin1 decodes, not only in the name it reports: the caller's memory
+    check trusts that name. No probe goes first: in this process it would have replaced the decoder already."""
+    torch = pytest.importorskip("torch")
+    from songcharter.engines import allin1_runner as R
+    ml = fake_package / "madmom_infer" / "ml"
+    ml.mkdir(parents=True)
+    (ml.parent / "__init__.py").write_text(f"__version__ = {version!r}\n", encoding="utf-8")
+    (ml / "__init__.py").write_text("", encoding="utf-8")
+    (ml / "hmm.py").write_text("def own(self, observations):\n    pass\n\n\nclass HiddenMarkovModel:\n"
+                               "    viterbi = own\n", encoding="utf-8")
+    # allin1's decoding, noting the decoder its library has at that moment
+    with open(fake_package / "allin1_infer" / "postprocessing.py", "a", encoding="utf-8") as f:
+        f.write("\nfrom madmom_infer.ml.hmm import HiddenMarkovModel\ndecoded_with = []\n"
+                "plain = postprocess_metrical_structure\n"
+                "def postprocess_metrical_structure(logits, cfg):\n"
+                "    decoded_with.append(HiddenMarkovModel.viterbi)\n    return plain(logits, cfg)\n")
+    torch.save({"config": {"fps": 100}, "state_dict": {}}, tmp_path / "fold.pth")
+    job = {"samples": 4410, "checkpoints": [str(tmp_path / "fold.pth")], "device": "cpu",
+           "out": str(tmp_path / "result.json")}
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    R.run(tmp_path / "job.json", io.BytesIO(bytes(2 * 4 * 4410)))
+    own = sys.modules["madmom_infer.ml.hmm"].own
+    assert sys.modules["allin1_infer.postprocessing"].decoded_with == [R.viterbi if decoder == R.DECODER else own]
+    R.probe(tmp_path / "probe.json")
+    for name in ("result.json", "probe.json"):
+        assert json.loads((tmp_path / name).read_text(encoding="utf-8"))["decoder"] == decoder
 
 
 @pytest.mark.skipif(sys.platform not in ("linux", "win32"), reason="the runner reports its peak on Linux and Windows")
@@ -619,6 +653,186 @@ def test_the_runner_builds_allin1s_own_chain_without_build_spec_processor(monkey
 def test_the_configured_allin1_python_passes_its_probe():
     info = S.probe(os.environ["SONGCHARTER_ALLIN1_PYTHON"])
     assert info["package"] in ("all-in-one-infer", "allin1") and info["version"]
+
+
+# --------------------------------------------------------------------------------------------- the runner's decoder
+
+def hmm(preds, columns, densities, initial=None):
+    """A model as madmom's HiddenMarkovModel holds one. preds: per state, its predecessors [(state, probability)];
+    columns: each state's density column; densities: the log densities, frames x columns, as the observations."""
+    flat = [p for row in preds for p in row]
+    n = len(preds)
+    probabilities = np.array([p for _, p in flat], dtype=float)
+    with np.errstate(divide="ignore"):
+        logs = np.log(probabilities)
+    tm = types.SimpleNamespace(num_states=n, states=np.array([s for s, _ in flat], dtype=np.uint32),
+                               pointers=np.cumsum([0] + [len(row) for row in preds]).astype(np.uint32),
+                               log_probabilities=logs)
+    om = types.SimpleNamespace(pointers=np.array(columns, dtype=np.uint32), log_densities=lambda x: x)
+    return types.SimpleNamespace(transition_model=tm, observation_model=om,
+                                 initial_distribution=np.full(n, 1 / n) if initial is None else np.array(initial))
+
+
+def plain_viterbi(h, densities):
+    """madmom's loops written out (ml/hmm.pyx), every state's back pointer kept: a predecessor wins only when it is larger
+    than the best so far, so the first of equal ones stays and a NaN never wins."""
+    tm = h.transition_model
+    with np.errstate(divide="ignore"):
+        score = np.log(h.initial_distribution)
+    back = np.zeros((len(densities), tm.num_states), dtype=int)
+    for t, frame in enumerate(densities):
+        new = np.full(tm.num_states, -np.inf)
+        for s in range(tm.num_states):
+            for i in range(tm.pointers[s], tm.pointers[s + 1]):
+                p = score[tm.states[i]] + tm.log_probabilities[i]
+                if p > new[s]:
+                    new[s], back[t, s] = p, tm.states[i]
+            new[s] += frame[h.observation_model.pointers[s]]
+        score = np.where(np.isnan(new), -np.inf, new)
+    state = int(np.argmax(score))
+    if np.isinf(score[state]):
+        return [], float(score[state])
+    path = [state]
+    for t in range(len(densities) - 1, 0, -1):
+        path.append(back[t, path[-1]])
+    return path[::-1], float(score[state])
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("kind", ["plain", "ties", "nan", "minus inf", "zero transitions", "no predecessors"])
+def test_the_runners_decoder_takes_the_path_of_madmoms_own_loops(kind):
+    """On small random models: whole-number scores (so equal sums are equal and ties abound), NaN and -inf densities,
+    transitions of probability 0, states nothing leads to."""
+    from songcharter.engines.allin1_runner import viterbi
+    empty = longest = 0
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        n, frames = int(rng.integers(2, 12)), 30
+        preds = []
+        for s in range(n):   # mostly one predecessor, as the DBN's states have
+            k = int(rng.integers(2, n + 1)) if rng.random() < 0.4 else 1
+            k = 0 if kind == "no predecessors" and rng.random() < 0.3 else k
+            p = [1.0] * k if kind == "ties" else list(rng.uniform(0.05, 1, k))
+            if kind == "zero transitions":
+                p = [0.0 if rng.random() < 0.3 else q for q in p]
+            preds.append(list(zip(rng.permutation(n)[:k].tolist(), p)))
+        dens = np.log(rng.uniform(0.01, 1, (frames, 3)))
+        if kind == "ties":
+            dens = -rng.integers(0, 3, (frames, 3)).astype(float)
+        if kind in ("nan", "minus inf"):
+            dens[rng.random(dens.shape) < 0.04] = np.nan if kind == "nan" else -np.inf
+        h = hmm(preds, rng.integers(0, 3, n), dens)
+        path, logp = viterbi(h, dens)
+        want, want_logp = plain_viterbi(h, dens)
+        assert path.dtype == np.uint32 and path.tolist() == want, (kind, seed)
+        assert logp == want_logp
+        empty += not len(path)
+        longest = max(longest, len(path))
+    assert longest == 30 and (empty > 0) == (kind not in ("plain", "ties"))   # both outcomes are seen
+
+
+def test_the_runners_decoder_warns_when_no_path_is_possible():
+    from songcharter.engines.allin1_runner import viterbi
+    dens = np.zeros((5, 1))
+    h = hmm([[(1, 1.0)], [(0, 1.0)]], [0, 0], dens)
+    assert len(viterbi(h, dens)[0]) == 5
+    dens[2] = np.nan   # every state, at one frame: all later scores are -inf
+    with pytest.warns(RuntimeWarning, match="cannot find a valid path"):
+        path, logp = viterbi(h, dens)
+    assert path.dtype == np.uint32 and path.shape == (0,) and logp == -np.inf
+
+
+def test_the_runners_decoder_with_more_than_256_predecessors():
+    """The kept back pointers are as wide as the largest number of predecessors needs."""
+    from songcharter.engines.allin1_runner import viterbi
+    n = 300   # state 0 comes from any state, likeliest from the last; every other state only from state 0
+    preds = [[(s, 0.9 if s == n - 1 else 0.001) for s in range(n)]] + [[(0, 1.0)]] * (n - 1)
+    dens = np.zeros((6, 2))
+    dens[::2, 0] = -9.0   # state 0 is unlikely on every other frame
+    h = hmm(preds, [0] + [1] * (n - 1), dens)
+    path, logp = viterbi(h, dens)
+    want, want_logp = plain_viterbi(h, dens)
+    assert path.tolist() == want and n - 1 in want and logp == want_logp
+
+
+def test_the_runners_decoder_keeps_no_table_of_every_state():
+    """Memory: the library keeps 12 bytes for each frame and state; this one a byte for each frame and state with
+    several predecessors, and the densities by column."""
+    import tracemalloc
+    from songcharter.engines.allin1_runner import viterbi
+    n, frames = 3000, 2000
+    dens = np.log(np.random.default_rng(0).uniform(0.1, 1, (frames, 3)))
+    preds = [[(s - 1, 1.0)] for s in range(n)]
+    preds[0] = [(n - 1, 0.5), (n // 2, 0.5)]
+    h = hmm(preds, np.arange(n) % 3, dens)
+    tracemalloc.start()
+    try:
+        path, _ = viterbi(h, dens)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(path) == frames and peak < 12 * frames * n / 50, peak
+
+
+@pytest.mark.parametrize("module, version, decoder", [
+    ("allin1_infer", "0.2.0", "songcharter"), ("allin1_infer", "0.2.1", "madmom-infer 0.2.1"),
+    ("allin1", "0.2.0", "madmom ?")])
+def test_only_the_madmom_infer_it_was_written_against_gets_the_runners_decoder(monkeypatch, module, version, decoder):
+    from songcharter.engines import allin1_runner as R
+    top, ml, lib = (types.ModuleType(m) for m in ("madmom_infer", "madmom_infer.ml", "madmom_infer.ml.hmm"))
+    own = lambda self, observations: "the library's"  # noqa: E731
+    lib.HiddenMarkovModel = type("HiddenMarkovModel", (), {"viterbi": own})
+    top.__version__, top.__path__, ml.__path__ = version, [], []
+    for m in (top, ml, lib):
+        monkeypatch.setitem(sys.modules, m.__name__, m)
+    monkeypatch.setattr(R, "_version", lambda dist: None)
+    assert R.use_decoder(module) == decoder
+    assert lib.HiddenMarkovModel.viterbi is (R.viterbi if decoder == R.DECODER else own)
+    assert R.DECODER == S.LIGHT_DECODER   # the caller's memory line goes by this name
+
+
+AGAINST_THE_LIBRARY = """
+import runpy, sys, warnings
+import numpy as np
+warnings.simplefilter("ignore")
+from madmom_infer.ml.hmm import HiddenMarkovModel
+from madmom_infer.features.downbeats import DBNDownBeatTrackingProcessor
+own = HiddenMarkovModel.viterbi
+runner = runpy.run_path(sys.argv[1])
+import allin1_infer
+assert runner["use_decoder"]("allin1_infer") == "songcharter"
+assert HiddenMarkovModel.viterbi is runner["viterbi"]
+rng = np.random.default_rng(0)
+clicks = rng.uniform(1e-6, 0.05, (1200, 2))
+clicks[10::50, 0], clicks[10::200, 1] = 0.8, 0.9
+clicks[10::200, 0] = 0.05
+column, frame, rows = clicks.copy(), clicks.copy(), clicks.copy()
+column[600:603, 0] = np.nan   # the beat states only: a path around them is left
+frame[600] = np.nan           # every state
+rows[300:500] = 0.0           # no beat possible for two seconds
+cases = {"clicks": clicks, "one value": np.full((600, 2), 0.3), "rounded": np.round(rng.uniform(0.1, 0.45, (600, 2)), 1),
+         "NaN in one column": column, "NaN in a frame": frame, "impossible": rows, "one frame": clicks[:1]}
+for name, x in cases.items():
+    for h in DBNDownBeatTrackingProcessor(beats_per_bar=[3, 4], threshold=0.24, fps=100).hmms:
+        x = x.astype(np.float32)
+        (path, logp), (new, new_logp) = own(h, x), h.viterbi(x)
+        assert path.dtype == new.dtype and np.array_equal(path, new) and logp == new_logp, name
+        print(name, len(path))
+"""
+
+
+@pytest.mark.skipif(not os.environ.get("SONGCHARTER_ALLIN1_PYTHON"),
+                    reason="no allin1 Python configured ($SONGCHARTER_ALLIN1_PYTHON)")
+def test_a_probed_allin1_python_decodes_exactly_as_its_library_does():
+    """The real madmom-infer beside the runner's decoder, on allin1's own two models: the same path and the same log
+    probability to the last bit. ("probe" in the name: packaging/ci/linux.d/10-lanes.sh runs it on the installed
+    allin1.)"""
+    python = os.environ["SONGCHARTER_ALLIN1_PYTHON"]
+    assert S.probe(python)["decoder"] == S.LIGHT_DECODER   # the version packaging/allin1/uv.lock pins
+    out = subprocess.run([python, "-c", AGAINST_THE_LIBRARY, str(S.RUNNER)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr[-2000:]
+    lengths = [line.rsplit(" ", 1) for line in out.stdout.splitlines()]
+    assert {name for name, n in lengths if n == "0"} == {"NaN in a frame", "impossible"} and len(lengths) == 14
 
 
 # ------------------------------------------------------------------------------------------------- the fallback
@@ -719,48 +933,65 @@ def meminfo(tmp_path, monkeypatch, mem_mib, swap_mib=0.0):
 
 
 def test_m8_03s_lines_and_the_longest_song_that_fits():
-    assert S.child_mib(60.0) == pytest.approx(354.5 + 17.443 * 60)   # A-a: about 1.02 GiB a minute
-    assert S.tree_mib(60.0, False) == pytest.approx(853.5 + 20.403 * 60)   # A-b: today's tree
-    assert S.tree_mib(60.0, True) == pytest.approx(853.5 + 17.703 * 60)    # the arrays let go: 162 MiB a minute less
-    assert S.longest_s(S.tree_mib(500.0, True) + S.MARGIN_MIB) == pytest.approx(500.0)
-    assert S.longest_s(100.0) == 0.0
-    assert round(S.longest_s(11.2 * 1024) / 60, 2) == 8.84   # a 16 GB PC's 12 GB of WSL, no swap (M8-03 A-d's 9.0
-    assert round(S.longest_s(10.2 * 1024) / 60, 2) == 7.88   # and 8.1 with a reserve of 1 GiB, without the residual)
+    for other in ("madmom-infer 0.2.1", None):   # the library's own decoder, or a probe that does not say
+        assert S.child_mib(60.0, other) == pytest.approx(354.5 + 17.443 * 60)   # A-a: about 1.02 GiB a minute
+        assert S.tree_mib(60.0, False, other) == pytest.approx(853.5 + 20.403 * 60)   # A-b: the arrays held
+        assert S.tree_mib(60.0, True, other) == pytest.approx(853.5 + 17.703 * 60)    # let go: 162 MiB a minute less
+        assert S.longest_s(S.tree_mib(500.0, True, other) + S.MARGIN_MIB, other) == pytest.approx(500.0)
+        assert S.longest_s(100.0, other) == 0.0
+        # a 16 GB PC's 12 GB of WSL, no swap (M8-03 A-d's 9.0 and 8.1 with a reserve of 1 GiB, without the residual)
+        assert round(S.longest_s(11.2 * 1024, other) / 60, 2) == 8.84
+        assert round(S.longest_s(10.2 * 1024, other) / 60, 2) == 7.88
+    # the runner's own decoder: within the residuals of what six runs peaked at, and the same PCs' longer songs
+    for seconds, peak in ((175.2, 1546.7), (225.0, 1892.3), (288.2, 2331.1), (555, 4184.1), (900, 6549.8),
+                          (1320, 9394.6)):
+        assert S.child_mib(seconds, "songcharter") == pytest.approx(peak, abs=21)
+    assert S.tree_mib(60.0, True, "songcharter") == pytest.approx(854.8 + 7.121 * 60)
+    assert round(S.longest_s(11.2 * 1024, "songcharter") / 60, 1) == 22.0
+    assert round(S.longest_s(10.2 * 1024, "songcharter") / 60, 1) == 19.6
 
 
-def test_a_runner_ended_by_sigkill_is_named_as_most_likely_memory(tmp_path, weights, fallback, monkeypatch):
+@pytest.mark.parametrize("decoder, needs", [("songcharter", "0.4"), ("madmom-infer 0.2.1", "0.5"), (None, "0.5")])
+def test_a_runner_ended_by_sigkill_is_named_as_most_likely_memory(tmp_path, weights, fallback, monkeypatch, decoder,
+                                                                  needs):
+    """The need is by the memory line of the decoder the probe names; 10 s is long enough to tell the two apart."""
     monkeypatch.setattr(S, "MEMINFO", tmp_path / "none")   # no /proc/meminfo: nothing is left out before the run
-    mix, stems = song(2.0)
-    line = "allin1 was stopped, most likely for memory (a song of 0:02 needs about 0.4 GiB for it on the CPU)"
-    assert S.stopped_line(2.0) == line
-    r = find_sections(mix, stems, tmp_path / "out", Settings(python="py"), run=FakeAllin1(fail="kill"),
-                      download=weights)
+    mix, stems = song(10.0)
+    line = f"allin1 was stopped, most likely for memory (a song of 0:10 needs about {needs} GiB for it on the CPU)"
+    assert S.stopped_line(10.0, decoder) == line
+    r = find_sections(mix, stems, tmp_path / "out", Settings(python="py"),
+                      run=FakeAllin1(fail="kill", decoder=decoder), download=weights)
     assert r.backend == "librosa" and fallback == [[line]]
     with pytest.raises(Allin1Error, match=re.escape(line)):
         find_sections(mix, stems, tmp_path / "asked", Settings(backend="allin1", python="py"),
-                      run=FakeAllin1(fail="kill"), download=weights)
-    fake = FakeAllin1(cuda=True, fail="kill", fail_on="cuda")   # killed on CUDA: named, then run on the CPU
+                      run=FakeAllin1(fail="kill", decoder=decoder), download=weights)
+    fake = FakeAllin1(cuda=True, fail="kill", fail_on="cuda", decoder=decoder)   # named, then run on the CPU
     r = find_sections(mix, stems, tmp_path / "cuda", Settings(python="py"), run=fake, download=weights)
     assert [j["device"] for j in fake.jobs] == ["cuda", "cpu"] and r.backend == "allin1"
     assert r.info["allin1"]["fallback"] == f"the CUDA run failed ({line}); analysed on the CPU"
 
 
-def test_allin1_is_left_out_before_its_run_when_the_song_cannot_fit(tmp_path, weights, fallback, monkeypatch):
+@pytest.mark.parametrize("decoder, needs", [("songcharter", r"0\.4 GiB for it on the CPU, 2\.1"),
+                                            ("madmom-infer 0.2.1", r"0\.5 GiB for it on the CPU, 2\.2"),
+                                            (None, r"0\.5 GiB for it on the CPU, 2\.2")])
+def test_allin1_is_left_out_before_its_run_when_the_song_cannot_fit(tmp_path, weights, fallback, monkeypatch, decoder,
+                                                                     needs):
     """On the CPU the predicted tree with the margin is compared with MemTotal: just over, allin1 is left out before
     any run, just under it runs; neither the swap nor MemAvailable counts; with a loader (the arrays let
-    go) the tree is smaller; a cached result and a run on CUDA are not checked."""
+    go) the tree is smaller; a cached result and a run on CUDA are not checked. The line is the one of the beat
+    decoder the probe names; an unknown one gets the library's."""
     mix, stems = song(10.0)
-    edge = S.tree_mib(10.0, False) + S.MARGIN_MIB
+    edge = S.tree_mib(10.0, False, decoder) + S.MARGIN_MIB
     meminfo(tmp_path, monkeypatch, edge + 0.01)
-    fake = FakeAllin1()
+    fake = FakeAllin1(decoder=decoder)
     r = find_sections(mix, stems, tmp_path / "fits", Settings(python="py"), run=fake, download=weights)
     assert r.backend == "allin1" and len(fake.jobs) == 1
     meminfo(tmp_path, monkeypatch, edge - 0.5, 8192)
-    fake = FakeAllin1()
+    fake = FakeAllin1(decoder=decoder)
     r = find_sections(mix, stems, tmp_path / "over", Settings(python="py"), run=fake, download=weights)
     assert r.backend == "librosa" and fake.jobs == []
-    assert re.fullmatch(r"allin1 was left out for memory \(a song of 0:10 needs about 0\.5 GiB for it on the CPU, "
-                        r"2\.2 GiB with the rest of the chart and a margin; this PC has 2\.2 GiB of memory\)",
+    assert re.fullmatch(r"allin1 was left out for memory \(a song of 0:10 needs about " + needs +
+                        r" GiB with the rest of the chart and a margin; this PC has 2\.[12] GiB of memory\)",
                         fallback[-1][0]), fallback[-1]
     held = S.SongArrays(mix, stems, lambda: (mix, stems))   # the arrays let go: under the edge
     assert find_sections(held, None, tmp_path / "freed", Settings(python="py"), run=fake,
@@ -771,6 +1002,21 @@ def test_allin1_is_left_out_before_its_run_when_the_song_cannot_fit(tmp_path, we
     cuda = FakeAllin1(cuda=True)
     r = find_sections(mix, stems, tmp_path / "cuda", Settings(python="py", device="cuda"), run=cuda, download=weights)
     assert r.backend == "allin1" and [j["device"] for j in cuda.jobs] == ["cuda"]
+
+
+def test_engine_json_says_whose_decoder_ran_also_on_a_later_hit(tmp_path, weights):
+    def recorded():
+        return json.loads((tmp_path / S.ENGINE).read_text(encoding="utf-8"))["allin1"]["decoder"]
+    mix, stems = song(2.0)
+    made = find_sections(mix, stems, tmp_path, Settings(python="py"), run=FakeAllin1(decoder="madmom-infer 0.2.1"),
+                         download=weights)
+    assert recorded() == "madmom-infer 0.2.1"
+    hit = find_sections(mix, stems, tmp_path, Settings(python="py"), run=FakeAllin1(), download=weights)
+    # the same segments whichever decoder ran, so the same key; the probe of this call names a decoder that did not run
+    assert hit.cached and hit.info["key"] == made.info["key"]
+    assert recorded() == hit.info["allin1"]["decoder"] == "madmom-infer 0.2.1"
+    new = find_sections(mix, stems, tmp_path / "new", Settings(python="py"), run=FakeAllin1(), download=weights)
+    assert new.info["allin1"]["decoder"] == "songcharter"
 
 
 @pytest.fixture
@@ -795,7 +1041,7 @@ def test_cuda_out_of_memory_goes_to_a_cpu_run_in_a_fresh_process_that_is_checked
     against MemTotal first. Under the line it runs and the result says why; over it, the librosa fallback with
     memory_skip's words and no CPU run at all (DESIGN.md 2.5, v0.5.0's gate review)."""
     mix, stems = song(2.0)
-    edge = S.tree_mib(2.0, False) + S.MARGIN_MIB
+    edge = S.tree_mib(2.0, False, "songcharter") + S.MARGIN_MIB
     capacity = edge + 0.01 if fits else edge - 0.5
     meminfo(tmp_path, monkeypatch, capacity)
     monkeypatch.setenv("PYTHONPATH", str(fake_package))
@@ -819,7 +1065,7 @@ def test_cuda_out_of_memory_goes_to_a_cpu_run_in_a_fresh_process_that_is_checked
         assert r.info["allin1"]["fallback"] == f"{oom}; analysed on the CPU"
         assert r.info["why"].endswith(f"; {oom}; analysed on the CPU")
     else:
-        skip = S.memory_skip(2.0, False, capacity)
+        skip = S.memory_skip(2.0, False, capacity, "songcharter")
         assert devices == ["cuda"] and r.backend == "librosa" and skip
         assert r.info["plain"] == skip and fallback == [[f"{oom}, and then on the CPU: {skip}"]]
 
@@ -895,10 +1141,10 @@ def test_the_pages_words_for_each_cause_hold_no_path_command_or_exception(case, 
         meminfo(tmp_path, monkeypatch, 100.0)   # killed on CUDA, or out of its memory, then left out on the CPU
     r = find_sections(mix, stems, tmp_path / "out", settings, run=run, download=weights)
     want = {"timeout": S.TIMEOUT_PLAIN, "left out": S.LEFT_OUT_PLAIN, "not installed": S.NOT_INSTALLED_PLAIN,
-            "probe": S.FAILED_PLAIN, "run": S.FAILED_PLAIN, "kill": S.stopped_line(2.0)}
+            "probe": S.FAILED_PLAIN, "run": S.FAILED_PLAIN, "kill": S.stopped_line(2.0, "songcharter")}
     plain = r.info["plain"]
     assert r.backend == "librosa" and plain == want.get(case, plain)
     if case in ("skip", "cuda then cpu", "cuda oom then cpu"):
-        assert plain == S.memory_skip(2.0, False, 100.0) and plain.startswith("allin1 was left out for memory")
+        assert plain == S.memory_skip(2.0, False, 100.0, "songcharter") and plain.startswith("allin1 was left out for memory")
     assert not PAGE_INTERNALS.search(plain), plain
     assert fallback[-1][0] != plain or case in ("kill", "skip")   # the details stay in `why`
