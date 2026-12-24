@@ -402,6 +402,18 @@ def test_the_command_line_names_both_words(capsys):
     assert "--bpm" not in text and "--beat" not in text and "--tempo" not in text
 
 
+def test_the_engine_is_todays_unless_the_word_is_typed(new, monkeypatch, tmp_path):
+    asked = []
+
+    def chart(song, out, options, events=None):
+        asked.append(options.engine)
+        raise InputError("enough")
+    monkeypatch.setattr(P, "chart", chart)
+    args = ["chart", str(new.song), "--out", str(tmp_path / "Out")]
+    assert [main(args), main([*args, "--engine", "fretformer3"]), main([*args, "--engine", "fretformer2"])] == [2, 2, 2]
+    assert asked == ["fretformer2", "fretformer3", "fretformer2"]
+
+
 def test_the_page_drops_a_number_of_takes_that_the_engine_has_not():
     """From an old chart or an old queue, whose form had it; and what was kept before there were two engines is as it was."""
     assert J.parse_options({"engine": "fretformer3", "takes": 4}).takes is None
