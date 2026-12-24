@@ -362,6 +362,24 @@ def test_a_wrong_file_is_never_installed(server, tmp_path):
         assert (tmp_path / "dest").read_bytes() == data
 
 
+def test_a_wrong_file_already_there_is_replaced_and_the_right_one_kept(server, tmp_path):
+    """uv.tar.gz has no version in its name: an install killed before its clean-up leaves an older uv's there."""
+    server.files["/f"] = data = b"the pinned bytes"
+    (tmp_path / "dest").write_bytes(b"an older uv")
+    for asked in (1, 1):   # the second time it is there, and right: no request
+        assert download(tmp_path, server.url + "/f", data).returncode == 0
+        assert (tmp_path / "dest").read_bytes() == data and len(server.requests) == asked
+
+
+@pytest.mark.parametrize("with_curl", [True, WGET])
+def test_a_refusal_that_says_nothing_of_the_file_stops_at_once_with_the_words_to_try_again(server, tmp_path, with_curl):
+    server.status["/f"] = 400
+    p = download(tmp_path, server.url + "/f", b"x", with_curl)
+    assert p.returncode == 2 and last(p) == (f"songcharter: downloads failed: could not download {server.url}/f (HTTP "
+                                             "400). Run the same command again to continue.")
+    assert len(server.requests) == (1 if with_curl else 2)
+
+
 def test_a_server_that_cannot_go_on_from_the_middle_is_asked_for_the_whole_file(server, tmp_path):
     data = os.urandom(200_000)
     server.files["/f"], server.drop["/f"] = data, 100_000

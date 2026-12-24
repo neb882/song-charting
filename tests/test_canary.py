@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,8 @@ def test_both_kinds_of_install_are_checked():
     assert install["env"] == {"LANE": "${{ matrix.lane }}"}
 
 
+PC = {"docker": 'case "$*" in *"-u friend"*) while [ "$1" != bash ]; do shift; done; exec "$@" ;; esac',
+      "curl": 'case $1 in *O) cp "$T/install.sh" . ;; *) cat "$T/SHA256SUMS" ;; esac'}
 INSTALLER = """mkdir -p ~/.local/share/songcharter/runtime/state
 echo "args $*"
 printf 'version=1\\nlane=%s\\n' {lane} >~/.local/share/songcharter/runtime/state/install.done
@@ -65,21 +68,78 @@ def test_the_install_step(tmp_path, lane, code, done, green):
     (tmp_path / "install.sh").write_text(INSTALLER.format(lane=done, code=code), encoding="utf-8")
     sha = hashlib.sha256((tmp_path / "install.sh").read_bytes()).hexdigest()
     (tmp_path / "SHA256SUMS").write_text(f"{sha}  install.sh\n", encoding="utf-8")
-    p = run(tmp_path, step("install", "Install it as the friend does"), {
-        "docker": 'case "$*" in *"-u friend"*) while [ "$1" != bash ]; do shift; done; exec "$@" ;; esac',
-        "curl": 'case $1 in *O) cp "$T/install.sh" . ;; *) cat "$T/SHA256SUMS" ;; esac'}, LANE=lane, URL="http://x")
+    p = run(tmp_path, step("install", "Install it as the friend does"), PC, LANE=lane, URL="http://x")
     assert (p.returncode == 0) is green, p.stdout + p.stderr
     assert f"args --yes --lane {lane}" in p.stdout and f"the install exited {code}" in p.stdout
+
+
+def test_an_install_sh_that_is_not_the_releases_is_never_run(tmp_path):
+    (tmp_path / "install.sh").write_text(INSTALLER.format(lane="cpu", code=0), encoding="utf-8")
+    (tmp_path / "SHA256SUMS").write_text(f"{'0' * 64}  install.sh\n", encoding="utf-8")
+    p = run(tmp_path, step("install", "Install it as the friend does"), PC, LANE="cpu", URL="http://x")
+    assert p.returncode != 0 and "install.sh: FAILED" in p.stdout and "args" not in p.stdout
+
+
+def in_the_install(tmp_path, name: str, before: str, **env) -> subprocess.CompletedProcess:
+    """The step `name`, Python on `docker exec`'s stdin, run by this Python after the lines `before` (its stand-ins for
+    what the install holds); ~friend is the stand-in home."""
+    (tmp_path / "before.py").write_text(
+        "import dataclasses, os, pwd, sys, types\n"
+        "pwd.getpwnam = lambda name: types.SimpleNamespace(pw_dir=os.path.join(os.environ['T'], name))\n" + before + "\n",
+        encoding="utf-8")
+    docker = ('[ "$*" = "exec -i -u friend pc bash -c '
+              "~friend/.local/share/songcharter/runtime/env/bin/python -P -\" ] || exit 9\n"
+              f'cat "$T/before.py" - | "{sys.executable}" -P -')
+    return run(tmp_path, step("install", name), {"docker": docker},
+               PYTHONPATH=str(Path(__file__).resolve().parents[1]), **env)
+
+
+@pytest.mark.parametrize("fault, says", [(None, "torch is built for CUDA 13.2"), ("missing", "['b.so']"),
+                                         ("changed", "['b.so']"), ("no CUDA", "torch is the build without CUDA")])
+def test_the_graphics_cards_libraries_step(tmp_path, fault, says):
+    folder = tmp_path / "friend/.local/share/songcharter/runtime/autochart" / runtime.ORT_BIN
+    folder.mkdir(parents=True)
+    held = {"a.so": b"a library", "b.so": b"another"}
+    for name, data in held.items():
+        (folder / name).write_bytes(data)
+    if fault == "missing":
+        (folder / "b.so").unlink()
+    if fault == "changed":
+        (folder / "b.so").write_bytes(b"anothex")
+    pins = {name: (hashlib.sha256(data).hexdigest(), len(data)) for name, data in held.items()}
+    p = in_the_install(tmp_path, "The graphics card's libraries",
+                       f"version = types.SimpleNamespace(cuda={None if fault == 'no CUDA' else '13.2'!r})\n"
+                       "sys.modules['torch'] = types.SimpleNamespace(version=version)\n"
+                       f"from songcharter import runtime\nruntime.PROVIDER = {pins!r}")
+    assert (p.returncode == 0) is (fault is None) and says in p.stdout + p.stderr, p.stdout + p.stderr
+
+
+@pytest.mark.parametrize("size, green", [(1000, True), (999, False), (None, False)])
+def test_the_lyrics_model_step(tmp_path, size, green):
+    """A HEAD request, so nothing of the 1.3 GB is downloaded; None: the file is gone."""
+    server = Server()
+    if size is not None:
+        server.heads["/weights"] = {"Content-Length": str(size)}
+    try:
+        p = in_the_install(tmp_path, "The lyrics model is still there",
+                           "from songcharter.engines import lyrics\n"
+                           "lyrics.METHODS[lyrics.DEFAULT_METHOD] = dataclasses.replace(\n"
+                           f"    lyrics.METHODS[lyrics.DEFAULT_METHOD], url={server.url + '/weights'!r}, bytes=1000)")
+    finally:
+        server.httpd.shutdown()
+    assert (p.returncode == 0) is green and server.requests == [("/weights", None)], p.stdout + p.stderr
+    says = f"{server.url}/weights: 1000 bytes, as pinned" if green else "has 999 bytes, not 1000" if size else "404"
+    assert says in p.stdout + p.stderr
 
 
 def gone_lines(tmp_path) -> dict[str, str]:
     """What the two downloaders really print when a file is gone or another one, and the second address has it."""
     server, data, out = Server(), b"x" * 1000, {}
     try:
-        server.files.update({"/right": data, "/wrong": b"y" * 1000})
+        server.files.update({"/right": data, "/wrong": b"y" * 1000, "/shorter": b"y" * 900})
         sha = hashlib.sha256(data).hexdigest()
         install_sh = Path(__file__).resolve().parents[1] / "packaging" / "linux" / "install.sh"
-        for first in ("gone", "wrong"):
+        for first in ("gone", "wrong", "shorter"):
             lines, urls = [], [f"{server.url}/{first}", f"{server.url}/right"]
             runtime.fetch(urls, tmp_path / first, sha, len(data), say=lines.append, pause=lambda s: None)
             out[f"runtime.py: {first}"] = "\n".join(lines)
@@ -106,7 +166,7 @@ def test_an_install_that_went_on_without_a_file_is_red(tmp_path):
     assert green("downloading https://x/uv.tar.gz\nfetch a.zip: HTTP 503 Service Unavailable; trying again\n"
                  "fetch a.zip: done, 5 MB\nwarning: no NVIDIA GPU found\ndoctor: OK\n")
     logs = gone_lines(tmp_path)
-    assert len(logs) == 4
+    assert len(logs) == 6
     for name, log in {**logs, "no allin1": f"warning: {runtime.SECTIONS_LOST}"}.items():
         assert not green(f"before\n{log}\nafter\n"), name
 
