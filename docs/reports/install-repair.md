@@ -147,3 +147,8 @@ counted, not named, named though not there. And CI's new step, run here on the s
   next paste was healthy (4 s; the look at the files 0.35 s).
 - Here: test_launch 15 passed, test_install_repair 14 passed (uv 0.11.32 and the pinned 0.13.5); test_install's 98 passed.
   Nothing left running. The scan before the push: 1921 added lines, 0 found; the two commit messages read.
+
+**On main's tree, one more CI run was red, in 30-install.** The step that holds uv until a package is half there asked with
+`damaged_packages`, which deletes a dist-info whose RECORD is gone or cut short, and so mended what the next install was to find and
+name. The install itself was whole each time (tried with the real uv, for both states of the RECORD). The step's look now changes
+nothing, and a failed run keeps its logs.

@@ -65,7 +65,8 @@ PYTHON="$CI_PY" bash packaging/release/build.sh "$version" "$dist"
 name="sc-install-$$"
 docker run -d --name "$name" -v "$dist:/dist:ro" -v "$PWD/packaging/ci:/ci:ro" -v "$CI_CLIP:/clip.wav:ro" \
   ubuntu:26.04 sleep infinity >/dev/null
-trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+trap 'keep /tmp/install-1.log /tmp/install-killed.log /tmp/install-2.log || true   # a step that failed kept none
+docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 docker exec -e DEBIAN_FRONTEND=noninteractive "$name" bash -euo pipefail -c \
   'apt-get update -qq && apt-get install -y -qq curl ca-certificates git xz-utils >/dev/null && useradd -m friend'
 
@@ -101,10 +102,14 @@ tail -n 1 /tmp/install-1.log | grep -q "failed: .*Run the same command again to 
 echo "killed during the uv sync: exit $code"'
 keep /tmp/install-1.log
 
-# what of an environment's packages is not whole, by the install's own look at them
+# what of an environment's packages is not whole, by the install's own look at them, which deletes a dist-info whose RECORD
+# is gone or cut short: `look` leaves it, so that a stop at that moment is there for the next install to find
 DAMAGED='
 home=$HOME/.local/share/songcharter
-damaged() { PYTHONPATH=$(echo "$home"/app/*) "$home/runtime/$1/bin/python" -PS -m songcharter.runtime packages "$home/runtime/$1"; }'
+damaged() { PYTHONPATH=$(echo "$home"/app/*) "$home/runtime/$1/bin/python" -PS -m songcharter.runtime packages "$home/runtime/$1"; }
+look() { PYTHONPATH=$(echo "$home"/app/*) "$home/runtime/$1/bin/python" -PS -c "import sys, songcharter.runtime as r
+r._rmtree = lambda path: None
+print(*r.damaged_packages(sys.argv[1]))" "$home/runtime/$1"; }'
 friend "the install again, killed while uv links the packages" "$DAMAGED"'
 UV_CONCURRENT_INSTALLS=1 setsid bash /dist/install.sh --from /dist --lane auto --yes >/tmp/install-killed.log 2>&1 &
 pid=$!
@@ -115,7 +120,7 @@ until compgen -G "$home/runtime/env/lib/python3*/site-packages/*.dist-info" >/de
 done
 while ! grep -qE "^Installed [0-9]+ packages" /tmp/install-killed.log && kill -STOP -- "-$pid" 2>/dev/null; do
   held=$((held + 1))
-  bad=$(damaged env)
+  bad=$(look env)
   [ -z "$bad" ] || break
   kill -CONT -- "-$pid"
   sleep 0.005
@@ -132,7 +137,8 @@ keep /tmp/install-killed.log
 friend "the install again" "$DAMAGED"'
 bash /dist/install.sh --from /dist --lane auto --yes >/tmp/install-2.log 2>&1 || { tail -n 40 /tmp/install-2.log; exit 1; }
 tail -n 4 /tmp/install-2.log
-grep "^songcharter.s environment: an earlier install was stopped before it was whole; installing again: " /tmp/install-2.log
+grep "^songcharter.s environment: an earlier install was stopped before it was whole; installing again: " /tmp/install-2.log ||
+  { echo "30-install: the next install did not name the half package"; exit 1; }
 sed -n "/^songcharter.s environment: /,/^allin1.s environment: /p" /tmp/install-2.log >/tmp/repair.txt
 if grep -n "Download" /tmp/repair.txt; then echo "30-install: the repair downloaded"; exit 1; fi
 for env in env allin1; do
