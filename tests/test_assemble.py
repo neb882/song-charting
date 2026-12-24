@@ -2738,7 +2738,8 @@ def given_song(tmp_path_factory):
               "parts": [{"instrument": "guitar", "source": "guitar.chart", "place": "given"},
                         {"instrument": "drums", "source": "drums.chart"}],
               "metadata": {**CONFIG["metadata"], "name": "Given Song"}, "output": "out/given"}
-    return root, config, {"beats": beats, "guitar": guitar, "drums": drums, "notes": notes}
+    return root, config, {"beats": beats, "guitar": guitar, "drums": drums, "notes": notes,
+                          "tempos": tempos[:GIVEN_LAST]}
 
 
 @pytest.fixture(scope="module")
@@ -2792,6 +2793,45 @@ def test_a_part_written_on_the_given_beats_keeps_every_place_fret_and_state(give
     b = tool["beats"]
     true = [np.interp(p / 48, np.arange(len(b)), b) for p in sorted(got)]
     assert [tm.tick_to_sec(n.tick) - pad for n in ours] == pytest.approx(true, abs=0.0031)
+
+
+def test_a_placed_part_is_still_trimmed_in_silence_and_clipped_at_the_audios_end(given_song, tmp_path):
+    """Keeping every place does not keep an engine's false notes: the guitar loses those before its stem first plays
+    and after it stops, and only those. The bass, which has no stem to trim by, plays on past the audio: its last
+    sustain ends inside it and the note after it goes, so the final check passes."""
+    root, config, tool = given_song
+    starts, stops = 5.0, 40.0
+    y = 0.1 * np.random.default_rng(0).standard_normal((2, int(GIVEN_SECONDS * SR))).astype(np.float32)
+    y[:, :int(starts * SR)] = y[:, int(stops * SR):] = 0.0
+    A.write_wav(y, tmp_path / "guitar.wav")
+    tm = TempoMap(480, tool["tempos"])   # after the last beat given it goes on at the last period, as the grid does
+    held, past = GIVEN_LAST + 20, GIVEN_LAST + 40
+    assert tm.tick_to_sec(480 * held) < GIVEN_SECONDS - 1 and tm.tick_to_sec(480 * past) > GIVEN_SECONDS + 1
+    bass = [FretNote(480 * k, (k % 4,)) for k in range(1, held)] + [
+        FretNote(480 * held, (0,), 480 * (past - held - 1)), FretNote(480 * past, (1,))]
+    (tmp_path / "bass.chart").write_text(write_chart(Chart(SongInfo("tool", "tool"), tm, [], [
+        Track("Expert", "DoubleBass", bass)])), encoding="utf-8", newline="")
+    parts = config["parts"] + [{"instrument": "bass", "source": str(tmp_path / "bass.chart"), "place": "given"}]
+    result = assemble(parse_config({**config, "parts": parts, "levels": ["expert"], "stems": {
+        **config["stems"], "guitar": str(tmp_path / "guitar.wav")}}, root, tmp_path / "out"))
+    assert result.ok, [i for i in result.issues if i.error]
+
+    b = tool["beats"]
+    at = {p: float(np.interp(p / 48, np.arange(len(b)), b)) for p, *_ in tool["guitar"]}
+    heard = {p for p, t in at.items() if starts - 0.2 <= t < stops + 0.05}   # SILENT_WINDOW
+    assert min(at.values()) < starts - 1 and max(at.values()) > stops + 1   # false notes on both sides
+    assert set(_places(result, "ExpertSingle")) == heard
+    report = result.report["parts"]["guitar"]
+    assert report["trimmed"]["stem"] == "guitar" and len(report["trimmed"]["onsets"]["expert"]) == len(at) - len(heard)
+
+    got = _places(result, "ExpertDoubleBass")
+    assert set(got) == {48 * k for k in range(1, held + 1)}
+    last = got[48 * held][0]
+    assert last.tick + last.length == last_tick_by(
+        result.chart.tempo, GIVEN_SECONDS + result.lead.pad_seconds - CLIP_MARGIN_S)
+    report = result.report["parts"]["bass"]
+    assert "trimmed" not in report
+    assert report["clipped"]["levels"]["expert"] == {"onsets_dropped": 1, "sustains_clipped": 1, "sustains_removed": 0}
 
 
 def test_the_other_parts_snap_to_the_given_beats_with_finer_slots(given_song, given_built):
