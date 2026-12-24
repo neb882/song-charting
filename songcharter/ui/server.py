@@ -9,6 +9,12 @@ one chart runs at a time as a child process group (jobs.py). In WSL the Windows 
      update installed while the old server's window stayed open: its page would still say the update is out) is
      not reused: this stops with exit 2 (an InputError), saying to close the songcharter window first, and opens no
      page (M5-12). No request stops a server, and it may be running a chart: closing its window does (6. below).
+     **One server a home** (`HomeLock`): then it takes <home>/state/server.lock, an flock held until the process ends,
+     however it ends. That is what holds for two starts at the same moment and for one on another --port, which no
+     question over the network can: two servers on one home would run two charts and lose each other's queue. When
+     another start has it, its address is in the file, and it is asked for `ANSWER_S` (a busy PC answers late), then
+     its page opens as above; one that is stopping is waited for; one that never answers is an exit 2 that says to
+     close its window. /api/hello is never asked through a proxy.
   2. **Bind** to 127.0.0.1 on the first free port from 8765 (or --port's). Each start makes an instance token,
      secrets.token_hex(8), which /api/hello returns.
   3. **The Windows self-check** (WSL with interop): wsl.windows_curl("http://localhost:<port>/api/hello") must return
@@ -25,7 +31,9 @@ one chart runs at a time as a child process group (jobs.py). In WSL the Windows 
   4. **The browser**, unless --no-browser: in WSL wsl.open_url (explorer.exe), elsewhere webbrowser.open. The URL is
      printed in every case: http://localhost:<port>/ in WSL (what the self-check proved), http://127.0.0.1:<port>/
      elsewhere, or the fallback address.
-  5. **Logs** to $SONGCHARTER_HOME/logs/ui-<yyyyMMdd>.log (every request too) and to the console window. Uploads older
+  5. **Logs** to $SONGCHARTER_HOME/logs/ui-<yyyyMMdd>.log (every request too) and to the console window (`Terminal`:
+     a window that is paused, by Ctrl+S or by text selected in it, never holds the page up; its lines are left out).
+     Uploads older
      than 7 days go, but those the queue's waiting songs name (jobs.queued_uploads).
   6. **Stops** on SIGHUP or SIGTERM (the window closes) and Ctrl+C: a running job's tree is killed first, and its
      song goes back to waiting at the top of the queue (Queue.shutdown). A page that closes does not stop it. A
@@ -49,7 +57,7 @@ Nothing is downloaded or installed; charting never waits for it.
   * Static files only from the package's ui/static/, by exact name (no path is ever joined from a request).
 
 **API:**
-  * GET /api/hello: {"app", "version", "token", "url"}.
+  * GET /api/hello: {"app", "version", "token", "url"} (null until it is bound), and "stopping" while it stops.
   * GET /api/status: the doctor summary ({"device", "gpu", "guitar_device", "guitar_reason", "notes", "ok", "source"}:
     $SONGCHARTER_HOME/doctor.json, else device.report(full=False) made once, at startup), the current job (no
     events), the defaults with threads_default, and `update`: {"version", "line", "url", "news"} once the update
@@ -221,6 +229,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import http.client
 import ipaddress
 import json
 import math
@@ -270,7 +279,16 @@ UPLOAD_DAYS = 7                    # uploads older than this go when the server 
 KEEPALIVE_S = 15.0
 END_WAIT_S = 10.0                  # after a closing event, the stream waits this long for the job's process to exit
 HELLO_TIMEOUT_S = 0.5
+# the server that holds the home's lock, asked by a second start: how long it may stay silent before it counts as hung,
+# and how long it may take to start or to stop (a chart's tree is killed first)
+ANSWER_S = 10.0
+SETTLE_S = 30.0
+SILENT = "songcharter is running but does not answer: close its window, then start it again"
 CHUNK = 1 << 20
+# the queue's own (POST /api/jobs, Try again, Chart it differently): the chart's log or its folder cannot be made
+NO_ROOM = "C: (or WSL's disk) is full: free some space on C:, then try again"
+NO_WRITE = ("songcharter could not write to its folder ({why}): C: may be full. Free some space on C:, then close "
+            "songcharter's window and start it again")
 DISK_FULL = "C: (or WSL's disk) is full: free some space on C:, then drop the song again"   # an upload's 507
 # a rating or spot that could not be saved (the gate advisor's 7: it showed "internal error: OSError ..." with a path)
 NOT_SAVED = {"full": "This was not saved: C: (or WSL's disk) is full. Free some space on C:, then try again.",
@@ -285,10 +303,6 @@ PREVIEW_PAGE = re.compile(r"^page_\d{2,3}\.png$")
 OPEN = ("song", "exports", "built", "earlier")
 QUEUE_POSTS = ("/api/queue/pause", "/api/queue/carry-on", "/api/queue/clear", "/api/queue/remove")   # POST /api/open's only folders: no path comes from the page
 # preview.render_pages' page_s, which pipeline's preview stage leaves at its default: the seconds of song a page shows
-# the queue's own (POST /api/jobs, Try again, Chart it differently): the chart's log or its folder cannot be made
-NO_ROOM = "C: (or WSL's disk) is full: free some space on C:, then try again"
-NO_WRITE = ("songcharter could not write to its folder ({why}): C: may be full. Free some space on C:, then close "
-            "songcharter's window and start it again")
 PAGE_S = 60.0
 # a preview flag's text (preview.Flag's str): "<part>: <kind> <m:ss.s>-<m:ss.s> (<n> measures)"
 FLAG_AT = re.compile(r"^(?P<part>[a-z]+): [^0-9]+? (?P<m>\d+):(?P<s>\d{2}(?:\.\d+)?)-\d+:\d{2}")
@@ -303,10 +317,61 @@ JOB_REF = re.compile(r"^(?:current|\d{8}-\d{6}(?:-\d{1,4})?)$")
 VERSIONS = ("state", "versions.json")   # <home>/state/versions.json: each song's last seed asked for (M8-14)
 
 
-def console_line(text: str) -> None:
+def console_line(text: str, fd: int = 1) -> None:
     """A line on the console (stdout), unbuffered: once the window has closed, a write raises at once (EIO) and
     nothing stays in a buffer for the interpreter's exit to fail on."""
-    os.write(1, (text + "\n").encode(sys.stdout.encoding or "utf-8", "replace"))
+    os.write(fd, (text + "\n").encode(sys.stdout.encoding or "utf-8", "replace"))
+
+
+class Terminal:
+    """The console window, when stdout is one: opened a second time, so that a line it does not take now (Ctrl+S, text
+    selected in it) is dropped instead of waited for, with every request behind it (the log file has the line). Not
+    O_NONBLOCK on stdout itself, whose open file the launcher shares. Ctrl+S is also switched off (the terminal's IXON)
+    until `close`."""
+
+    def __init__(self) -> None:
+        self.fd: int | None = None
+        self.paused_by_key = False   # IXON was on
+        try:
+            if os.isatty(1):
+                self.fd = os.open(os.ttyname(1), os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        except OSError:
+            return
+        self.paused_by_key = self._ixon(False)
+
+    def line(self, text: str) -> None:
+        assert self.fd is not None
+        try:
+            console_line(text, self.fd)
+        except BlockingIOError:   # paused, not gone
+            pass
+
+    def _ixon(self, on: bool) -> bool:
+        """IXON set to `on`; whether that changed it. Not from the background, where it would stop this process."""
+        if self.fd is None:
+            return False
+        try:
+            import termios
+        except ImportError:
+            return False
+        try:
+            if os.tcgetpgrp(self.fd) != os.getpgrp():
+                return False
+        except OSError:   # not this session's terminal: nothing stops us
+            pass
+        try:
+            mode = termios.tcgetattr(self.fd)
+            if bool(mode[0] & termios.IXON) == on:
+                return False
+            mode[0] = mode[0] | termios.IXON if on else mode[0] & ~termios.IXON
+            termios.tcsetattr(self.fd, termios.TCSANOW, mode)
+            return True
+        except (termios.error, OSError):   # the window has closed
+            return False
+
+    def close(self) -> None:
+        if self.paused_by_key:
+            self._ixon(True)
 
 
 class Log:
@@ -349,6 +414,7 @@ class App:
                  updates: Callable[[Callable[[str], None]], dict | None] | None = None,
                  cache_root: Path | None = None):
         self.home = Path(home)
+        self.stopping = False   # /api/hello says so: a start meanwhile waits for the end instead of opening this page
         self._cache_root = cache_root          # the charts' work folders: cache.cache_root() when None (M8-13)
         self.log = log or Log()
         self.jobs = jobs or Jobs(self.home, log=self.log)
@@ -768,7 +834,8 @@ class Handler(BaseHTTPRequestHandler):
     def _get(self, path: str) -> None:
         app = self.app
         if path == "/api/hello":
-            return self._json(200, {"app": APP, "version": __version__, "token": app.token, "url": app.url})
+            return self._json(200, {"app": APP, "version": __version__, "token": app.token, "url": app.url,
+                                    **({"stopping": True} if app.stopping else {})})
         if path == "/api/status":
             return self._json(200, app.status())
         if path == "/api/queue":
@@ -918,6 +985,11 @@ class Handler(BaseHTTPRequestHandler):
                           ) from None
         except InputError as e:
             raise Refused(400, str(e)) from None
+        except OSError as e:   # the disk: the person's to fix, not a bug (a full C: under WSL can read as EIO or EROFS)
+            app.log(f"{upload.get('name')} could not start: {e}")
+            full = e.errno == errno.ENOSPC
+            raise Refused(507 if full else 500, NO_ROOM if full else
+                          NO_WRITE.format(why=e.strerror or type(e).__name__)) from None
 
     # --- how it played, and "Chart it differently" (M8-14)
     def _library_chart(self, job) -> Path:
@@ -985,11 +1057,6 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, f"That is not the song file {name} was charted from (its sound is not the same): "
                                "drop that file, or press Not now to chart this one as a new song")
         lyrics = body.get("lyrics")
-        except OSError as e:   # the disk: the person's to fix, not a bug (a full C: under WSL can read as EIO or EROFS)
-            app.log(f"{upload.get('name')} could not start: {e}")
-            full = e.errno == errno.ENOSPC
-            raise Refused(507 if full else 500, NO_ROOM if full else
-                          NO_WRITE.format(why=e.strerror or type(e).__name__)) from None
         if lyrics is not None and not isinstance(lyrics, str):
             raise Refused(400, "lyrics is text")
         upload = read_upload(app.home, song)
@@ -1647,14 +1714,92 @@ class Server(ThreadingHTTPServer):
 
 # ------------------------------------------------------------------------------------------------ startup
 
+# this machine's own address is never asked through a proxy (http_proxy set, no_proxy not: it hid the running server)
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def hello(port: int, host: str = "127.0.0.1", timeout: float = HELLO_TIMEOUT_S) -> dict | None:
     """What /api/hello answers on that port, when it is songcharter's, else None."""
     try:
-        with urllib.request.urlopen(f"http://{host}:{port}/api/hello", timeout=timeout) as r:
+        with _DIRECT.open(f"http://{host}:{port}/api/hello", timeout=timeout) as r:
             value = json.loads(r.read(4096).decode("utf-8"))
-    except (OSError, ValueError, urllib.error.URLError):
+    except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException):
         return None
     return value if isinstance(value, dict) and value.get("app") == APP else None
+
+
+class HomeLock:
+    """<home>/state/server.lock: held by the one server of that home until its process ends (an flock, which goes with
+    the process however it ends; a chart left running does not hold it, as Python's files close in a child). It
+    stops nothing else: the file can be deleted, with its folder, while it is held. The file says whose it is:
+    {"pid", "version", "url" (null until it is bound)}. A file system without flock has no lock, and the start goes
+    on."""
+
+    def __init__(self, home: Path):
+        self.path = Path(home) / "state" / "server.lock"
+        self.fd: int | None = None
+
+    def take(self) -> bool:
+        """Whether the home is this process's to serve; False while another holds it."""
+        try:
+            import fcntl
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o600)
+        except (ImportError, OSError):
+            return True
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            os.close(fd)
+            return not isinstance(e, BlockingIOError)
+        self.fd = fd
+        self.say(None)
+        return True
+
+    def say(self, url: str | None) -> None:
+        """Written in place: the lock is on this very file."""
+        if self.fd is None:
+            return
+        text = json.dumps({"pid": os.getpid(), "version": __version__, "url": url}) + "\n"
+        try:
+            os.ftruncate(self.fd, 0)
+            os.pwrite(self.fd, text.encode(), 0)
+        except OSError:   # a full disk: a second start is then told that this one does not answer
+            pass
+
+    def read(self) -> dict:
+        try:
+            record = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return record if isinstance(record, dict) else {}
+
+    def release(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+
+def running_here(lock: HomeLock) -> tuple[int, dict] | None:
+    """None once `lock` is this process's; else the port and the hello of the server that has it. One that is starting
+    or stopping is waited for up to SETTLE_S; an InputError (SILENT) when it stays silent for ANSWER_S."""
+    began = time.monotonic()
+    silent = None   # since when it has an address and does not answer there
+    while not lock.take():
+        now = time.monotonic()
+        url = lock.read().get("url")
+        try:
+            port = urlsplit(url).port if isinstance(url, str) else None
+        except ValueError:
+            port = None
+        got = hello(port, timeout=2.0) if port else None
+        if got is not None and not got.get("stopping"):
+            return port, got
+        silent = None if port is None or got is not None else silent or now
+        if now - began > SETTLE_S or (silent is not None and now - silent > ANSWER_S):
+            raise InputError(SILENT)
+        time.sleep(0.2)
+    return None
 
 
 def find_running(ports: Iterable[int]) -> tuple[int, dict] | None:
@@ -1845,7 +1990,11 @@ def _main(port: int | None, browser: bool, from_shortcut: bool, home: Path | Non
         return 2
     ports = [port] if port is not None else list(PORTS)
     in_wsl = wsl.is_wsl()
+    root = Path(home) if home is not None else default_home()
+    lock = HomeLock(root)
     running = find_running(ports)
+    if running is None or running[1].get("stopping") or not running[1].get("url"):   # none, or it stops or starts now
+        running = running_here(lock)
     if running is not None:
         url = running[1].get("url") or f"http://{'localhost' if in_wsl else '127.0.0.1'}:{running[0]}/"
         why = other_version(running[1].get("version"), url)
@@ -1855,13 +2004,23 @@ def _main(port: int | None, browser: bool, from_shortcut: bool, home: Path | Non
         if browser:
             open_browser(url, in_wsl)
         return 0
-    root = Path(home) if home is not None else default_home()
+    terminal = Terminal()
+    try:
+        return _run(root, lock, terminal, ports, browser, from_shortcut, in_wsl)
+    finally:
+        terminal.close()
+        lock.release()
+
+
+def _run(root: Path, lock: HomeLock, terminal: Terminal, ports: list[int], browser: bool, from_shortcut: bool,
+         in_wsl: bool) -> int:
+    """The home's one server, from its log to its end (Startup 2 to 6)."""
     try:
         (root / "logs").mkdir(parents=True, exist_ok=True)
     except OSError as e:
         print(f"songcharter: error: cannot write {root / 'logs'}: {e}", file=sys.stderr)
         return 2
-    log = Log(root / "logs" / f"ui-{time.strftime('%Y%m%d')}.log")
+    log = Log(root / "logs" / f"ui-{time.strftime('%Y%m%d')}.log", terminal.line if terminal.fd is not None else None)
     log(f"songcharter {__version__} ui: home {root}" + (", started from the Start-menu shortcut" if from_shortcut
                                                          else ""))
     gone = prune_uploads(root, keep=queued_uploads(root))
@@ -1895,6 +2054,7 @@ def _main(port: int | None, browser: bool, from_shortcut: bool, home: Path | Non
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, on_signal)
     assert app.url is not None
+    lock.say(app.url)
     log(f"songcharter is at {app.url} (Ctrl+C or closing this window stops it)")
     if browser and not open_browser(app.url, in_wsl):
         log("no browser opened: open the address above")
@@ -1904,6 +2064,7 @@ def _main(port: int | None, browser: bool, from_shortcut: bool, home: Path | Non
     except KeyboardInterrupt:
         log("Ctrl+C: stopping")
     finally:
+        app.stopping = True
         try:
             app.queue.shutdown()   # the charting song goes back to waiting at the top of queue.json
         finally:

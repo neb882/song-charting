@@ -3482,7 +3482,10 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     has replaced a chart, where that one went, from its start to its end, and the next start, once its port is bound,
     stops that group only while its leader is the process named (a pid used again is never touched) and its server is
     gone: a start that missed a live songcharter (slow to answer its hello, or on another --port) and cannot bind never
-    touches that one's chart (the re-review's R1). A parent-death signal (PR_SET_PDEATHSIG) was not used: it follows the
+    touches that one's chart (the re-review's R1). A chart
+    killed before its engine leaves a group without its leader, which that start check missed: it is stopped too, when
+    a member is in the session the chart led and has the chart's job id in its environment (`SONGCHARTER_JOB`), so a
+    number given out again is never signalled. A parent-death signal (PR_SET_PDEATHSIG) was not used: it follows the
     thread that started the child, and charts start from request and queue threads that end at once.
   - **Cancel** ends the charting song only, and the next starts; **Pause after this song** lets it finish and starts
     none; a waiting song has **Remove**; no reordering. **Two songs in a row that do not finish** (exit 2 or 3,
@@ -3492,6 +3495,24 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     doctor's 6 GB the list pauses with "C: is nearly full ...": the cache keeps every work folder used in the last
     24 hours whatever its 5 GB budget, so an evening of 10 songs keeps about 7-12 GB (the rule for a queue's own
     finished songs is `cache.py`'s, a follow-up).
+  - **Nothing left behind** [code, tests]: a chart that the system killed (the memory killer takes one process, not the
+    group) left its engine running with its gigabytes, and the next song started beside it. Now what is left of the
+    group is stopped as the chart exits, before its end state is set, and before the chart itself is reaped, while its
+    number, the group's, cannot be another program's (`proc.Tree.end`). A chart whose result or error is out and that
+    never exits held the list for good: it gets 30 s, then its tree is killed, and the song keeps its result.
+  - **One server a home** [code, tests]: two starts at one moment (a double click on the shortcut), or one with another
+    --port, made two servers on one `queue.json`, two charts at once, and each lost the other's list. A server holds an
+    flock on `<home>/state/server.lock` until its process ends. A start that does not get it asks the address in the
+    file, for up to 10 s, and opens that page; one that is stopping is waited for; one that never answers is said:
+    "songcharter is running but does not answer: close its window, then start it again". The lock is the kernel's, so
+    a killed server leaves none, and nothing else looks at it, so uninstall and an update go on. The price: a server
+    that hangs now stops a second start until its window is closed. /api/hello no longer goes through a proxy that the
+    PC has set, which hid the running server.
+  - **A paused window** [code, a terminal of the test's own]: Ctrl+S, or text selected in the window, stopped the
+    server's next line, and with it the log's lock, every page request and the list. The lines go to the terminal by a
+    handle of its own that does not wait, and one the window does not take is left out (the log file has it); stdout
+    itself is shared with the launcher and stays as it was. Ctrl+S is also switched off while songcharter runs. Not
+    tried in Windows Terminal itself.
   - **Try again** [code, tests]: a song that did not finish has it on its row and on its Done screen ("Chart it again"
     after a Cancel). Before it, the only way was to drop the file again, with the title and every option typed again,
     at the end of the list. `POST /api/queue/retry` takes the entry's id alone and reads its options and its uploads
@@ -3511,6 +3532,10 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     pass. A file damaged further in fails in the decode stage, whose errors carry `kind: "song"`; that song does not
     count towards the pause, so two bad files no longer stop the three good ones behind them for the night. A disk
     error in that stage keeps its own kind, and counts.
+  - **A disk that fails, and a bug** [code, tests]: a song that cannot start because the disk is full (507) or cannot be
+    written (500) says so in plain words, with what to do, instead of "internal error". A bug while the next song starts
+    pauses the list with "songcharter had a problem starting the next song", so Carry on is there to press; before, the
+    list stood still with nothing said. A title with half a character in it is refused when the song is added.
   - **Lyrics only for a song that starts at once** (refused beside the box, and by the server, for a song that would
     wait): they stay a memory file for the seconds before the child reads them, never hours. The lyrics rule
     (`docs/work-orders/M4-10-lyrics.md`) would let the app keep a waiting song's pasted text in `<home>/state/` until
