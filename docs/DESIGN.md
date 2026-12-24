@@ -3243,9 +3243,10 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
   its User-Agent. A release counts when it is not a draft and its tag is `v` and dotted integers: a pre-release
   counts (the friend is on one), a CI tag such as `-ci-<sha>` does not. When the newest is newer, the line is the
   guide's own, with install.sh's SHA-256 from that release's SHA256SUMS (without one, only the release page's link):
-  `/api/status` carries `update` {"version", "line", "url"}, and the page shows a box under the header with the line
-  in a read-only box, a Copy button (`navigator.clipboard`, which localhost allows; on the fallback address it
-  selects the line instead) and the release page; "Later" hides it for that page load. Nothing is downloaded or
+  `/api/status` carries `update` {"version", "line", "url", "news"}, and the page shows a box under the header with
+  what is new (`news`: the lines under "What's new" in the release's notes, at most six, which `build.sh` puts there
+  from `docs/CHANGES.md`; written as text, never as HTML), the line in a read-only box, a Copy button
+  (`navigator.clipboard`, which localhost allows; on the fallback address it selects the line instead) and the release page; "Later" hides it for that page load. Nothing is downloaded or
   installed by the page, and charting never waits for it. CI's `75-update.sh` runs the update path: v0.1.0 built
   from its tag and installed with its guide's line, a chart, then the new version's line over it (only install.sh
   and the app's tarball fetched; the work cache reused), the notice against a releases JSON of its own, and a

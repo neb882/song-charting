@@ -1,9 +1,10 @@
 """The update check (M5-07): whether a newer songcharter is out, and the line that installs it.
 
-    check(home, version) -> {"checked", "version", "latest", "line", "url"} | None
+    check(home, version) -> {"checked", "version", "latest", "line", "url", "news"} | None
 
 The page shows a notice when it returns something (ui/server.py runs it once per server process, on a thread, after
-the first page is served): "songcharter <latest> is out", the install line with a Copy button, and the release page.
+the first page is served): "songcharter <latest> is out", what is new in it, the install line with a Copy button, and
+the release page.
 Nothing is ever installed or downloaded by it (the owner's decision over a one-click updater, 2026-11-05: M5-00
 section 8; M5-99 says what one would add).
 
@@ -21,6 +22,9 @@ section 8; M5-99 says what one would add).
     Only its version (digits and dots) and the SHA-256 (64 hex) come from the network, so what the friend pastes is
     always this line. Without a readable SHA256SUMS (none, a failed fetch, no install.sh line in it) there is no line
     (null), only the release page (`url`: always the tag's page on GitHub, RELEASE_PAGE, never the API's html_url).
+  * **What is new** (`news`, a list of lines): the "- " lines under "## What's new" in that release's notes, which
+    build.sh puts there from docs/CHANGES.md; at most NEWS_LINES of them, each cut at NEWS_CHARS. They are somebody's
+    text from the network: the page writes them as text, never as HTML. A release without them (0.5.1 and older) has [].
   * **At most one request a day** (CHECK_EVERY_S): <home>/state/update.json keeps the last answer, and one under a day
     old for this `version` answers without a request. Any failure (no network, a timeout, an HTTP error, an answer
     that is not the releases' JSON) returns None and keeps {"checked", "version", "error"}, so the next try comes an
@@ -50,8 +54,10 @@ RELEASE_PAGE = f"https://github.com/{REPO}/releases/tag/v{{version}}"
 CHECK_EVERY_S = 86400   # an answer this recent is kept: one request a day at most
 RETRY_AFTER_S = 3600    # after a failure, the next try at the earliest
 TIMEOUT_S = 5.0         # each request's socket timeout
-MAX_RELEASES = 1 << 20  # bytes of the releases' JSON read at most (ten releases are about 50 KB)
+MAX_RELEASES = 1 << 20  # bytes of the releases' JSON read at most (ten releases are about 200 KB)
 MAX_SUMS = 1 << 16      # bytes of a SHA256SUMS read at most (two lines)
+NEWS_HEADING = "## What's new"   # in the release's notes, build.sh's
+NEWS_LINES, NEWS_CHARS = 6, 200  # docs/CHANGES.md has three to six lines a version, each well under this
 STAMP = Path("state") / "update.json"   # under the home
 VERSION = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,9}")   # ASCII digits, at most 10 parts of 9 digits
 SUM_LINE = re.compile(r"([0-9a-f]{64}) [ *]install\.sh")   # sha256sum's line for install.sh
@@ -90,8 +96,8 @@ def stamp_path(home: Path | str) -> Path:
 def check(home: Path | str, version: str, url: str | None = None, timeout: float = TIMEOUT_S, *,
           opener: Callable[..., Any] | None = None, now: float | None = None,
           say: Callable[[str], None] | None = None) -> dict | None:
-    """The update for `version`, {"checked", "version", "latest", "line", "url"}, when a newer release is out, else
-    None (the module docstring). `url`: the releases' JSON (None: $SONGCHARTER_RELEASES_URL, else RELEASES_URL);
+    """The update for `version`, {"checked", "version", "latest", "line", "url", "news"}, when a newer release is out,
+    else None (the module docstring). `url`: the releases' JSON (None: $SONGCHARTER_RELEASES_URL, else RELEASES_URL);
     `opener`: urllib.request.urlopen's stand-in (tests); `now`: the clock (time.time)."""
     say = say or (lambda line: None)
     now = time.time() if now is None else now
@@ -119,10 +125,11 @@ def check(home: Path | str, version: str, url: str | None = None, timeout: float
         say(f"update check failed: {e}; the next try is an hour away at the earliest")
         return None
     latest = release["tag_name"][1:] if release else None
-    result = {"checked": now, "version": version, "latest": latest, "line": None, "url": None}
+    result = {"checked": now, "version": version, "latest": latest, "line": None, "url": None, "news": []}
     if release and newer(latest, version):
         result["url"] = RELEASE_PAGE.format(version=latest)   # never the API's html_url: only the version is theirs
         result["line"] = _line(get, release, latest, version, timeout)
+        result["news"] = news(release.get("body"))
     _write(path, result)
     say(f"update check: {_found(result)}")
     return result if result["url"] else None
@@ -181,6 +188,25 @@ def _line(get: Callable[..., Any], release: dict, latest: str, version: str, tim
     return install_line(latest, sha) if sha else None
 
 
+def news(body: Any) -> list[str]:
+    """The lines under "What's new" in a release's notes, without their "- " (the module docstring)."""
+    lines, there = [], False
+    for x in body.splitlines() if isinstance(body, str) else ():
+        if x.startswith("#"):
+            if there:
+                break
+            there = x.rstrip() == NEWS_HEADING
+        elif there and x.startswith("- "):
+            lines.append(x[2:])
+    return _capped(lines)
+
+
+def _capped(lines: list[str]) -> list[str]:
+    """At most NEWS_LINES lines that say something, each printable, on one line and at most NEWS_CHARS long."""
+    plain = (" ".join("".join(c if c.isprintable() else " " for c in x).split()) for x in lines)
+    return [x if len(x) <= NEWS_CHARS else x[:NEWS_CHARS - 3].rstrip() + "..." for x in plain if x][:NEWS_LINES]
+
+
 # ------------------------------------------------------------------------------------------------ the stamp
 
 def _read(path: Path, version: str) -> dict | None:
@@ -197,12 +223,14 @@ def _read(path: Path, version: str) -> dict | None:
         return None
     if "error" in r:
         return {"checked": checked, "version": version, "error": r["error"]} if isinstance(r["error"], str) else None
-    latest, line, url = r.get("latest"), r.get("line"), r.get("url")
-    answer = {"checked": checked, "version": version, "latest": latest, "line": line, "url": url}
+    latest, line, url, new = r.get("latest"), r.get("line"), r.get("url"), r.get("news", [])
+    if not isinstance(new, list) or not all(isinstance(x, str) for x in new) or new != _capped(new):
+        return None
+    answer = {"checked": checked, "version": version, "latest": latest, "line": line, "url": url, "news": new}
     if latest is not None and parse(latest) is None:
         return None
     if not newer(latest, version):
-        return answer if line is None and url is None else None
+        return answer if line is None and url is None and not new else None
     if url != RELEASE_PAGE.format(version=latest):
         return None
     if line is not None:

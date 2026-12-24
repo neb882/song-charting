@@ -167,7 +167,10 @@ a.button { color: #fff; text-decoration: none; }
 #art figcaption { display: flex; flex-direction: column; font-weight: 600; overflow-wrap: anywhere; }
 .album-art { width: 8rem; height: 8rem; border: 1px solid var(--line); border-radius: 4px; }
 #update { border-color: var(--accent); }   /* the update notice (M5-07) */
+#update-title { margin: 0 0 0.5rem; }
 #update-text { margin: 0 0 0.5rem; }
+#update-news p { margin: 0; }
+#update-news ul { margin: 0.1rem 0 0.6rem; padding-left: 1.2rem; overflow-wrap: anywhere; }
 .update-copy { display: flex; gap: 0.5rem; align-items: center; margin: 0; }
 #update-line {
   flex: 1;
