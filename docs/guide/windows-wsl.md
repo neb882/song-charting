@@ -167,6 +167,8 @@ page.
   on where it stopped and puts right what was left half done. If the same error comes back, send the file it names in
   its last line: paste that address, without the file's name at its end, into File Explorer's address bar, and the
   folder it is in opens.
+- **If it says that another songcharter install is still running,** let that one finish. If you see no other, restart
+  the PC, then paste the install line again.
 - **If songcharter's page says that the last update did not finish,** close the songcharter window and paste the
   install line again. Your charts are kept.
 - The "Diagnostics" link at the bottom of songcharter's page saves a zip to your Downloads folder (logs and settings,

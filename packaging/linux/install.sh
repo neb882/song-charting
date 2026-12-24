@@ -25,6 +25,8 @@
 #     the cache is for): the packages in use are hard links and stay, the older version's would stay on C: for good.
 #   * On a terminal, with `script` (Ubuntu's bsdutils), the install runs inside it and all it shows is kept in
 #     <home>/logs/install-<time>.log (record), which a failure names as the file to send, and the diagnostics zip takes.
+#   * Closing the window ends the install, and one runs at a time: from step 6 on it holds a lock (one_at_a_time), so a
+#     line pasted while another install runs stops, exit 2, having changed nothing.
 #   * --from takes the release assets (this script's tarball) from a folder or a URL prefix, for CI;
 #     $SONGCHARTER_RELEASE_URL replaces the release URL prefix (M4-07's check runs the guide's line against a local
 #     server). $SONGCHARTER_HOME moves the install (default ~/.local/share/songcharter).
@@ -56,6 +58,7 @@ DOWNLOAD_TRIES=8                             # tries at each address of a file
 DOWNLOAD_PAUSE_S=3                           # between two of them
 UI_PORTS=$(seq -s ' ' 8765 8784)             # songcharter ui's (songcharter/ui/server.py's PORTS; v0.1.0's too)
 UI_TIMEOUT_S=3                               # each port's answer: a server busy with a chart may be slow
+LOCK_WAIT_S=5                                # for the lock: an install whose window was just closed may still be ending
 GB=1000000000
 # free disk each lane needs, in GB: the downloads unpacked plus the work folders' 5 GB [decision; M4-05, M4-08 measure]
 need_gb() { case $1 in cpu) echo 8 ;; *) echo 15 ;; esac; }   # cpu: 2.8 GB installed (M4-05's CI) and 5 GB of work folders
@@ -258,7 +261,7 @@ sync_env() {   # WHAT PROJECT ENVIRONMENT [OPTIONS...]: `uv sync --frozen` of on
     cpu | cu126 | cu132) ;;
     *) fail "no torch lane is chosen (${lane:-none}): it is cpu, cu126 or cu132. Without one, uv sync would install PyPI's CUDA torch (about 3 GB), and allin1 would have no torchaudio" ;;
   esac
-  local what=$1 project=$2 env=$3 bad name again=()
+  local what=$1 project=$2 env=$3 bad name code again=()
   shift 3
   local sync=("$uv" sync --project "$project" --frozen --no-dev --managed-python --python "$PYTHON_VERSION"
     --extra "$lane" "$@")
@@ -267,7 +270,15 @@ sync_env() {   # WHAT PROJECT ENVIRONMENT [OPTIONS...]: `uv sync --frozen` of on
   # never uv on a folder a stop left with no Python in it, which uv refuses for good, or with no sound pyvenv.cfg: uv
   # takes that for the Python it links to, and removes and adds packages there
   if [ -e "$env" ] && ! { [ -x "$env/bin/python" ] && grep -qsE '^home *= */' "$env/pyvenv.cfg"; }; then rm -rf "$env"; fi
-  "${sync[@]}" || fail "uv sync of $what exited $? (its error is above)"
+  # uv stops for good at a RECORD it was once stopped in writing, before anything could be looked at: the look takes
+  # such a package's dist-info away and names it, and uv is asked once more
+  "${sync[@]}" || {
+    code=$?
+    bad=$(damaged "$env" 2>/dev/null) || bad=""
+    [ -n "$bad" ] || fail "uv sync of $what exited $code (its error is above)"
+    echo "$what: an earlier install was stopped before it was whole ($bad); trying again"
+    "${sync[@]}" || fail "uv sync of $what exited $? (its error is above)"
+  }
   bad=$(damaged "$env") || fail "the check of $what stopped (its error is above)"
   if [ -n "$bad" ]; then
     echo "$what: an earlier install was stopped before it was whole; installing again: $bad"
@@ -363,16 +374,18 @@ fresh_cache() {   # uv's cache for this lane and this version's packages: emptie
 
 record() {   # ARGS...: on a terminal, the install run again inside `script`, which keeps what it shows in a log (a pipe
   # to tee would take uv's progress bars away), and its exit status; back here when that cannot be. Closing the window
-  # ends both
+  # ends this bash (SIGHUP), but not script, which blocks that signal: setpriv has the kernel kill script when this
+  # bash is gone. That closes the inner terminal, and so ends the inner install and all it runs, as closing the window
+  # does without the recording
   local log code=0 old shown
   [ -z "${SONGCHARTER_INSTALL_LOG:-}" ] && [ -t 0 ] && [ -t 1 ] && [ -f "$0" ] && have script || return 0
-  SHELL=/bin/bash script -qefc true /dev/null </dev/null >/dev/null 2>&1 || return 0
+  SHELL=/bin/bash setpriv --pdeathsig KILL script -qefc true /dev/null </dev/null >/dev/null 2>&1 || return 0
   mkdir -p "$home/logs" 2>/dev/null || return 0
   log=$home/logs/install-$(date +%Y%m%d-%H%M%S).log
   { ls -1r "$home/logs"/install-*.log 2>/dev/null || true; } | tail -n +"$KEPT_LOGS" | while read -r old; do rm -f -- "$old"; done
   trap - ERR INT TERM
   SONGCHARTER_INSTALL_LOG=$log SHELL=/bin/bash \
-    script -qefc "$(printf '%q ' bash "$0" "$@")" "$log" || code=$?
+    setpriv --pdeathsig KILL script -qefc "$(printf '%q ' bash "$0" "$@")" "$log" || code=$?
   if [ "$code" -gt 1 ]; then
     shown=$(wslpath -w "$log" 2>/dev/null || true)
     shown=${shown:-$log}
@@ -404,6 +417,16 @@ refuse_if_running() {   # before step 6 (the header): a running songcharter stop
   read -r port version <<<"$found"
   trap - ERR
   echo "songcharter: songcharter${version:+ $version} is still running (port $port): close the songcharter window first, then paste the line again. Nothing was changed." >&2
+  exit 2
+}
+
+one_at_a_time() {   # LOCK: from here to the end this install, with every program it starts, holds the file LOCK: two at
+  # once would write the same downloads and environments
+  have flock || return 0
+  exec 9>>"$1"
+  flock -w "$LOCK_WAIT_S" 9 && return 0
+  trap - ERR
+  echo "songcharter: another songcharter install is still running: wait until it has finished, then paste the line again. If you see no other install, restart the PC first. Nothing was changed." >&2
   exit 2
 }
 
@@ -502,6 +525,7 @@ main() {
   fi
 
   refuse_if_running   # the steps from here change the install, under a server that may be charting (the header)
+  one_at_a_time "$state/install.lock"
   header downloads 6 "uv, Python and the app"
   export UV_HTTP_TIMEOUT=300 UV_HTTP_RETRIES=5 UV_PYTHON_INSTALL_DIR="$runtime/python" UV_CACHE_DIR="$uv_cache"
   if [ -x "$uv" ] && [ "$("$uv" --version 2>/dev/null | cut -d' ' -f2)" = "$UV_VERSION" ]; then

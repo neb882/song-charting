@@ -3141,7 +3141,9 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
   mended. After each sync `runtime.damaged_packages` holds every package's RECORD (paths and sizes; not hashes: 26,000
   files in about a second) against the disk; what is not whole is installed again by name, `--offline` first, since uv's
   cache has it, then with the cache's copy dropped and everything again. It uses the standard library alone, run from
-  the app's folder, because the damaged package may be any.
+  the app's folder, because the damaged package may be any. A RECORD cut short by a stop while uv wrote it makes every
+  later `uv sync` that replaces the package fail, so after a failed sync the look runs too (it deletes such a
+  dist-info) and uv is asked once more.
 - **uv's cache** (`runtime/uv-cache`) is emptied once when the lane or the locks' packages change, before the sync:
   the packages in use are hard links and stay, the older version's would stay on C: for good. `runtime/uv-cache.key`
   has the lane and a SHA-256 of both locks without songcharter's own version, which each release changes; it is
@@ -3152,8 +3154,13 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
   online (the older version's models may not be all), and the page and doctor say to paste the install line again.
 - **The log.** On a terminal the install runs inside `script` (bsdutils; a pipe to tee would take uv's bars away),
   into `logs/install-<time>.log`, the newest five kept. A failure names the file to send. The diagnostics zip has it as
-  the terminal showed it at the end (`diagnostics.screen`), scrubbed as every file.
-- **Uninstall** asks the page's ports first and changes nothing under a running songcharter; its own command goes last.
+  the terminal showed it at the end (`diagnostics.screen`), scrubbed as every file. `script` blocks the signal of a
+  closed window, so it runs under `setpriv --pdeathsig KILL`: closing the window ends the install.
+- **One install at a time.** From step 6 on it holds a lock (`runtime/state/install.lock`), as does every program it
+  starts; a second one waits 5 seconds, then stops and says that another is still running.
+- **Uninstall** asks the page's ports first (with the standard library alone, 3 s for each, as the installer) and
+  changes nothing under a running songcharter; its own command goes last. The line it prints on No, which deletes what
+  is left, leaves out `library/` and `replaced/`, the charts and their earlier versions, and it says where they are.
 - **Checked** by tests/test_install_repair.py (the real uv, small made-up packages, offline), tests/test_install.py (an
   update killed at each step, with stand-ins) and `packaging/ci/linux.d/30-install.sh` (a real install killed while uv
   links, then pasted again, then again over the healthy one).

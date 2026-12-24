@@ -175,6 +175,48 @@ def test_an_update_closed_while_it_replaced_a_package_is_whole_after_the_next_pa
     assert p.returncode == 0 and project.whole("2.0") and not info.exists(), p.stdout + p.stderr
 
 
+def cut_record(info: Path) -> None:
+    """The dist-info's RECORD as a uv killed while it wrote it leaves it: sorted, so METADATA's row is there, and cut
+    in the middle of a later row, whose files are all on the disk."""
+    record = info / "RECORD"
+    text = record.read_text(encoding="utf-8")
+    assert text.splitlines() == sorted(text.splitlines()) and text.index("/METADATA,") < len(text) // 3   # uv's order
+    record.write_text(text[:text.index("sha256=", len(text) // 2) + 20], encoding="utf-8")
+
+
+@pytest.mark.parametrize("version", ["1.0", "2.0"])
+def test_a_package_whose_record_was_cut_short_is_installed_again(project, server, version):
+    """Every file it lists is there. The same version's line called it whole, and the next update ended at every paste
+    in uv's own "RECORD file is invalid", before anything was looked at."""
+    assert project.sync("2.0").returncode == 0 and project.sync("1.0").returncode == 0
+    close(server)
+    cut_record(project.site / "bigpkg-1.0.dist-info")
+    if version == "2.0":   # why the look comes before giving up
+        copy = project.tmp / "copy"
+        shutil.copytree(project.env, copy, symlinks=True)
+        assert (copy / "pyvenv.cfg").read_text(encoding="utf-8").startswith("home = /")   # never uv on another folder
+        alone = subprocess.run([UV, "sync", "--project", str(project.tmp / "2.0"), "--frozen", "--extra", "cpu", "--python",
+                                sys.executable, "--no-python-downloads"], text=True, capture_output=True,
+                               env={**project.environ, "UV_PROJECT_ENVIRONMENT": str(copy)})
+        assert alone.returncode != 0 and "RECORD" in alone.stderr, alone.stderr
+    p = project.sync(version)
+    assert p.returncode == 0 and project.whole(version), p.stdout + p.stderr
+    assert "the environment: an earlier install was stopped before it was whole" in p.stdout and "bigpkg" in p.stdout
+    before = tree(project.env)
+    p = project.sync(version)
+    assert p.returncode == 0 and "stopped" not in p.stdout and tree(project.env) == before, p.stdout
+
+
+def test_a_sync_that_fails_for_another_reason_is_said_at_once(project, server):
+    """No package there is damaged, so uv is not asked again."""
+    assert project.sync().returncode == 0
+    close(server)
+    project.uv_log()
+    p = project.sync("2.0")   # not in the cache, and no network
+    assert p.returncode == 2 and "songcharter: environments failed: uv sync of the environment exited " in p.stderr
+    assert len(project.uv_log()) == 1
+
+
 def test_a_damaged_file_in_uvs_cache_too_is_downloaded_again(project, server):
     """An installed file is the cache's own (a hard link), so one cut short on the disk is cut short in both: the first
     reinstall brings it back as it is, and then the package goes from the cache as well."""
@@ -262,12 +304,19 @@ def test_damaged_packages_reads_every_record(tmp_path):
     installed(env, "bigpkg", "1.0", packages("1.0")["bigpkg"])
     (site / "bigpkg-1.0.dist-info" / "METADATA").unlink()
     assert R.damaged_packages(env) == ["bigpkg"]
+    info = installed(env, "bigpkg", "1.0", packages("1.0")["bigpkg"])
+    with open(info / "RECORD", "a", encoding="utf-8", newline="") as f:   # quoted, as csv writes a comma in a name
+        f.write('"bigpkg/a,b.py",sha256=x,1\r\n')
+    (site / "bigpkg" / "a,b.py").write_bytes(b"x")
+    assert R.damaged_packages(env) == []
 
 
 def test_a_dist_info_without_its_record_goes(tmp_path):
     """An older version's, beside the newer one's, which stays."""
     env = tmp_path / "env"
-    for cut in (None, b"", b"bigpkg/__init__.py,sha256=x,1\n", b"\xff\xfe"):
+    row = b"bigpkg-1.0.dist-info/METADATA,,\n"
+    for cut in (None, b"", b"bigpkg/__init__.py,sha256=x,1\n", b"\xff\xfe", row + b"bigpkg/__init__.py,sha2",
+                row + b"bigpkg/__init__.py,,", row + b"bigpkg/__init__.py,\n"):
         newer = installed(env, "bigpkg", "2.0", packages("2.0")["bigpkg"])
         older = newer.with_name("bigpkg-1.0.dist-info")
         older.mkdir()

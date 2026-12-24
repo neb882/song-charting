@@ -327,23 +327,26 @@ def damaged_packages(env: Path) -> list[str]:
     RECORD (every file's path and size) against the disk, about half a second for 26,000 files. `uv sync` looks only at
     which dist-infos are there, so a package it was stopped in, half linked, counts as installed for good. A path that
     two packages bring may have either's size (the last one linked wins). A dist-info whose RECORD is gone or cut short
-    is deleted here, and its package named: an update stopped while it removed the older version leaves such a one,
-    which uv can never take away. No environment there: []."""
+    is deleted here, and its package named: an update stopped while it removed the older version leaves the one, a uv
+    stopped while it wrote the RECORD the other (without its last newline, or with a row of fewer than three fields; one
+    cut exactly between two rows reads as whole), and uv can take neither away. No environment there: []."""
     broken, files, sizes = set(), {}, {}   # names; package -> its files; file -> the sizes it may have
     for info in sorted(Path(env).glob("lib/python3*/site-packages/*.dist-info")):
         name, site = info.name.split("-")[0], info.parent
         try:
-            rows = [row for row in csv.reader((info / "RECORD").read_text(encoding="utf-8").splitlines()) if row]
+            text = (info / "RECORD").read_text(encoding="utf-8")
+            rows = [row for row in csv.reader(text.splitlines()) if row]
         except (OSError, ValueError, csv.Error):
-            rows = []
-        if not any(row[0] == f"{info.name}/METADATA" for row in rows):
+            text, rows = "", []
+        if (not text.endswith("\n") or any(len(row) != 3 for row in rows)
+                or not any(row[0] == f"{info.name}/METADATA" for row in rows)):
             broken.add(name)
             _rmtree(info)
             continue
         for row in rows:
             path = os.path.normpath(os.path.join(site, row[0]))
             files.setdefault(name, []).append(path)
-            sizes.setdefault(path, set()).add(int(row[2]) if len(row) > 2 and row[2].isdigit() else None)
+            sizes.setdefault(path, set()).add(int(row[2]) if row[2].isdigit() else None)
 
     def there(path: str) -> bool:
         try:

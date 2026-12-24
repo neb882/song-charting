@@ -9,6 +9,7 @@
 #        (SIGSTOP) every few milliseconds until a package's files are half there and uv would take it for installed;
 #      - run again: exit 0, the half package installed again without a download, every file of both environments there,
 #        and the cpu lane with "no NVIDIA GPU found" (the runner has no nvidia-smi);
+#      - pasted again on a terminal and the terminal closed at step 7: nothing of the install runs on (its lock is free);
 #      - pasted again on a terminal (`script`): nothing in runtime/ changes but what each run writes, nothing is
 #        downloaded, the look at the files takes a few seconds, and the diagnostics zip has the run's log, cleaned;
 #      - `songcharter doctor` exits 0;
@@ -146,6 +147,24 @@ du -sh ~/.local/share/songcharter/runtime/uv-cache   # in the home: its own du, 
 keep /tmp/install-2.log /home/friend/.local/share/songcharter/runtime/runtime.json \
   /home/friend/.local/share/songcharter/doctor.json
 quiet "$art/install-2.log"
+
+friend "the window closed while it installs" "$DAMAGED"'
+lock=$home/runtime/state/install.lock
+script -qefc "bash /dist/install.sh --from /dist --lane auto --yes" /dev/null </dev/null >/tmp/install-closed.txt 2>&1 &
+window=$!
+until grep -q "== \[7/10\]" /tmp/install-closed.txt; do
+  kill -0 "$window" 2>/dev/null || { tail -n 20 /tmp/install-closed.txt; echo "30-install: it never reached step 7"; exit 1; }
+  sleep 0.05
+done
+if flock -n "$lock" true; then echo "30-install: a running install does not hold its lock"; exit 1; fi
+kill -KILL "$window"   # the terminal goes with it
+start=$(date +%s%N)
+flock -w 10 "$lock" true || { echo "30-install: the install runs on after its window was closed"; exit 1; }
+log=$(echo "$home"/logs/install-*.log)
+[ -s "$log" ]
+if grep -a "is installed" "$log"; then echo "30-install: the install went on to its end"; exit 1; fi
+echo "all of it ended $((($(date +%s%N) - start) / 1000000)) ms after the window ($(script --version))"
+rm "$log"'
 
 friend "the line pasted again on a terminal" "$DAMAGED"'
 files() { find "$home/runtime" -name __pycache__ -prune -o -path "$home/runtime/state" -prune -o -type f \

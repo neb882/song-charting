@@ -551,9 +551,13 @@ if [ "$2" = - ]; then
   cat >/dev/null; echo "doctor's summary"; exit 0
 fi
 module=$3
-if [ "$4" = packages ]; then   # the packages that are not whole: the first line of $fake/damaged-<environment>, once
-  list=$fake/damaged-${5##*/}
-  if [ -f "$list" ]; then head -n 1 "$list"; sed -i 1d "$list"; fi
+if [ "$4" = packages ]; then   # the packages that are not whole: the first line of $fake/damaged-<environment>, once;
+  list=$fake/damaged-${5##*/}   # "crash" there: the look itself fails
+  if [ -f "$list" ]; then
+    line=$(head -n 1 "$list"); sed -i 1d "$list"
+    if [ "$line" = crash ]; then echo "Traceback: made up" >&2; exit 1; fi
+    echo "$line"
+  fi
   exit 0
 fi
 shift 3
@@ -573,6 +577,7 @@ case $mode in
   early1) exit 1 ;;
   said2) echo "songcharter: autochart failed: no network. Run the same command again to continue." >&2
          echo "said" >"$SONGCHARTER_FAILURE"; exit 2 ;;
+  said3) echo "songcharter: setup failed: an internal error" >&2; echo "said" >"$SONGCHARTER_FAILURE"; exit 3 ;;
   silent2) echo "usage: an error that says nothing of continuing" >&2; exit 2 ;;
   kill) kill -9 $$ ;;
   stop) rm "$fake/mode-$module"; kill -9 $PPID ;;   # the whole install, once
@@ -589,6 +594,7 @@ case $1 in
     n=$(cat @FAKE@/syncs 2>/dev/null || echo 0); n=$((n + 1)); echo $n >@FAKE@/syncs
     stop() { [ "$(cat @FAKE@/kill-at 2>/dev/null)" != "$1" ] || { rm @FAKE@/kill-at; kill -9 $PPID; exit 9; }; }
     stop "$n before"
+    if [ -f @FAKE@/hang ]; then echo $$ >@FAKE@/hangs; exec /bin/sleep 300; fi   # a download that takes long
     torch=$(sed -n '/^name = "torch"/{n;s/[^0-9.]//gp;}' "$3/uv.lock" 2>/dev/null)
     if [ -n "$torch" ] && [ ! -f "$UV_CACHE_DIR/torch-$torch" ]; then
       echo "torch $torch" >>@FAKE@/downloads.log; mkdir -p "$UV_CACHE_DIR"; touch "$UV_CACHE_DIR/torch-$torch"
@@ -651,12 +657,14 @@ class Install:
                     "UV_CACHE_DIR": str(self.home / ".cache" / "uv-shared"),   # the person's, for every uv project
                     **({"WSL_DISTRO_NAME": "Ubuntu-26.04"} if wsl else {})}
 
-    def release(self, version: str = VERSION, torch: str = "") -> None:
-        """dist/ holds this version, its locks (when `torch` is given) with that torch and songcharter's version."""
+    def release(self, version: str = VERSION, torch: str = "", allin1_torch: str = "") -> None:
+        """dist/ holds this version, its locks (when `torch` is given) with that torch (allin1's lock with
+        `allin1_torch`, when given) and songcharter's version."""
         locks = {f"songcharter-{version}/{d}uv.lock":
                  (f'version = 1\n\n[[package]]\nname = "{name}"\nversion = "{version}"\nsource = {{ editable = "." }}\n\n'
-                  f'[[package]]\nname = "torch"\nversion = "{torch}"\n'.encode(), 0o644)
-                 for d, name in (("", "songcharter"), ("packaging/allin1/", "songcharter-allin1"))} if torch else {}
+                  f'[[package]]\nname = "torch"\nversion = "{its_torch}"\n'.encode(), 0o644)
+                 for d, name, its_torch in (("", "songcharter", torch), ("packaging/allin1/", "songcharter-allin1",
+                                                                         allin1_torch or torch))} if torch else {}
         self.app = tar_gz({f"songcharter-{version}/pyproject.toml": (b"[project]\n", 0o644),
                            f"songcharter-{version}/NOTICE.txt": (b"the licences\n", 0o644), **locks})
         (self.dist / f"songcharter-{version}.tar.gz").write_bytes(self.app)
@@ -953,6 +961,26 @@ def test_uvs_cache_is_emptied_once_when_the_packages_or_the_lane_change(tmp_path
     assert i.log("downloads.log") == ["torch 1", "torch 2", "torch 2"]
 
 
+def test_uvs_cache_is_emptied_once_when_only_allin1s_packages_change(tmp_path):
+    i = Install(tmp_path)
+    i.release("0.0.1", torch="1")
+    assert i.run("--from", str(i.dist)).returncode == 0
+    i.release("0.0.2", torch="1", allin1_torch="2")
+    said = [i.run("--from", str(i.dist)).stdout.count("uv's cache: emptied") for _ in range(2)]
+    assert said == [1, 0]
+
+
+@pytest.mark.parametrize("looks", ["crash", "numpy\ncrash", "numpy\nnumpy\ncrash"])
+def test_a_look_at_the_packages_that_fails_ends_the_install(tmp_path, looks):
+    """A check that cannot run never reads as "all is whole": not the first look, nor those after a reinstall."""
+    i = Install(tmp_path)
+    (i.fake / "damaged-env").write_text(looks + "\n", encoding="utf-8")
+    p = i.run("--from", str(i.dist))
+    assert p.returncode == 2 and "== [8/10]" not in p.stdout and last(p) == (
+        "songcharter: environments failed: the check of songcharter's environment stopped (its error is above). Run the "
+        "same command again to continue."), p.stderr
+
+
 @pytest.mark.parametrize("key", [False, True])   # an install by 0.5.1 or older left no key: its own locks tell
 @pytest.mark.parametrize("at", ["app", "1 before", "1 after", "2 before", "2 after", "setup", "launcher", "done"])
 def test_an_update_closed_at_any_step_ends_well_at_the_next_paste(tmp_path, at, key):
@@ -1108,22 +1136,106 @@ def test_an_install_on_a_terminal_is_recorded(tmp_path):
         "does not help, send this file to the person who helps you with songcharter:\n"
         f"\\\\wsl.localhost\\Ubuntu\\{log.name}\n"), out
     assert "songcharter: autochart failed: no network." in log.read_text(encoding="utf-8")
+    i.mode("runtime", "said3")   # a bug, when the log matters most
+    code, out = on_a_terminal(i, "--from", str(i.dist), "--yes")
+    assert code == 3 and re.search(r"send this file to the person who helps you with songcharter:\n.*\.log\n$", out), out
     code, out = on_a_terminal(i, "--from", str(i.dist), keys="n\n")   # a No is no failure
     assert code == 1 and out.endswith("songcharter: stopped; nothing was downloaded.\n"), out
 
 
-@pytest.mark.parametrize("why", ["no script", "script fails"])
+@pytest.mark.parametrize("why", ["no script", "no setpriv", "script fails"])
 def test_an_install_without_script_runs_all_the_same(tmp_path, why):
+    """Without setpriv too: an install that is recorded must end when its window closes."""
     i = Install(tmp_path)
     if why == "script fails":
         stand_in(i.fake / "bin", "script", "exit 1")
-    else:   # a PATH with everything but script
+    else:   # a PATH with everything but that one
         for tool in Path("/usr/bin").iterdir():
-            if tool.name != "script" and not (i.fake / "bin" / tool.name).exists():
+            if tool.name != why.removeprefix("no ") and not (i.fake / "bin" / tool.name).exists():
                 (i.fake / "bin" / tool.name).symlink_to(tool)
         i.env["PATH"] = str(i.fake / "bin")
     code, out = on_a_terminal(i, "--from", str(i.dist), "--yes")
     assert code == 0 and f"songcharter {VERSION} is installed" in out and not (i.share / "logs").exists(), out
+
+
+def processes(folder: Path) -> dict[int, str]:
+    """The processes that run something of `folder`: their command lines."""
+    found = {}
+    for p in Path("/proc").glob("[0-9]*"):
+        try:
+            line = (p / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if str(folder) in line:
+            found[int(p.name)] = line
+    return found
+
+
+def wait_for(what, seconds: float = 30) -> bool:
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        time.sleep(0.05)
+    return bool(what())
+
+
+@needs_script
+@pytest.mark.parametrize("recorded", [True, False])
+def test_closing_the_window_ends_the_install_and_the_next_paste_goes_on(tmp_path, recorded):
+    """The line typed into a shell on a terminal, and the terminal closed while uv downloads. `script` blocks SIGHUP:
+    recorded, the install ran on unseen, and the line pasted again made a second one beside it."""
+    import pty
+    import signal
+    i = Install(tmp_path)
+    (i.fake / "hang").touch()
+    hangs = i.fake / "hangs"
+    pid, fd = pty.fork()
+    if pid == 0:
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)   # as in a window; a test runner may ignore it
+        os.execve("/bin/bash", ["bash", "--norc", "--noprofile", "-i"],
+                  {**i.env, "TERM": "xterm", **({} if recorded else {"SONGCHARTER_INSTALL_LOG": "none"})})
+    try:
+        os.write(fd, f"bash {i.dist}/install.sh --lane cpu --yes --from {i.dist}\n".encode())
+        assert wait_for(hangs.is_file) and wait_for(hangs.read_text), processes(tmp_path)
+        uv = int(hangs.read_text())
+        assert any("script -qefc" in line for line in processes(tmp_path).values()) is recorded
+    finally:
+        os.close(fd)   # the window's close
+        os.waitpid(pid, 0)
+    gone = wait_for(lambda: not processes(tmp_path) and not Path(f"/proc/{uv}").exists(), 10)
+    left = processes(tmp_path)
+    for p in left:   # a failing test leaves nothing running either
+        os.kill(p, signal.SIGKILL)
+    assert gone, left
+    (i.fake / "hang").unlink()
+    p = i.run("--from", str(i.dist))
+    assert p.returncode == 0 and "still running" not in p.stderr and i.launcher.is_file(), p.stderr
+
+
+def test_a_second_install_beside_a_running_one_changes_nothing(tmp_path):
+    """The two would write the same downloads and environments. It stops before step 6 in words; with the first one
+    gone, however it ended, the same line goes on."""
+    i = Install(tmp_path)
+    assert i.run("--from", str(i.dist)).returncode == 0
+    (i.fake / "hang").touch()
+    first = subprocess.Popen(["bash", str(i.dist / "install.sh"), "--lane", "cpu", "--yes", "--from", str(i.dist)],
+                             env=i.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    try:
+        assert wait_for((i.fake / "hangs").is_file)
+        (i.fake / "hang").unlink()
+        before, uv = tree(i.share, i.launcher.parent), i.log("uv.log")
+        p = i.run("--from", str(i.dist))
+        assert p.returncode == 2 and p.stderr.splitlines() == [
+            "songcharter: another songcharter install is still running: wait until it has finished, then paste the line "
+            "again. If you see no other install, restart the PC first. Nothing was changed."], p.stderr
+        assert "== [5/10]" in p.stdout and "== [6/10]" not in p.stdout
+        assert tree(i.share, i.launcher.parent) == before and i.log("uv.log") == uv
+        assert first.poll() is None
+    finally:
+        os.killpg(first.pid, 9)
+        first.wait()
+    p = i.run("--from", str(i.dist))
+    assert p.returncode == 0, p.stderr
 
 
 # ------------------------------------------------------------------------------------------------ the closing summary
