@@ -2869,6 +2869,7 @@ def test_the_first_bar_line_follows_the_downbeats_vote():
         g = assemble_module.given_grid("x", beats, beats[list(own)], beats[list(allin1)], 20.0)
         db = g.stats["downbeats"]
         assert np.array_equal(g.downbeats, np.arange(db["phase"], len(g.beats), 4)) and "kick" not in db
+        assert ("given" in db) == (db["source"] == "allin1")   # the phase allin1's vote replaced, and only that
         return db["phase"], db["source"], db["uncertain"]
 
     assert bars(range(3, 40, 4)) == (3, "x", False)
