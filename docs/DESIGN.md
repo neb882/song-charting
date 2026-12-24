@@ -3680,13 +3680,16 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     that gives the options) goes to a screen: `goTo` puts its heading at the top of the window with the focus. A
     change from the server never takes the focus, and while he is at something (`staying`: the form, a finished
     song's screen, an upload; or typing in Your charts) it changes the card and the lists only, and one line at the
-    foot of the window says "<song> is ready: Look". Only the end of a chart he is following on the progress screen
-    still brings its Done screen to the top (M7-10). Over the options form the line has no Look, which would drop the
-    form: the song is in the list under it. The lines are at the foot, stuck to the window, so that they are seen
-    wherever he has scrolled to and nothing above them moves.
-  - **The sound** stops on every way out of the Done screen (`leaveDone`, called by `show`), and a Listen, a result or
-    a Look answered after he went to another song is dropped. **A half-typed spot** is kept by its chart's id for as
-    long as the page is loaded, and is there again when he comes back to that chart.
+    foot of the window says "<song> is ready: Look". Carry on never takes the options form away, which stays with its
+    songs and what he typed, and neither does an answer that comes after a song he has just dropped (Chart it's, a
+    Look's). The card's heading says "Finished", "Stopped" or "Paused" once nothing more starts. Only the end of a
+    chart he is following on the progress screen still brings its Done screen to the top (M7-10). Over the options
+    form the line has no Look, which would drop the form: the song is in the list under it. The lines are at the foot,
+    stuck to the window, so that they are seen wherever he has scrolled to and nothing above them moves.
+  - **The sound** stops on every way out of the Done screen (`leaveDone`, called by `show`), and a Listen, a result, a
+    Look, an install or a zip's message answered after he went to another song is dropped (the zip itself is saved).
+    **A half-typed spot** is kept by its chart's id for as long as the page is loaded, and is there again when he
+    comes back to that chart.
   - **One drop for the whole page.** Files can be dropped anywhere on any screen; an overlay says so while they are
     over the page. A link or a piece of text gets the pointer that says no and a line that says why (from a browser,
     dragging a song's link is the usual mistake); text dropped into a field is left to the browser. A folder is read
@@ -3699,9 +3702,10 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     "Your songs" as "Earlier songs (n)".
   - **One banner** when two reads of the list in a row get no answer (every 5 s, each given up after 20 s), at the top
     of the window on every screen, gone at the first answer. When the songcharter that answers has another version
-    (`/api/queue` carries it), the page loads itself again, as its own code is the old one's; so does a page whose
-    chart's songcharter had gone. Never under a form he is filling, an upload or a field he is typing in: it waits for
-    the end of that.
+    (`/api/queue` carries it), the page loads itself again, as its own code is the old one's; so does a page that
+    had given up on its chart. Never over something it would lose (`unsaved`: the form, an upload, a field in use, text
+    typed and not sent, the sound he listens to): another version's page waits for the end of that, and a chart given
+    up on is followed again where he is, as it may have run on while the PC slept.
   - **The song's own name:** a folder's name cannot hold every character of a title, so the build's `result` event
     carries `title` and `artist`, as the song.ini has them, and every screen shows them; the folder's name is the
     hover text. A finished song of an older version has them from its song.ini on its Done screen.

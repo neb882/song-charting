@@ -46,7 +46,7 @@ const state = { status: null, upload: null, job: null, stages: {}, offset: 0, ti
   chartRows: new Map(),
   up: null, left: "", form: null, ready: null, said: null,   // the upload under way, the form's song, the foot's lines
   drafts: new Map(), listenAsk: 0, lookAsk: 0, polling: false, missed: 0, lost: false, serves: null,
-  toldAt: 0 };
+  toldAt: 0, waits: null, folder: "" };   // `waits`: gone()'s line, `folder`: the Songs folder's box as filled in
 // the Listen control's names for the parts and levels the chart has (the results' `listen`)
 const PART_NAMES = { guitar: "Guitar", bass: "Bass", drums: "Drums" };
 const LEVEL_NAMES = { expert: "Expert", hard: "Hard", medium: "Medium", easy: "Easy" };
@@ -89,11 +89,25 @@ function looking() {
   return !$("done-screen").hidden && !!state.shown && state.shown !== (state.job && state.job.job);
 }
 
+// the field with the focus, but for a file chooser and the update's line, which hold nothing of his
+function fieldInUse() {
+  const el = document.activeElement;
+  return el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || "") && el.type !== "file" && !el.readOnly ? el : null;
+}
+
 // a field of Your charts has the focus (a spot he is marking, lyrics he is pasting)
 function typing() {
-  const el = document.activeElement, box = $("charts-box");
-  return !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || "") && typeof box.contains === "function" &&
-    box.contains(el);
+  const el = fieldInUse(), box = $("charts-box");
+  return !!el && typeof box.contains === "function" && box.contains(el);
+}
+
+// what loading the page again would lose, on any screen: the form, an upload, the song file "Chart it differently"
+// waits for, a field in use, text typed and not sent (a spot, lyrics, the Songs folder), the sound he listens to
+function unsaved() {
+  const form = $("ch-form"), lyrics = document.querySelectorAll ? document.querySelectorAll(".chart-again textarea") : [];
+  return adding() || !!state.up || !!state.again || !!fieldInUse() || state.drafts.size > 0 ||
+    [...lyrics].some((x) => x.value.trim()) || $("listen-audio").paused === false ||
+    (!$("done-screen").hidden && !form.hidden && !!form.elements && form.elements.folder.value !== state.folder);
 }
 
 // what he is at, which no change from the server takes away: the form, a finished song, an upload, the song file
@@ -188,7 +202,7 @@ function renderStatus(st) {
 function renderUpdate(up, have) {
   const box = $("update");
   // while a chart runs, its line ("close the songcharter window") would stop the chart: shown again at its end
-  if (!up || state.later || state.running || waitingCount() > 0) { box.hidden = true; return; }
+  if (!up || state.later || state.running || queueCharting() || waitingCount() > 0) { box.hidden = true; return; }
   const yours = have ? ` (you have ${have})` : "";
   if (up.line) {
     text($("update-text"), `songcharter ${up.version} is out${yours}. To update: close the songcharter window, open Ubuntu from the Start menu, paste this line and press Enter:`);
@@ -801,12 +815,10 @@ async function chartIt(e) {
   // P-F1), until the next drop
   state.note = refusedNote(refused);
   renderQueue();
-  if (more.length) {
-    if (started || queueCharting()) attach();   // followed, under the form with the songs that came meanwhile
-    toHeading("options-screen");
-  } else if (started || queueCharting()) {
+  if (adding()) toHeading("options-screen");   // the form, with the songs that came meanwhile
+  if (started || queueCharting()) {
     attach(true);
-  } else {   // the list is paused (after a restart, say): the songs wait in it, on the drop screen
+  } else if (!adding()) {   // the list is paused (after a restart, say): the songs wait in it, on the drop screen
     goTo("drop-screen");
     $("back-row").hidden = true;
   }
@@ -1023,7 +1035,8 @@ function closedNow(c, told) {
   const was = state.job && state.job.job;
   const open = !$("done-screen").hidden && !!was && state.shown === was;   // he has pressed Look on it already
   const keep = open || staying() || typing();
-  finish(c.title, c.message, c.summary, { ...c.how, tab: endTitle(c.outcome) || c.how.tab, keep });
+  const head = state.queue && state.queue.paused ? "Paused" : c.results ? "Finished" : "Stopped";
+  finish(c.title, c.message, c.summary, { ...c.how, tab: endTitle(c.outcome) || c.how.tab, head, keep });
   if (keep) {
     if (!open && !told) readyLine(c, was);
   } else {
@@ -1069,13 +1082,14 @@ async function between(c) {
 // to show where it stopped), the tab's title, the screen let go to sleep, the update notice back, and the Done
 // screen scrolled to the top of the window: "Ready", then "Install into Clone Hero". `how`: the closing event's
 // time (`at`), the folded line's words (`line`), whether the rows stay open (`open`), the build's report (`report`),
-// the tab's title when it is not `title` (`tab`), and whether the screen he is on stays (`keep`): then the card, the
-// title and the wake lock change, and the Done screen is not touched.
+// the tab's title when it is not `title` (`tab`), the card's heading (`head`), and whether the screen he is on stays
+// (`keep`): then the card, the title and the wake lock change, and the Done screen is not touched.
 function finish(title, message, summary, how) {
   how = how || {};
   clearInterval(state.ticker);
   state.ticker = null;
   $("cancel").hidden = true;
+  text($("progress-title"), how.head);
   const started = state.job && state.job.started;
   const took = how.at != null && started != null ? how.at - started : null;
   const line = took != null && took >= 0 && how.line ? `${how.line} ${seconds(took)}` : "The stages";
@@ -1238,21 +1252,23 @@ async function gone(down) {
   const keep = staying() || typing();
   if (keep && !down) {   // with nothing answering, the banner at the top says it already
     const song = (state.job && state.job.upload && state.job.upload.name) || "a song";
-    dropError(`songcharter was closed while it charted ${song}, and has been started again. ` + (listed ?
-      "The song waits in your songs below: press Carry on there." : `Chart it again: ${kept}`));
+    const says = `songcharter was closed while it charted ${song}, and has been started again. ` + (listed ?
+      "The song waits in your songs below: press Carry on there." : `Chart it again: ${kept}`);
+    dropError(says);
+    state.waits = listed ? says : null;   // until the list goes on, or lets the song go (`setQueue`)
   }
   if (!keep) {
     state.shown = null;
     tell(down ? "songcharter is not answering" : "songcharter stopped");
   }
-  state.lost = down && !keep;   // the first answer loads the page again, as the text below asks (`answered`)
+  state.lost = down;   // the first answer loads the page again, as the text below asks, or follows the chart (`answered`)
   finish(down ? "songcharter is not answering" : "songcharter stopped", down ?
     "songcharter is not answering. If the songcharter window is still open, reload this page (press F5) to " +
     "follow the chart. If the window was closed, which stops the chart, start songcharter again from the Start " +
     `menu, then reload this page and ${carry}` :
     "songcharter was closed while it charted (closing its window stops the chart) and has been started again. " +
     (listed ? `Reload this page (press F5) and ${carry}` : `Chart the song again: ${kept}`), null,
-    { open: true, tab: down ? "Not answering" : "Stopped", keep });
+    { open: true, tab: down ? "Not answering" : "Stopped", head: down ? "Not answering" : "Stopped", keep });
 }
 
 // whether the list (a songcharter started since: it answers) has this chart's song waiting
@@ -1268,19 +1284,27 @@ async function waitsInList() {
 }
 
 // Follow the job that charts now. `own`: his own press started it (Chart it, Carry on, Chart it differently), which
-// goes to its screen; the next song of the list, or one started elsewhere, shows its screen only when he is not at
-// something else (`staying`), and never moves the page
+// goes to its screen, but never over the form (Carry on under it, or a drop whose upload ended just now); the next song
+// of the list, or one started elsewhere, shows its screen only when he is not at something else (`staying`), and never
+// moves the page
 async function attach(own) {
   const r = await api("GET", "/api/jobs/current");
   if (r.status !== 200) return;
   const job = r.data;
   state.job = job;
   state.offset = (job.now || Date.now() / 1000) - Date.now() / 1000;
+  watch(own && !adding(), job.state === "running");   // a finished job's events end it again at once
+}
+
+// follow state.job from its first event
+function watch(own, running) {
+  const job = state.job;
+  state.lost = false;
   resetProgress(job);
   if (own) goTo("progress-screen");
   else if (!staying()) show("progress-screen");
   progressTitle("Charting");
-  state.running = job.state === "running";   // a finished job's events end it again at once
+  state.running = running;
   labelAgain();
   if (!$("drop-screen").hidden) $("back-row").hidden = !state.running;
   renderUpdate(state.update, state.version);
@@ -1317,7 +1341,7 @@ function again() {
   state.follow += 1;
   state.job = null;
   state.upload = null;
-  state.running = false;
+  state.running = state.lost = false;
   letSleep();
   dropError("");
   goTo("drop-screen");
@@ -1403,7 +1427,12 @@ function pausedText(q) {
 
 function setQueue(q) {
   state.queue = q && Array.isArray(q.entries) ? q : null;
+  if (state.waits && !(state.queue && state.queue.paused)) {   // carried on, or cleared: gone()'s line is not so any more
+    if ([state.said, $("drop-error").textContent].includes(state.waits)) dropError("");
+    state.waits = null;
+  }
   renderQueue();
+  renderUpdate(state.update, state.version);
 }
 
 // the list read again; true when songcharter answered
@@ -1442,7 +1471,8 @@ async function poll() {
 
 // songcharter answers (again): the banner goes and the page reads what it missed. A songcharter of another version
 // (an update, with this tab still open) has a page of its own, so this one is loaded again, once he is not in the
-// middle of something it would lose
+// middle of something it would lose. A chart the page had given up on (`gone`): loaded again too, or, while he is at
+// something, followed again where he is: it may have run on, or ended; one that stopped with its songcharter is said
 function answered(q) {
   const back = !$("lost").hidden;
   state.missed = 0;
@@ -1450,7 +1480,8 @@ function answered(q) {
   const version = q && q.version;
   if (version && !state.serves) state.serves = version;
   const other = !!version && version !== state.serves;
-  if ((other || (state.lost && !looking())) && !adding() && !state.up && !typing()) { reload(); return; }
+  if ((other || (state.lost && !looking())) && !unsaved()) { reload(); return; }
+  if (state.lost && state.job) watch(false, true);
   if (back) {
     refreshStatus();
     refreshCharts();
@@ -1536,7 +1567,7 @@ async function queueAction(path, body) {
 function removeEntry(e) { return queueAction("/api/queue/remove", { entry: e.id }); }
 function pauseQueue() { return queueAction("/api/queue/pause"); }
 
-async function carryOn() {
+async function carryOn() {   // the form, when it is open, stays (`attach`)
   const r = await queueAction("/api/queue/carry-on");
   if (r && r.status === 200 && queueCharting()) attach(true);
 }
@@ -1599,10 +1630,11 @@ function replaceQuestion(d, name, where) {
 
 // Look: a finished song's own Done screen (its result, preview and flags, Listen, the zip), by its job id
 async function look(job) {
-  const ask = state.lookAsk += 1;
+  const ask = state.lookAsk += 1, form = state.uploads;
   let r;
   try { r = await api("GET", `/api/jobs/${encodeURIComponent(job)}`); } catch (e) { return; }
   if (r.status !== 200 || ask !== state.lookAsk) return;   // he has pressed another Look since
+  if (adding() && state.uploads !== form) return;   // a song he dropped has come since: its form stays
   const ev = (r.data.events || []).filter((x) => CLOSING.has(x.event)).pop();
   if (!ev) return;
   if (state.ready && job === state.ready.job) endReady();
@@ -1920,12 +1952,18 @@ function renderCloneHero(editing) {
   } else {
     text($("ch-where"), "songcharter did not find your Clone Hero Songs folder: give it below.");
   }
-  if (form.hidden === false) form.elements.folder.value = ch.windows_path || ch.folder || ch.guess || "";
+  if (form.hidden === false) form.elements.folder.value = state.folder = ch.windows_path || ch.folder || ch.guess || "";
+}
+
+// asked when a button of the Done screen is pressed, and again at its answer: whether it still shows the same song
+function sameSong() {
+  const at = state.shown;
+  return () => state.shown === at;
 }
 
 async function saveFolder(e) {
   e.preventDefault();
-  const err = $("ch-error");
+  const err = $("ch-error"), here = sameSong();
   err.hidden = true;
   $("ch-save").disabled = true;
   try {
@@ -1933,23 +1971,25 @@ async function saveFolder(e) {
     if (r.status === 200) {
       state.ch = r.data;
       renderCloneHero(false);
-    } else {
+    } else if (here()) {
       text(err, r.data.error || `That folder could not be used (${r.status}).`).hidden = false;
     }
   } catch (x) {
-    text(err, "songcharter does not answer: is it still running?").hidden = false;
+    if (here()) text(err, "songcharter does not answer: is it still running?").hidden = false;
   } finally {
     $("ch-save").disabled = false;
   }
 }
 
 async function install(replace) {
+  const here = sameSong();
   installMessage("");
   $("install").disabled = true;
   $("replace").disabled = true;
   try {
     const r = await api("POST", jobPath("/install"), { replace });
     const d = r.data;
+    if (!here()) return;   // another song's screen by now: not its answer, nor its "Replace it"
     if (r.status === 200) {
       installMessage("Done. In Clone Hero, open Settings > General and press Scan Songs." + (d.note ? `\n(${d.note})` : ""),
                      { open: true });
@@ -1969,7 +2009,7 @@ async function install(replace) {
       installMessage(d.error || `It could not be installed (${r.status}).`, { error: true });
     }
   } catch (x) {
-    installMessage("songcharter does not answer: is it still running?", { error: true });
+    if (here()) installMessage("songcharter does not answer: is it still running?", { error: true });
   } finally {
     $("install").disabled = false;
     $("replace").disabled = false;
@@ -1987,20 +2027,22 @@ function renderStems(st) {
 
 // the Done screen's button, or a chart's in Your charts (M8-13: its path by the chart's id, its own message)
 async function exportStems(path, msg, button) {
+  const here = path ? () => true : sameSong();   // a row's message is its own chart's
   msg = msg || $("stems-msg");
   button = button || $("stems-zip");
   button.disabled = true;
   text(msg, "Making the zip: a few seconds…").hidden = false;
   try {
     const r = await api("POST", path || jobPath("/export/stems"));
+    if (r.status === 200) download(r.data.url, r.data.name);
+    if (!here()) return;
     if (r.status === 200) {
-      download(r.data.url, r.data.name);
       text(msg, `The zip is ${r.data.name}: your browser saves it, into Downloads unless you chose another folder.`).hidden = false;
     } else {
       text(msg, r.data.error || `The zip could not be made (${r.status}).`).hidden = false;
     }
   } catch (x) {
-    text(msg, "songcharter does not answer: is it still running?").hidden = false;
+    if (here()) text(msg, "songcharter does not answer: is it still running?").hidden = false;
   } finally {
     button.disabled = false;
   }
@@ -2016,19 +2058,20 @@ function download(url, name) {
 }
 
 async function exportZip() {
-  const msg = $("export-msg");
+  const msg = $("export-msg"), here = sameSong();
   $("zip").disabled = true;
   try {
     const r = await api("POST", jobPath("/export/zip"));
+    if (r.status === 200) download(r.data.url, r.data.name);
+    if (!here()) return;
     if (r.status === 200) {
-      download(r.data.url, r.data.name);
       text(msg, `The zip is ${r.data.name}: your browser saves it, into Downloads unless you chose another folder.`).hidden = false;
       $("open-exports").hidden = !r.data.windows_path;
     } else {
       text(msg, r.data.error || `The zip could not be made (${r.status}).`).hidden = false;
     }
   } catch (x) {
-    text(msg, "songcharter does not answer: is it still running?").hidden = false;
+    if (here()) text(msg, "songcharter does not answer: is it still running?").hidden = false;
   } finally {
     $("zip").disabled = false;
   }
@@ -2247,7 +2290,11 @@ function feedbackBox(ref, summary, where) {
   const fb = { ref, data: null, line: make("summary", null, feedbackLine(summary)), body: make("div", "feedback-body"),
     box };
   box.append(fb.line, fb.body);
-  box.addEventListener("toggle", () => { if (box.open && !fb.data) loadFeedback(fb); });
+  box.addEventListener("toggle", () => {
+    if (!box.open || fb.form) return;
+    if (fb.data) renderFeedback(fb);   // known from the chart's other box (`syncFeedback`), never shown in this one
+    else loadFeedback(fb);
+  });
   if (where === "row") state.feedbackRows.set(ref, fb);
   else if (where === "done") state.feedbackDone = fb;
   return box;
