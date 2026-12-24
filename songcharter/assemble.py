@@ -56,7 +56,8 @@ own difficulties, star power, fills and sections, and a Clone Hero folder that i
      more than a sample out of sync. The config's `album_art` and `background` images, when it names them, are copied
      in as album<ext> and background<ext> (the pipeline makes them: art.py); they change nothing else.
   6. **Gate** (`verify_folder`, DESIGN.md 2.13). scan-chart itself (`node tools/scan-chart/scan.cjs <folder>
-     --notes`) must find the folder playable with no chart, metadata or folder issue but noAlbumArt, and its parsed
+     --notes`) must find the folder playable with no chart, metadata or folder issue but noAlbumArt and the chart
+     issues that are only style (reduce.STYLE_NOTES: warnings, wherever they are found), and its parsed
      notes must match the chart we built (`self_check`: onsets, times within 1 ms, lanes, HOPO, tap and cymbal
      states, sustains and phrases). The same self-check runs on notes.chart read back with importers.read_chart,
      and the read-back chart must pass scan-chart's chart rules as re-implemented here (`scan_rules`) with Encore's
@@ -136,7 +137,7 @@ from .importers import _chart_sections, _decode, read_chart, read_song
 from .package import SPLIT_PARTS, PackageResult, build_song_folder
 from .quantize import (RULES, RUN_CHORD_S, TRACK_DIFFICULTY, TRACK_INSTRUMENT, QuantizeReport, QuantizeRules,
                        estimate_offset, quantize_part, sustain_kept)
-from .reduce import LEVELS, Issue, check_reductions, hopo_states, reduce_level
+from .reduce import LEVELS, STYLE_NOTES, Issue, check_reductions, hopo_states, reduce_level
 from .sections import (read_allin1, read_allin1_beats, read_allin1_downbeats, sections_from_chart,
                        sections_from_segments)
 from .starpower import SOLO_RULES, check_phrases, fill_crash_share, fit_chart, place_phrases, stem_confirm
@@ -203,7 +204,8 @@ INI_DIFF_KEY = {"Single": "diff_guitar", "DoubleBass": "diff_bass", "Drums": "di
 HOPO_RULES = {"forced": replace(RULES, forced_only=True), "source": RULES,
               "natural": replace(RULES, source_hopo=False)}
 # a source's ladder is its own: these reduction rules only warn on levels imported with take_difficulties "all"
-_SOURCE_LADDER_KINDS = {"notNested", "ladder", "share", "hardNotThinned"}
+# (the ladder's shares only warn on every level: STYLE_NOTES)
+_SOURCE_LADDER_KINDS = {"notNested"}
 
 
 # ------------------------------------------------------------------------------------------------ config
@@ -585,7 +587,11 @@ class GateIssue:
     kind: str                # scan-chart's issue name where it has one, else ours
     message: str
     time: float | None = None  # seconds of input audio
-    error: bool = True
+    error: bool | None = None  # None: whether STYLE_NOTES does not name the kind
+
+    def __post_init__(self):
+        if self.error is None:
+            object.__setattr__(self, "error", self.kind not in STYLE_NOTES)
 
 
 @dataclass
@@ -964,13 +970,13 @@ def scan_rules(song: TimedSong, pad_seconds: float = 0.0, audio_end: float | Non
     after it is an error (noteAfterAudio: our own rule, as scan-chart 8.0.3 never measures the audio; assemble clips
     every track to stay CLIP_MARGIN_S inside it, clip_to_audio). tempo: our map,
     for isDefaultBPM. Not covered: misalignedTimeSignature (TempoMap cannot write one), badEndEvent (we write no end
-    event) and the 6-fret and flex-lane rules (we write neither).
+    event) and the 6-fret and flex-lane rules (we write neither). The kinds STYLE_NOTES names are warnings, the rest
+    errors.
     """
     issues: list[GateIssue] = []
 
-    def add(inst, diff, kind, message, time=None, error=True):
-        issues.append(GateIssue(inst, diff, kind, message, None if time is None else round(time - pad_seconds, 3),
-                                error))
+    def add(inst, diff, kind, message, time=None):
+        issues.append(GateIssue(inst, diff, kind, message, None if time is None else round(time - pad_seconds, 3)))
 
     if not any(p.notes for p in song.parts.values()):
         add(None, None, "noNotes", "the chart has no notes")
@@ -1182,8 +1188,9 @@ def run_scan_chart(folder, command: list[str]) -> dict:
 
 
 def scan_chart_issues(data: dict, pad_seconds: float = 0.0) -> list[GateIssue]:
-    """scan-chart's findings as gate errors: not playable, every folder issue but SCAN_ALLOWED's, every metadata and
-    chart issue (times, read from its descriptions, in input seconds)."""
+    """scan-chart's findings as gate issues: not playable, every folder issue but SCAN_ALLOWED's, every metadata and
+    chart issue (times, read from its descriptions, in input seconds). All are errors, a kind this code does not know
+    included, but the chart issues STYLE_NOTES names, which are warnings."""
     issues = []
     if not data.get("playable"):
         issues.append(GateIssue(None, None, "notPlayable", "scan-chart: the folder is not playable"))

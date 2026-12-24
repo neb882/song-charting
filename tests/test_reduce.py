@@ -618,6 +618,9 @@ def test_check_reductions_reports_broken_ladders():
     same = Track("Hard", "Single", list(ex.notes), list(ex.phrases))
     kinds = {(i.difficulty, i.kind) for i in check_reductions([ex, same], tm)}
     assert {("Hard", "difficultyNotReduced"), ("Hard", "hardNotThinned"), ("Hard", "ladder")} <= kinds
+    assert errors(check_reductions([ex, same], tm)) == []   # a level like the one above warns: it is not broken
+    assert {"difficultyForbiddenNote", "notNested", "emptyStarPower"} <= {
+        i.kind for i in errors(check_reductions([ex, good[0], bad_medium, bad_easy], tm))}
     drums = drum_track(rock_beat())
     bad = Track("Easy", "Drums", [DrumHit(4 * M, 0), DrumHit(4 * M, 1), DrumHit(5 * M, 0, double_kick=True)])
     kinds = {i.kind for i in check_reductions([drums, bad], tm)}
