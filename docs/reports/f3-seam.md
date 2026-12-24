@@ -143,3 +143,12 @@ hooks and the Windows hook passed. The branch's diff was scanned before the push
 - `f3-engine` was not merged or edited; its module was read, and its beats writer called by my script.
 
 The diff against main was scanned before each push: 0 found.
+
+## At the landing
+
+The four orders together (this one, the engine's module, the install and the marked spots), on main at 4c2a9a4:
+
+- **The golden charts:** six songs with `--rerun drums,sections`, against main's own run: `eval.golden diff --expect none` exits 0,
+  no UNEXPECTED change. notes.chart and song.ini are byte-identical on all six.
+- **Tests here:** 614 passed (the four orders' own test files and assemble's, the page's server, the install, the diagnostics and
+  the docs), 1 skipped: the list of the engine's program files, which passed when run beside the real program.
