@@ -2820,8 +2820,13 @@ The scorecard puts gates first, then a profile per instrument. There is no compo
   - On the test song (no human map): beat lines against local drum beats, as median signed and p95 about the median, so spread and offset are reported apart.
 - **Onsets:**
   - F1@50 and F1@100, F@25, global offset, F after offset removal, alias ratio, always shown next to the floors (onsets on the mix; an 8th-note grid on the human map).
+  - Built (audit order 11) [code]: `score.py` prints a metronome's F1 beside every F1 (every 8th or 16th of the
+    human map, the better), and the constant offset; exact lanes, note states and cymbals pair the nearest onsets within
+    50 ms with that offset taken off, not a greedy ±100 ms match, which paired a note with its neighbour.
+  - Fast runs (8 or more human notes at most 125 ms apart), in two numbers: the notes ratio with the 1-s peak
+    (thinness), and F1@25 beside that of as many evenly spread notes (placement).
   - F1 is blind to lanes and to offsets under 50 ms: shifting every note +30 ms keeps F1@50 at 1.000, random lanes keep F1 at 1.000, and a metronome on every 8th scores 0.718 [here].
-- **Drums:** onset F1 is pad-blind; per-pad F1 with disco flips resolved; exact lane agreement (`score.py`: the full pad set of a matched onset must be identical; cymbal flags ignored); macro F.
+- **Drums:** onset F1 is pad-blind; per-pad F1 with disco flips resolved; exact lane agreement (`score.py`: the full pad set of a paired onset must be identical; cymbal flags ignored); macro F.
 - **Frets:**
   - lane-direction κ and local Spearman over 8-onset windows;
   - repeat-vs-change F, chord κ, chord-size MAE, lane-histogram EMD;
@@ -2909,15 +2914,16 @@ v1's absolute targets, kept as information only:
 
 ### 3.4 Harness
 - **Exists** [code]:
-  - `eval/scorer/score.py` (scan-chart parse through `eval/scorer/scan_notes.cjs`; onset P/R/F1 at ±50 and ±100 ms, density, chord/HOPO/tap/sustain shares, lane direction, exact lane agreement, drum per-pad F1, beat F1, scan-chart issues);
+  - `eval/scorer/score.py` (scan-chart parse through `eval/scorer/scan_notes.cjs`; onset P/R/F1 at ±50 and ±100 ms with a metronome's beside each, density, chord/HOPO/tap/sustain shares, lane direction, exact lane agreement, drum per-pad F1, constant offset, fast runs, beat F1, scan-chart issues);
+  - `eval/scorer/plant_faults.py`: one fault after another planted in a copy of the measuring tools, whose tests must fail;
   - `eval/scorer/feel.py`: hand and pad agreement, cymbals kept, repeats and raw lag, and the verdict between two engines (`eval/README.md`);
   - `eval/scorecard.py`; `eval/drive.sh`; `eval/gpu.sh` (check, start, status, results); `eval/build_refs.sh`; per-tool `setup.sh` and `run.sh` under `eval/tools/`;
   - `eval/golden.py`, the golden charts: songcharter's own charts of the reference set before and after a change (§3.6);
   - `eval/refs/` (`build_ref.py`, `offset_check.py`, `sng_unpack.py`, `strip_lyrics.py`).
-- **Fixes the harness still needs** (found with data in v1 or in this review; none is in the files yet [code]):
-  - un-flip Harmonix disco sections in both charts (19 % of Take Me Out's drums are disco-flagged; without the fix a correct chart scores class F 0.604): `feel.py` does, `score.py`'s lane figures still do not;
+- **Fixes the harness still needs** (found with data in v1 or in this review):
+  - (done, audit order 11) un-flip Harmonix disco sections in both charts (19 % of Take Me Out's drums are disco-flagged; without the fix a correct chart scores class F 0.604): `scan_notes.cjs` does, once, for `score.py` and `feel.py` alike;
   - drift-aware alignment (offset plus clock ratio), with weak alignments marked invalid;
-  - F@25, global offset and grid phase;
+  - F@25 of the whole song and grid phase (the global offset, and F@25 in fast runs, are there since audit order 11);
   - scan-chart issues split into gate, note-level and feature gaps;
   - a missing part counts as 0;
   - hashes of the scorer, references and inputs in every result;
@@ -2971,11 +2977,16 @@ v1's absolute targets, kept as information only:
     every note's tick, length, type and flags), taken on the parse `scan_notes.cjs` makes with song.ini's modifiers,
     so as Clone Hero reads the folder. The chart's delay (song.ini `delay`, the `.chart` Offset), which the hash
     leaves out, is compared beside it;
-  - for the six human-charted songs, `score.py`'s F1@50 and F1@100 per part and difficulty, and the beat F1.
+  - for the six human-charted songs, `score.py`'s F1@50 and F1@100 per part and difficulty, the metronome's beside
+    each, and the beat F1.
 - **`diff OLD NEW --expect PARTS`.** A part and difficulty whose hash changed (or that appeared or vanished) is
   "changed" when `--expect` names it and UNEXPECTED when not; a song missing from either summary, whose build failed
   or whose gate changed is UNEXPECTED whatever is expected. F1 is pooled per part and difficulty as
-  2 × matched ÷ (reference + candidate onsets) over the songs. Exit 0, or 1 when anything is UNEXPECTED.
+  2 × matched ÷ (reference + candidate onsets) over the songs. A pooled F1@50, or the pooled beat F1, that fell by more
+  than 0.002 is WORSE whether `--expect` names the part or not: before audit order 11, a guitar with half its notes gone
+  passed `--expect guitar`. A fall that is meant takes `--accept-drop guitar:expert=0.01`. Exit 0, or 1 when anything is
+  UNEXPECTED or WORSE. `golden rescore RUN` scores a run's charts again with this checkout's scorer, so an older base
+  can be compared after the scorer changed.
 - **Kept folders and the build's own folder** [decision]. The heavy stages run once per song into a kept
   `songcharter chart --work` folder outside the repository, its stems hard-linked from a separation cache where the
   key fits, autochart's scratch folder deleted once the take is built. Every build then runs in a folder of its own:
