@@ -90,6 +90,7 @@ ones then, but the CI runs they link still name the old ones.
 | `install-downloads.md` | After v0.5.1: the install's own downloads go on after a cut line, try a second host and say when a file is gone for good; the weekly install canary; the review's fixes |
 | `install-repair.md` | After v0.5.1: an install closed at any moment is whole after the next paste, runs one at a time and keeps a log; uninstall leaves the charts and their earlier versions; the review's fixes |
 | `scorer-checks.md` | After v0.5.1: score.py against hand-worked answers and 56 planted faults: disco flips, nearest partners, the constant offset, a metronome beside every F1, fast runs in two numbers; golden diff's WORSE; CI's clip against its own answer |
+| `new-engine-fair-test.md` | After v0.5.1: autochart's Fretformer 3 against v0.5.0 on 24 songs newer than its weights, by rules fixed first; the three checks made on the verdict |
 | `page-keeps.md` | After v0.5.1: the page keeps the song, form or text a person is at while others finish, takes any drop, and follows a lost chart again; two reviews in a real browser and their fixes |
 | `queue.md` | After v0.5.1: a night's list outlives a bad file, a killed chart, a second start and a paused window; "Try again" on a song that did not finish; the review's fixes |
 | `front-page.md` | After v0.5.1: the README, CHANGES.md and the update box's "What's new", a release archive of 95 files, CI in 14 to 18 minutes and about one for docs alone; the review's fixes |
