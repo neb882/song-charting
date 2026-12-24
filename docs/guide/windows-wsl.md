@@ -120,8 +120,8 @@ page.
   another copy.
 - **Your charts:** every song you have charted stays listed under "Your charts" on the first screen (folded once the
   list is long: click it to open it; the Done screen has a "Your charts" button too), newest first, with whether it
-  passed its check. "Install" puts it into Clone Hero again (into a new Songs folder, say, or after you deleted it
-  there), "Open" shows its folder, "Download the stems" gives the separated instruments when you saved them, and
+  passed its check and whether it is in Clone Hero. "Install" puts it there again (into a new Songs folder, say, or
+  after you deleted it there), "Open" shows its folder, "Download the stems" gives the separated instruments when you saved them, and
   "Look" shows its preview and Listen for a day or so after charting. Nothing is deleted from the page: to delete a
   chart, Open its folder and delete it in Windows.
 - **Tell us how it played:** under "Ready" and under each chart in "Your charts" there is a line "How did it play?".
@@ -158,7 +158,12 @@ page.
   (a level or a part with too few notes), "Open folder" (the song's folder in Windows' File Explorer) and "Install
   into Clone Hero" right under it. Press Install (the preview and Listen, further down, are there for a look first if
   you want one). The first time, it may ask where your Clone Hero Songs folder is: the box then holds a guess, where
-  Clone Hero usually keeps it; change it to your Songs folder if yours is elsewhere.
+  Clone Hero usually keeps it; change it to your Songs folder if yours is elsewhere. If that folder is on a drive that
+  is not connected, songcharter says so: connect it and press "Try again".
+- **If a song is in Clone Hero already,** Install says so. When the chart there is another one, it says which: an
+  earlier chart of the song ("Replace it"; songcharter keeps the older one), a chart from another file of the same
+  song ("Replace it" or "Keep both"), or another song whose folder has the same name ("Keep both"). If you changed the
+  chart there by hand, it says that before it replaces it.
 - **The preview's pictures** open larger on the page when you click them (Escape, or Close, puts them away; the
   arrow keys go to the page before or after). Under "Worth a look", each time is a link to the page that shows it,
   and "Listen here" plays the chart from just before it.

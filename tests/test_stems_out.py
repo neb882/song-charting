@@ -412,3 +412,60 @@ def test_preview_and_crowd_are_not_the_songs_music(tmp_path):
     assert [p.name for p in A.song_audio_files(tmp_path)] == ["guitar.ogg", "song.ogg"]
     peak = float(np.abs(A.decode_song_audio(tmp_path)).max())
     assert 0.18 < peak < 0.22, peak   # the two at 0.1: not the 0.4s
+
+
+def test_a_chart_carries_the_makers_folders_nowhere(tmp_path, monkeypatch):
+    """A chart made under a made-up home, its cache and its library there, with a given picture and the stems saved:
+    the home's name is in no file and no file's name of the song folder, the stems folder, the zip or the folder
+    installed into Clone Hero. The same chart as one from before (report.json with its whole paths, and nothing of
+    its song file) still previews with its stems, and neither its zip nor its install carries the name (breaks:
+    report.json as the pipeline has it in memory; the zip or the install copying an old one as it is; the picture's
+    path left in)."""
+    from zipfile import ZipFile
+    Image = pytest.importorskip("PIL.Image")
+    from songcharter import clonehero as C
+    from songcharter import preview as PV
+    name = "zqxhome"
+    home, songs = tmp_path / name, tmp_path / "Songs"
+    songs.mkdir()
+    state = home / ".songcharter"
+    (state / "uploads").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SONGCHARTER_CACHE", str(home / ".cache" / "songcharter"))
+    write_song(state / "uploads" / "song.flac")
+    Image.new("RGB", (512, 512), "teal").save(state / "uploads" / "cover.png")
+    out = state / "library" / "0123456789abcdef" / "Made-Up Band - Click Song"
+    done = P.chart(state / "uploads" / "song.flac", out,
+                   P.Options(stems=True, album_art=str(state / "uploads" / "cover.png")), engines=standins()(),
+                   log=lambda line: None, sampler=None)
+    assert done.ok and done.folder == out
+
+    def carriers(folder: Path) -> list[str]:
+        return [str(p.relative_to(folder)) for p in folder.rglob("*")
+                if name in p.name or p.is_file() and name.encode() in p.read_bytes()]
+
+    def zipped() -> list[str]:
+        with ZipFile(C.export_zip(out, state)) as z:
+            assert "Made-Up Band - Click Song/report.json" in z.namelist()
+            return [n for n in z.namelist() if name in n or name.encode() in z.read(n)]
+
+    assert files(done.stems, ".flac") == SIX and (out / "album.jpg").is_file()
+    assert carriers(out) == [] and carriers(done.stems) == [] and zipped() == []
+    said = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert said["pipeline"]["song"] == C.song_id(out) and len(said["pipeline"]["song"]) == 16
+    installed = C.install(out, songs, state).target
+    assert files(installed, ".ogg") == SPLIT and carriers(songs) == []
+    # one made before this
+    old = json.loads(json.dumps(done.assembled.report))
+    del old["pipeline"]["song"]
+    (out / "report.json").write_text(json.dumps(old), encoding="utf-8")
+    assert carriers(out) == ["report.json"]
+    assert PV.load(out).stems == {"guitar": "guitar+other", "bass": "bass", "drums": "drums"}
+    assert C.song_id(out) == said["pipeline"]["song"]   # its work folder's name says it
+    assert zipped() == []
+    assert C.install(out, songs, state).already is True
+    import shutil
+    shutil.rmtree(installed)
+    assert C.install(out, songs, state).target == installed and carriers(songs) == []
+    assert P.stems_folder(out) == done.stems and carriers(P.stems_folder(out)) == []

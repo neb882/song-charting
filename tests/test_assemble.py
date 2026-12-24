@@ -475,9 +475,8 @@ def test_cli_rebuilds_the_same_chart(built, tmp_path, monkeypatch):
     assert "gate: OK" in printed and str(tmp_path / "again \\u6c17\\u6301\\u3061") in printed
     for name in ("notes.chart", "song.ini"):
         assert (out / name).read_bytes() == (result.folder / name).read_bytes()
-    again = json.loads((out / "report.json").read_text(encoding="utf-8"))
-    assert again["tracks"] == result.report["tracks"] and again["parts"] == json.loads(
-        json.dumps(result.report["parts"]))
+    again, first = (json.loads((f / "report.json").read_text(encoding="utf-8")) for f in (out, result.folder))
+    assert again["tracks"] == first["tracks"] and again["parts"] == first["parts"]
 
 
 def test_report_names_the_stems_by_absolute_path(built, tmp_path, monkeypatch):
