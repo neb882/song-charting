@@ -3162,7 +3162,7 @@ def test_open_folder_built_opens_the_results_own_folder_only(finished, tmp_path,
     assert json.loads(get(ctx, "/api/jobs/current/results")[2])["windows_path"] == windows
     for what in (str(job.out), str(tmp_path), "../built", "Built", None, ["built"]):
         status, answer = post(ctx, "/api/open", {"what": what})
-        assert status == 400 and answer["error"] == "what is one of song, exports, built", what
+        assert status == 400 and answer["error"] == "what is one of song, exports, built, earlier", what
     assert opened == [windows]
     ctx.mode = "fail"
     job = ctx.run()

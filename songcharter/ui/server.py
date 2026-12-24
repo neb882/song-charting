@@ -56,10 +56,10 @@ Nothing is downloaded or installed; charting never waits for it.
     a newer release (`line` null when its SHA256SUMS could not be read), else null (before the check has run too).
   * POST /api/upload: the raw file as the body, X-Filename its name (percent-encoded). An extension not in AUDIO: 415;
     over 1 GB: 413; no Content-Length: 411. Streamed to uploads/<16 hex of its SHA-256>/<cache.safe_name(stem)><ext>,
-    with upload.json beside it; answers {"id", "name", "bytes", "tags", "origin", "seconds", "choices",
-    "edited"}: the song.ini values the chart would take from the tags or the file's name (pipeline.read_tags and
-    song_metadata), where each came from, the song's length as ffmpeg's header gives it (estimate.duration; null when it cannot say), and the
-    options screen's Quick or Best (M8-04, `App.choices`): {"gpu", "best", "quick"}, `gpu` when the doctor summary
+    with upload.json beside it; answers {"id", "name", "bytes", "tags", "origin", "seconds", "choices", "edited"}: the
+    song.ini values the chart would take from the tags or the file's name (pipeline.read_tags and song_metadata),
+    where each came from, the song's length as ffmpeg's header gives it (estimate.duration; null when it cannot say),
+    the options screen's Quick or Best (M8-04, `App.choices`): {"gpu", "best", "quick"}, `gpu` when the doctor summary
     charts the guitar on the GPU, `quick` estimate.for_job's range with every option at its default (1 take),
     `best` with 4 takes (null off the GPU); `edited`: whether the chart it would replace was edited by hand
     (jobs.edited_by_hand).

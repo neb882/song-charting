@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -202,19 +203,23 @@ def test_a_failed_gate_and_the_failed_chart_he_edited(page):
     assert page.listed() == [folder.name]
 
 
-def test_a_cancelled_chart_leaves_the_edited_one(page):
-    """Cancelled before the build is in place, and after it (during the preview): the edited chart is in its folder
-    and in the list, whole, and nothing is left beside it or in replaced/ (breaks: the swap when the job starts;
-    _put_back left out of cancel)."""
+def test_a_cancelled_or_killed_chart_leaves_the_edited_one(page):
+    """Cancelled before the build is in place, cancelled after it (during the preview), and killed by the system then:
+    the edited chart is in its folder and in the list, whole, and nothing is left beside it or in replaced/ (breaks:
+    the swap when the job starts; _put_back left out of cancel, or of _finish)."""
     folder = page.chart()[0].out
     edit(folder)
     before = read(folder)
-    for mode in ("drums", "preview"):
+    for mode, end in (("drums", "cancelled"), ("preview", "cancelled"), ("preview", "failed")):
         page.mode.write_text(mode)
         job = page.start(preview=True)
         hang(page, job)
         assert bool(page.kept()) is (mode == "preview")
-        assert page.request("POST", f"/api/jobs/{job.id}/cancel")[1]["state"] == "cancelled"
+        if end == "cancelled":
+            assert page.request("POST", f"/api/jobs/{job.id}/cancel")[1]["state"] == end
+        else:
+            os.killpg(job.tree.pid, signal.SIGKILL)
+            assert job.wait_end(30) and job.state == end
         assert read(folder) == before and page.listed() == [folder.name] and not page.kept(), mode
         assert [p.name for p in folder.parent.iterdir()] == [folder.name], mode
     assert not list((page.home / "replaced").iterdir())
@@ -359,6 +364,19 @@ def test_replaced_on_another_file_system(tmp_path, monkeypatch):
     assert notes(out) == "mine"
     kept = AS._install(new, out, keep)
     assert (notes(kept), notes(out)) == ("mine", "new") and not list(tmp_path.glob(".*"))
+
+
+def test_a_put_back_that_fails_loses_neither_chart(tmp_path, monkeypatch):
+    """The earlier chart cannot be moved back: it stays in replaced/, the new one in its place, and the log says where
+    (breaks: the new one deleted first; its own way back left out)."""
+    out, keep, said = tmp_path / "Song", tmp_path / "replaced", []
+    AS._install(built(tmp_path, "mine"), out, keep)
+    kept = AS._install(built(tmp_path, "new"), out, keep)
+    job = SimpleNamespace(id="1", out=out, events=[{"event": "earlier", "folder": str(kept), "was": str(out)}])
+    failing(monkeypatch, lambda a, b: a == kept, errno.EIO)
+    J.Jobs._put_back(SimpleNamespace(log=said.append), job)
+    assert (notes(out), notes(kept)) == ("new", "mine") and f"stays in {kept}" in said[0]
+    assert not list(tmp_path.glob(".*"))
 
 
 def test_the_folders_must_be_apart(tmp_path):
