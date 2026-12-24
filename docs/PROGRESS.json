@@ -133,6 +133,7 @@
         "front-page: the README, CHANGES.md and what is new in the update box, a smaller release, a shorter CI; docs/reports/front-page.md",
         "install-repair: an install closed or damaged is whole after the next paste, one at a time, with a log; docs/reports/install-repair.md",
         "queue: the night's list outlives a bad file, a killed chart and a second start, and a song that did not finish has Try again; docs/reports/queue.md",
+        "clone-hero: Install goes where the game looks, says what is in Clone Hero already and never replaces a chart changed by hand unasked; no maker's folders in a shared song; docs/reports/clone-hero.md",
         "scorer-checks: the scorer, golden diff and CI's clip checked against known answers and planted faults; docs/reports/scorer-checks.md"
       ],
       "baseline": "eval/baseline is the six songs' charts of f1b5934 read by today's scorer (2026-12-24); a kept golden run made earlier needs `python -m eval.golden rescore DIR` before a diff",
@@ -157,12 +158,7 @@
     {
       "order": "the fair test: autochart's third engine against v0.5.0 on songs newer than its weights",
       "stage": "read and checked 2026-12-24 (docs/reports/new-engine-fair-test.md): guitar and bass, take the new engine; drums, cannot tell (hits yes, cymbal names no)",
-      "then": "the owner said yes on 2026-12-24: guitar and bass move to it, with its visible \"Built with Autochart\" credit; the plan is being written, then built on a branch. A drummer settles the drums from pairs that do not say which is which"
-    },
-    {
-      "order": "Install puts the song where the game looks (branch clone-hero, on top of the merged queue)",
-      "stage": "being built since 2026-12-24",
-      "then": "the orchestrator reads the diff and looks at the screens; it changes report.json's paths, so a golden diff before its merge"
+      "then": "the owner said yes on 2026-12-24: guitar and bass move to it, with its visible \"Built with Autochart\" credit; the plan is settled (eight orders) and its first two, the module (branch f3-engine) and the install (branch f3-install), are being built since 2026-12-24. A drummer settles the drums from pairs that do not say which is which"
     }
   ],
   "next": [
@@ -313,6 +309,7 @@
     "front-page: the package's licence expression (MIT AND CC-BY-NC-SA-4.0, for the drums module) waits for the owner's word: commit 7103709, reverted on main. For a release, 'Next' in docs/CHANGES.md is renamed to the version, or build.sh stops; start ci by hand on a release commit that took the docs-only path.",
     "install-repair: an update that changes one small package is asked for the lane's full free space (about 13 GB on a graphics card's lane): credit the packages that stay. A RECORD cut exactly between two rows reads as whole. Uninstall does not ask for the installer's lock. Not tried on WSL: a window closed by hand, a GPU lane.",
     "queue: an upload that meets a failing or read-only disk still says \"internal error\" (a full disk is in plain words). ffmpeg calls some damaged full-size files a PC error, so such a file is taken at the drop and counts towards the pause: telling them apart needs a second read. An engine left by an older version whose chart died is not stopped (no job id in its environment). While an old chart is being stopped at a start, an open tab waits up to about 5 s for its list. Not tried on Windows: the console's own pause, a really full C: under WSL, the shortcut's double click.",
+    "clone-hero: a second chart of a song from 0.5.1 or before, under a name of his own in Songs, cannot be judged, so it stays at a replace and Clone Hero lists the song twice (the answer says so). A chart an older version installed says \"In Clone Hero\" only after Install is pressed once more. The note about another older chart that was moved out gives a Linux path. A blocked install offers \"Save the zip\" beside the screen's own \"Save as a zip\". Not tried: a real Windows PC, WSL, a network drive, Clone Hero itself, and how long the lists take when Songs is on a slow drive.",
     "scorer-checks: the contour question (M8-02) used the old pairing, first within 100 ms: score only its human-ceiling gap and sooth again with today's score.py. The HOPO, open-note and re-lane arms share their onsets, so their paired verdicts change little. kimochi_warui's chart is about 30 ms early on all three parts: ours or its charter's sync, not looked at. eval/baseline/stress is not renewed (it needs a stress run)."
   ],
   "open_questions": "DESIGN 9. Answered: Q1 (Guitar, Expert), Q18 and Q19 (applied), Q30 (the work folder goes to the per-user cache). Check the others' status there before relying on them.",

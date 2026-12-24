@@ -190,7 +190,7 @@ def test_folder_passes_the_gate(built):
     assert result.package.sync.ok
     report = json.loads((result.folder / "report.json").read_text(encoding="utf-8"))
     assert report["gate"]["ok"] and report["gate"]["errors"] == 0
-    assert report["sync"]["ok"] and report["folder"] == str(result.folder)
+    assert report["sync"]["ok"] and report["folder"] == "out/Click Song"   # by the work folder
     scan = report["gate"]["scan_chart"]
     if find_scan_chart()[0] is None:
         assert not scan["ran"] and any(i.kind == "scanChartNotRun" and not i.error for i in result.issues)
@@ -475,18 +475,57 @@ def test_cli_rebuilds_the_same_chart(built, tmp_path, monkeypatch):
     assert "gate: OK" in printed and str(tmp_path / "again \\u6c17\\u6301\\u3061") in printed
     for name in ("notes.chart", "song.ini"):
         assert (out / name).read_bytes() == (result.folder / name).read_bytes()
-    again = json.loads((out / "report.json").read_text(encoding="utf-8"))
-    assert again["tracks"] == result.report["tracks"] and again["parts"] == json.loads(
-        json.dumps(result.report["parts"]))
+    again, first = (json.loads((f / "report.json").read_text(encoding="utf-8")) for f in (out, result.folder))
+    assert again["tracks"] == first["tracks"] and again["parts"] == first["parts"]
 
 
 def test_report_names_the_stems_by_absolute_path(built, tmp_path, monkeypatch):
-    """A config whose paths are relative to the working directory (assemble(dict)) still writes absolute stem paths
-    into report.json, so the preview finds the stems from any directory."""
+    """A config whose paths are relative to the working directory (assemble(dict)) still gives absolute stem paths in
+    the report its caller gets, so the stems are found from any directory."""
     root, _, _ = built
     monkeypatch.chdir(root)
     report = assemble(parse_config(CONFIG, ".", tmp_path / "out")).report
     assert report["stems"]["drums"]["path"] == str((root / "drums.wav").resolve())
+
+
+def test_report_json_holds_no_path_from_outside_the_song(built, tmp_path, monkeypatch):
+    """The song folder goes to Clone Hero, a zip and other people: a build under a made-up home, the audio in a work
+    folder there and the output elsewhere in it, leaves the home's name and its folders in no file of the song
+    folder. report.json's paths are relative to the work folder, a path out of it is a bare name, also inside a text
+    (sections.source, a warning), and one the config does not name loses the home's own name (breaks: json.dumps of
+    the report itself; no `inside`; no scrub). The report in memory keeps the whole paths."""
+    Image = pytest.importorskip("PIL.Image")
+    root, _, _ = built
+    home = tmp_path / "zqxhome"
+    work, library = home / "secretfolder" / "work" / "Song-0123456789abcdef", home / "library"
+    shutil.copytree(root, work)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    config = json.loads(json.dumps(CONFIG))
+    (work / "takes").mkdir()
+    shutil.move(work / config["parts"][0]["source"], work / "takes" / "guitar.chart")
+    config["parts"][0]["source"] = "takes/guitar.chart"
+    config["sections"] = str(work / "allin1.json")
+    cover = home / "pictures" / "cover.png"
+    cover.parent.mkdir()
+    Image.new("RGB", (512, 512), "teal").save(cover)
+    config["album_art"] = str(cover)
+    real = assemble_module.art_record
+    monkeypatch.setattr(assemble_module, "art_record", lambda cfg, art: {
+        **real(cfg, art), "why": f"no {work}/engine/log.txt, {library}/x or {home}/models"})
+    result = assemble(parse_config(config, work, library / "Made Up - Song"))
+    text = (result.folder / "report.json").read_text(encoding="utf-8")
+    said = json.loads(text)
+    assert said["audio"]["path"] == said["config"]["audio"] == "mix.wav"
+    assert said["stems"]["drums"]["path"] == said["config"]["stems"]["drums"] == "drums.wav"
+    assert said["config"]["parts"][0]["source"] == "takes/guitar.chart" == next(
+        p["source"] for p in said["parts"].values() if p["instrument"] == config["parts"][0]["instrument"])
+    assert said["sections"]["source"] == "allin1:allin1.json" and said["config"]["album_art"] == "cover.png"
+    assert said["folder"] == said["config"]["output"] == "Made Up - Song"
+    assert said["art"]["why"] == "no engine/log.txt, ~/library/x or ~/models"
+    for f in result.folder.iterdir():
+        assert b"zqxhome" not in f.read_bytes() and b"secretfolder" not in f.read_bytes(), f.name
+    assert result.report["audio"]["path"] == str(work / "mix.wav")
+    assert result.report["stems"]["drums"]["path"] == str(work / "drums.wav")
 
 
 def test_gate_rejects_a_folder_with_a_second_chart(built, tmp_path):
@@ -541,7 +580,7 @@ def test_a_failed_gate_leaves_the_output_alone(built, tmp_path, monkeypatch, cap
     assert _contents(out) == before
     assert sorted(_contents(failed)) == ["notes.chart", "report.json", "song.ini", "song.ogg"]
     report = json.loads((failed / "report.json").read_text(encoding="utf-8"))
-    assert not report["gate"]["ok"] and report["folder"] == str(failed)
+    assert not report["gate"]["ok"] and report["folder"] == failed.name
     monkeypatch.setattr(assemble_module, "verify_folder", real)
     assert set(report["files"]) == {"notes.chart", "song.ini", "song.ogg"}
     assert assemble_module.as_built(failed) is True and assemble_module.as_built(out) is True
@@ -553,7 +592,7 @@ def test_a_failed_gate_leaves_the_output_alone(built, tmp_path, monkeypatch, cap
     assert [p.name for p in tmp_path.iterdir()] == ["Click Song"]
     assert sorted(_contents(out)) == ["notes.chart", "report.json", "song.ini", "song.ogg"]
     assert (out / "notes.chart").read_bytes() == (result.folder / "notes.chart").read_bytes()
-    assert json.loads((out / "report.json").read_text(encoding="utf-8"))["folder"] == str(out)
+    assert json.loads((out / "report.json").read_text(encoding="utf-8"))["folder"] == out.name
 
 
 def test_a_build_that_raises_writes_nothing(built, tmp_path, monkeypatch, capsys):

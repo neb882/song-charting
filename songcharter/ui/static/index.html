@@ -221,13 +221,14 @@
           </form>
           <p class="actions">
             <button type="button" id="install">Install into Clone Hero</button>
+            <button type="button" id="ch-again" hidden>Try again</button>
             <button type="button" id="ch-change" class="plain">Another folder</button>
           </p>
+          <p id="ch-still" class="error" hidden></p>
           <div id="install-msg" hidden>
             <p id="install-text"></p>
             <p class="actions">
-              <button type="button" id="replace" hidden>Replace it</button>
-              <a id="blocked-zip" class="button" download hidden>Save the zip</a>
+              <span id="install-buttons"></span>
               <button type="button" id="open-song" class="plain" hidden>Open folder</button>
             </p>
             <p id="open-msg" class="small" hidden></p>

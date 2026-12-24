@@ -864,7 +864,7 @@ def test_an_answer_for_another_song_is_dropped(page, tmp_path, monkeypatch):
     def shows_moth():
         assert b.text("#done-text").startswith("Moth Parade?")
         assert b.js(f"state.shown === {json.dumps(moth)} && state.listen.job === {json.dumps(moth)}")
-        assert not b.shown("#install-msg") and not b.shown("#replace") and not b.shown("#export-msg")
+        assert not b.shown("#install-msg") and not b.shown("#install-buttons button") and not b.shown("#export-msg")
 
     page.hold("GET", glass)
     b.js(f"void look({json.dumps(glass)})")
@@ -878,6 +878,7 @@ def test_an_answer_for_another_song_is_dropped(page, tmp_path, monkeypatch):
     page.look("Moth Parade")
     page.let_go()
     shows_moth()
+    [chart] = (page.home / "library").glob("*/The Placeholders - Glass Harbour/notes.chart")
     for path, button in (("/install", "#install"), ("/install", "#install"), ("/export/zip", "#zip")):
         page.look("Glass Harbour")
         b.wait("document.getElementById('install').checkVisibility()")
@@ -888,10 +889,11 @@ def test_an_answer_for_another_song_is_dropped(page, tmp_path, monkeypatch):
         b.wait("document.getElementById('install').checkVisibility()")
         page.let_go()
         shows_moth()
-        assert b.js("['install', 'replace', 'zip'].every((id) => !document.getElementById(id).disabled)")
+        assert b.js("['install', 'zip'].every((id) => !document.getElementById(id).disabled)")
+        chart.write_bytes(chart.read_bytes() + b"\r\n")   # charted again: the second install asks to replace
     assert [p.name for p in songs.iterdir()] == ["The Placeholders - Glass Harbour"]
     b.click("#install")   # and Moth Parade's own answers are there
-    b.wait("document.getElementById('install-text').innerText.startsWith('Done.')")
+    b.wait("document.getElementById('install-text').innerText.startsWith('Installed into ')")
     page.hold("GET", glass)
     b.js(f"void look({json.dumps(glass)})")
     b.wait("held.length === 1")
@@ -899,6 +901,118 @@ def test_an_answer_for_another_song_is_dropped(page, tmp_path, monkeypatch):
     b.wait("adding() && !state.up")
     page.let_go()
     assert b.js(SCREENS) == ["options-screen"] and b.js("state.uploads.length") == 1
+
+
+def test_install_asks_the_right_question_and_the_lists_say_in_clone_hero(page, tmp_path):
+    """Install as he does it: the folder around Songs given, the inner one named; "In Clone Hero" on the song's row in
+    both lists, "changed by hand" once he edited it there, gone once he deleted it; a second Install asks nothing; the
+    questions on the row and on the Done screen, with Keep both beside another maker's folder, and a question that
+    stays when the list is made again; a Songs folder whose drive is away named, on the row and on the Done screen, and
+    Try again once it is back (breaks: any of them; window.confirm, which this browser never answers)."""
+    songs = tmp_path / "drive" / "Clone Hero" / "Songs"
+    songs.mkdir(parents=True)
+    b = page.open()
+    page.chart("Glass Harbour", "Moth Parade")
+    page.end("Glass Harbour")
+    page.ended("Glass Harbour")
+    page.look("Glass Harbour")
+    b.wait("document.getElementById('ch-form').checkVisibility()")
+    b.click("#ch-form input")
+    b.type(str(songs.parent))
+    b.click("#ch-save")
+    b.wait("document.getElementById('install').checkVisibility()")
+    assert b.text("#ch-where") == f"Into {songs}, the Songs folder inside the one you gave"
+    glass = songs / "The Placeholders - Glass Harbour"
+
+    def install():
+        b.click("#install")
+        b.wait("!document.getElementById('install').disabled && !document.getElementById('install-msg').hidden")
+        return b.text("#install-text"), b.js("[...document.querySelectorAll('#install-buttons button')].map((x) => "
+                                             "x.innerText)")
+
+    def row(name, box="queue-box"):
+        """The song's row: its state, what Install said there and its buttons."""
+        return b.js(f"""(() => {{ const li = [...document.querySelectorAll("#{box} li")].find((x) =>
+          x.querySelector(".queue-name").innerText.includes({json.dumps(name)}));
+          const m = li.querySelector(".queue-msg");
+          return [li.querySelector(".queue-state").innerText, m.checkVisibility() ? m.firstChild.textContent : "",
+            [...m.querySelectorAll("button")].map((x) => x.innerText)]; }})()""")
+
+    def marked(name, mark):
+        """Back from Windows: both lists say `mark` of the song."""
+        b.js("void window.dispatchEvent(new Event('focus'))")
+        b.wait(f"[...document.querySelectorAll('#queue-box li, #charts-box li')].filter((li) => "
+               f"li.querySelector('.queue-name').innerText.includes({json.dumps(name)})).map((li) => "
+               f"li.querySelector('.in-game').textContent).join('|') === {json.dumps(f'{mark}|{mark}')}")
+
+    def press_and_read(name, button, starts):
+        page.press(name, button)
+        b.wait(f"[...document.querySelectorAll('#queue-box .queue-msg')].some((m) => "
+               f"m.textContent.startsWith({json.dumps(starts)}))")
+        return row(name)
+
+    scan = "In Clone Hero, open Settings > General and press Scan Songs."
+    assert install() == (f"Installed into {glass}.\n{scan}", [])
+    marked("Glass Harbour", "\u00a0· In Clone Hero")
+    assert install()[0].startswith(f"It is in Clone Hero already, in {glass}.")
+    # edited in the game's folder: the lists say so, and the row asks, and still does when Moth Parade ends
+    with (glass / "notes.chart").open("a") as f:
+        f.write("// my own fix\r\n")
+    marked("Glass Harbour", "\u00a0· In Clone Hero, changed by hand")
+    state, msg, buttons = press_and_read("Glass Harbour", "Install", "Glass Harbour? is in Clone Hero already")
+    assert msg.endswith("That chart was changed by hand: if you replace it, those changes leave the game. songcharter "
+                        "keeps the changed chart.") and buttons == ["Replace it", "Leave it"]
+    page.end("Moth Parade")
+    page.ended("Moth Parade")
+    b.wait("entries().every((e) => e.state === 'ready') && !state.running")
+    b.click("#ready-close")   # the foot's line that Moth Parade is ready, over the buttons below
+    assert row("Glass Harbour") == [state, msg, buttons]
+    assert press_and_read("Glass Harbour", "Leave it", "Not installed")[2] == []
+    assert "my own fix" in (glass / "notes.chart").read_text()
+    # the same question on the Done screen, answered
+    page.look("Glass Harbour")
+    text, buttons = install()
+    assert text.startswith(f"This song is in Clone Hero already ({glass})") and "changed by hand" in text
+    assert buttons == ["Replace it", "Leave it"]
+    b.click("#install-buttons button")
+    b.wait("document.getElementById('install-text').innerText.startsWith('Installed into ')")
+    assert b.text("#install-buttons") == "Open the older chart"
+    marked("Glass Harbour", "\u00a0· In Clone Hero")
+    [kept] = (page.home / "replaced").glob("*/*/notes.chart")
+    assert "my own fix" in kept.read_text() and "my own fix" not in (glass / "notes.chart").read_text()
+    # another maker's folder of that name stays, and Keep both puts ours beside it
+    theirs = songs / "The Placeholders - Moth Parade"
+    theirs.mkdir()
+    (theirs / "song.ini").write_text("[song]\ncharter = Someone\n", encoding="utf-8")
+    assert "songcharter did not make it" in press_and_read("Moth Parade", "Install", "A folder named like")[1]
+    assert press_and_read("Moth Parade", "Keep both", "Installed into ")[1].startswith(f"Installed into {theirs} (2).")
+    assert [p.name for p in theirs.iterdir()] == ["song.ini"]
+    marked("Moth Parade", "\u00a0· In Clone Hero")
+    # the drive away, and back
+    songs.parents[1].rename(tmp_path / "away")
+    says = press_and_read("Moth Parade", "Install", "Your Songs folder")
+    assert says[1].startswith(f"Your Songs folder {songs} is not there: is its drive connected?")
+    assert says[2] == ["Try again"]
+    marked("Moth Parade", "")
+    page.look("Glass Harbour")
+    b.wait("document.getElementById('ch-again').checkVisibility()")
+    assert b.text("#ch-where").startswith(f"Your Songs folder {songs} is not there") and not b.shown("#install")
+    assert b.shown("#ch-change") and not b.shown("#ch-form")
+    b.click("#ch-change")   # the box for another folder: Try again, which the line names, is still there
+    b.wait("document.getElementById('ch-form').checkVisibility()")
+    assert "press Try again" in b.text("#ch-where") and b.shown("#ch-again")
+    b.click("#ch-again")
+    b.wait("document.getElementById('ch-still').checkVisibility()")
+    (tmp_path / "away").rename(songs.parents[1])
+    b.click("#ch-again")
+    b.wait("document.getElementById('install').checkVisibility()")
+    assert not b.shown("#ch-still") and not b.shown("#ch-again")
+    assert press_and_read("Moth Parade", "Try again", "It is in Clone Hero already")[2] == []
+    # deleted in Windows
+    shutil.rmtree(glass)
+    marked("Glass Harbour", "")
+    assert install()[0].startswith(f"Installed into {glass}.")
+    marked("Glass Harbour", "\u00a0· In Clone Hero")
 
 
 def test_a_song_dropped_while_chart_it_is_sent_is_not_lost(page):

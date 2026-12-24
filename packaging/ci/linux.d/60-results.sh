@@ -4,7 +4,9 @@
 #   1. the clip uploaded and charted through the API, on the CPU, without the guitar (the runner has no autochart
 #      engine): done, ok; its results and preview pictures; the zip exported and downloaded (check_no_audio.py must
 #      find its song.ogg); a Songs folder at "$CI_TMP/Jörg's Söngs/Clone Hero/Songs" set through the API, the clip
-#      installed (200) with its four files checked, again (409, ours), then replaced (200, the older one in replaced/);
+#      installed (200) with its four files checked and no path of this machine in report.json, again (200, there
+#      already), then, a line added to it there as by hand, asked about (409, ours, edited), replaced (200, the older one
+#      in replaced/) and listed as in Clone Hero;
 #   2. the server again with the variables the launcher sets for a finished install (launch.environment over a
 #      runtime.json with models_complete, as runtime_record writes it: HF_HUB_OFFLINE=1), and the clip charted with
 #      lyrics pasted (bass only: the stages before are cached). The aligner's weights are not here, so the chart must
@@ -228,12 +230,21 @@ if phase == "chart":
     assert all((target / f).read_bytes()[:4] == b"OggS" for f in AUDIO) and (target / "notes.chart").stat().st_size
     assert report["audio_files"] == ["song.ogg", "bass.ogg", "drums.ogg"] and report["sync"]["ok"], report["sync"]
     say(f"installed into {target}: {files}")
-    again = expect(409, "installed again", request("POST", "/api/jobs/current/install", {"replace": False}))
-    assert again["exists"] and again["ours"], again
-    replaced = expect(200, "replaced", request("POST", "/api/jobs/current/install", {"replace": True}))
+    text = (target / "report.json").read_text(encoding="utf-8")
+    assert str(home) not in text and str(Path.home()) not in text and report["audio"]["path"] == "decode.wav", \
+        report["audio"]
+    again = expect(200, "installed again", request("POST", "/api/jobs/current/install", {"replace": False}))
+    assert again["already"] and again["installed"] == str(target) and not again["replaced"], again
+    with (target / "notes.chart").open("a") as f:
+        f.write("\n")
+    again = expect(409, "installed over an edited one", request("POST", "/api/jobs/current/install", {"replace": False}))
+    assert again["exists"] and again["ours"] and again["relation"] == "same" and again["edited"] is True, again
+    replaced = expect(200, "replaced", request("POST", "/api/jobs/current/install", {"replace": True, "edited": True}))
     assert Path(replaced["replaced"]).parent.parent == home / "replaced", replaced
     assert sorted(p.name for p in Path(replaced["replaced"]).iterdir()) == files
     assert [p.name for p in Path(songs).iterdir()] == [res["name"]]   # no .tmp or .old left
+    listed = expect(200, "the charts listed", request("GET", "/api/library"))["charts"]
+    assert [c["clone_hero"] for c in listed] == ["in"], listed
     expect(200, "open the exports folder (no Windows here)", request("POST", "/api/open", {"what": "exports"}))
     expect(400, "open another folder", request("POST", "/api/open", {"what": "/etc"}))
 else:

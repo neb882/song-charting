@@ -122,6 +122,7 @@ def lib(tmp_path, monkeypatch):
     script.write_text(CHART, encoding="utf-8")
     first = chart(home, A, FIRST, 1000)
     second = chart(home, A, FIRST, 2000, version=2)
+    (second / "notes.chart").write_text("[Song]\n{\n}\n// version 2\n", encoding="utf-8")
     drums = chart(home, B, DRUMS, 500, ini=INI.replace("First Song", "Drum Song"), rec=report(parts=("drums",)))
     song_upload(home)
     commands = []
@@ -940,6 +941,8 @@ def test_every_version_keeps_the_first_charts_folder_name(named, name, options, 
     assert json.loads((named.home / "state" / "queue.json").read_text())["entries"][-1]["options"]["name"] == v1.name
     wait_idle(named.app)
     v2 = v1.parent / "v2" / v1.name
+    entry = named.app.queue.snapshot()["entries"][-1]   # its chart's id in the library, for the row's "In Clone Hero"
+    assert entry["library"] == J.chart_id(v2) == f"{v1.parent.name}:{v1.name}:v2"
     assert v2.is_dir(), [str(p.relative_to(named.home)) for p in J.chart_folders(named.home)]
     ini = [{k: v for k, v in (line.split(" = ", 1) for line in (f / "song.ini").read_text().splitlines()[1:])}
            for f in (v1, v2)]

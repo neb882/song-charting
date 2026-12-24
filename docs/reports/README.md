@@ -93,6 +93,7 @@ ones then, but the CI runs they link still name the old ones.
 | `new-engine-fair-test.md` | After v0.5.1: autochart's Fretformer 3 against v0.5.0 on 24 songs newer than its weights, by rules fixed first; the three checks made on the verdict |
 | `page-keeps.md` | After v0.5.1: the page keeps the song, form or text a person is at while others finish, takes any drop, and follows a lost chart again; two reviews in a real browser and their fixes |
 | `queue.md` | After v0.5.1: a night's list outlives a bad file, a killed chart, a second start and a paused window; "Try again" on a song that did not finish; the review's fixes |
+| `clone-hero.md` | After v0.5.1: Install goes to the Songs folder the game reads, knows what is there already, asks before a chart changed by hand goes, and can keep both; no maker's folders in a shared song; the review's fixes |
 | `front-page.md` | After v0.5.1: the README, CHANGES.md and the update box's "What's new", a release archive of 95 files, CI in 14 to 18 minutes and about one for docs alone; the review's fixes |
 | `M8-video-review2.md` | The owner's second video review (pm2's v0.4.0 GPU chart): its claims checked; solos' remainder, HOPO chords and the GPU intro's taps measured |
 | `M8-video-review3.md` | The owner's third video review (his full v0.4.0 GPU chart of sooth): solos merged, the tail's tempo and the outro trim measured (none clears) |
