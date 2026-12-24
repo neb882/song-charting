@@ -1137,18 +1137,35 @@ The quantizer is the only place where seconds become ticks (Resolution 192). It 
    - **A shuffle's offset is read at the 1/12-note level** [here, the shuffle-swing order: made-up parts and rendered
      audio; no real shuffle charted yet]. Swung 8ths sit at 2/3 of the beat, which the 16th-note phases read as a part
      18 to 29 ms early (92 to 128 BPM, no real lag); moved by that, they left their triplet slots for the 3/4. Within
-     a 1/12 (a third of a beat) 0, 1/3 and 2/3 agree, so that level gives the offset when its concentration c12 is
-     more than 0.05 (`QuantizeRules.offset_triplet_margin`) above c16^(9/16), c16 the 16th level's. The power is what notes on beat
-     lines alone show: jitter lowers a level's concentration by exp(-k²·const), k lines a beat, so against c16 itself
-     plain quarters at 200 BPM with 10 to 15 ms of jitter passed the margin (c12 up to 0.19 above), and a lag past
-     half a 1/12 (50 ms there) then came out with the wrong sign. A part with no triplet slots stays at the 16th level.
+     a 1/12 (a third of a beat) 0, 1/3 and 2/3 agree, so that level gives the offset when it passes two tests:
+     - Its concentration c12 is more than 0.05 (`QuantizeRules.offset_triplet_margin`) above c16^(9/16), c16 the 16th
+       level's. The power is what notes on beat lines alone show: jitter lowers a level's concentration by
+       exp(-k²·const), k lines a beat, so against c16 itself plain quarters at 200 BPM with 10 to 15 ms of jitter passed
+       the margin (c12 up to 0.19 above), and a lag past half a 1/12 (50 ms there) then came out with the wrong sign.
+     - Moved by it, the part snaps with at most 3/4 (`offset_triplet_fit`) of the mean squared error it has under the
+       16th level's offset, or with no larger one that is within 20 ms RMS (`sigma_s`). Without this test a **light
+       swing** (upbeats at about 0.585 to 0.61 of the beat, which have no slot) went from the 1/2s it had to a mix of
+       1/2 and 3/4: at 80 BPM and 0.59, 97 ms from where they were played against 68.
+     - A lag past half a 1/12 can still come out on the wrong side of zero. The offset a 1/12 across zero is taken when
+       it puts more than 1.5 times as many onsets on beat lines (`offset_beat_ratio`) and is itself within
+       `max_offset_s`, possible above 167 BPM only. That settles quarters with triplet or swung beats, not a pure
+       shuffle or 12/8, which look the same either way (wrong from about 50 ms late or early at 200 BPM); a shuffle with
+       half its downbeats left out can be moved wrongly from 45 ms.
+     - The part's own rules do not reach a chart here: `assemble._offset` measures with the default rules, so the
+       bass on a doubled grid, which has no triplet slots (below), can have its offset read at the 1/12 level too. On
+       made-up parts that changed a shuffle's offset only (nearer the true one; half its notes are off either way). Where
+       the part's own rules are passed (`quantize_part` and `quantize_song` measuring for themselves), a part with no
+       triplet slots stays at the 16th level.
      - Pure shuffles, 90 to 140 BPM, −5 to +20 ms of lag, 5 ms of jitter, 360 runs: notes more than 20 ms off 28.7 %
-       before, none after; at 10 ms of jitter 28.2 % and 1.7 % (worst run 3.3 %). The bass engine on two rendered
-       shuffles: 0 of 218 swung notes on the 2/3 before, all after.
+       before, none after; at 10 ms of jitter 28.2 % and 1.7 % (worst run 3.3 %; on other seeds up to 5.2 %). The bass
+       engine on two rendered shuffles: 0 of 218 swung notes on the 2/3 before, all after.
+     - Swings of 0.55 to 0.62 at 70 to 140 BPM: the upbeats end no further from where they were played than at the 16th
+       level (at most 0.2 ms in any cell of tempo, swing and jitter), and nearer from about 0.615 at 70 BPM, 0.61 at
+       80 and 0.60 at 100 and up. They still have no slot of their own, and nor do swung 16ths: at 0.60 to 0.62 under
+       100 BPM they are a mix of slots before and after.
      - Straight 8ths, 16ths, gallops, 3-3-2, dotted and 8ths with triplet beats keep the same offset to the bit. On the
        six references' guitar and drum stem onsets, engine onsets (bass and drums, five songs) and human Expert charts,
        every offset is unchanged and the nearest lies 0.36 under c16^(9/16), so 0.41 from flipping.
-     - Light swing (under about 0.6 of the beat) and swung 16ths have no slot and are not covered.
    - Hits then snap to the beat slot they belong to, and the final timing follows our grid's convention.
 2. **Grid per beat** (the code's):
    - every beat is straight (1/16 slots) or triplet (1/12 slots: 8th-note triplets); a beat goes triplet only inside a run of notes that fits triplets clearly better;
