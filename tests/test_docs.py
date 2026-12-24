@@ -60,3 +60,17 @@ def test_changes_md_is_written_as_it_says():
         for line in lines:
             assert re.fullmatch(r"- [A-Z\"].{10,150}[.]", line), line
             assert not re.search(r"[`*_<>\[\]{}|]|https?:|curl|wget|\.py\b|\.sh\b", line), line
+
+
+def test_the_two_engines_are_said_alike():
+    """The page, README.md and the guide say the same of the two engines, by the page's names, with what the new one costs
+    a player who shares charts, once in the guide (breaks: a name changed in one place; the drawback left out)."""
+    from songcharter.ui import remembered
+    page, readme, guide = (" ".join(read(n).split()) for n in ("songcharter/ui/static/index.html", "README.md", GUIDE))
+    for text in (page, readme, guide):
+        assert "of the notes a person would chart, above all in fast parts, and its timing is closer. It can leave a gap in " \
+               "a song, though" in text
+    for name in remembered.NAMES.values():
+        assert f"> {name}</label>" in page and f'"{name}"' in readme and f'"{name}"' in guide, name
+    assert guide.count("is for non-commercial use only, so it may not be sold") == 1 and "about 1 GB" in guide
+    assert "[Built with Autochart](https://github.com/dvar0/autochart)" in guide
