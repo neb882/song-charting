@@ -37,6 +37,9 @@ SONG_AUDIO_NAMES = ("song", "guitar", "bass", "rhythm", "keys", "vocals", "vocal
 SONG_AUDIO_EXTENSIONS = (".ogg", ".mp3", ".wav", ".opus")
 NOT_MUSIC = ("preview", "crowd")
 HEAD_S = 10.0                 # how much of a song file is decoded to see that it can be read (head_seconds)
+# what ffmpeg says when the PC failed under it, not the song: the system's words for EIO, ENOMEM, EACCES and EMFILE
+PC_ERRORS = ("Input/output error", "Cannot allocate memory", "Permission denied", "Too many open files")
+STUB_BYTES = 4096             # a file cut off inside its header is an "Input/output error" to ffmpeg too (pc_failed)
 BITEXACT = ("-fflags", "+bitexact", "-flags:a", "+bitexact")   # a fixed Ogg serial, no version in the header
 
 
@@ -87,21 +90,32 @@ def unreadable(name: str) -> str:
     return f"songcharter cannot read {name}: it may be damaged or copy-protected. Try another copy of it."
 
 
+def pc_failed(path, stderr: bytes) -> bool:
+    """Whether what ffmpeg printed about `path` blames the PC (PC_ERRORS: a disk that fails, no memory left) and not
+    the file. One under STUB_BYTES holds no song, whatever ffmpeg calls it."""
+    said = stderr.decode("utf-8", "replace").replace(str(path), "")   # a song can be called anything
+    try:
+        return any(words in said for words in PC_ERRORS) and os.path.getsize(path) >= STUB_BYTES
+    except OSError:
+        return True
+
+
 def decode_song(path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
-    """`decode` of the user's file: one that ffmpeg cannot read is a SongError. A disk that fails under it is not the
-    song's doing: that stays decode's own InputError."""
+    """`decode` of the user's file: one that ffmpeg cannot read is a SongError. A PC that fails under it (`pc_failed`)
+    is not the song's doing: that stays decode's own InputError."""
     try:
         return decode(path, sample_rate)
     except InputError as e:
-        if "Input/output error" in str(e):
+        if isinstance(e.__cause__, subprocess.CalledProcessError) and pc_failed(path, e.__cause__.stderr or b""):
             raise
         raise SongError(f"{unreadable(Path(path).name)}\n{e}") from e
 
 
 def head_seconds(path, seconds: float = HEAD_S, timeout: float = 30.0) -> float | None:
     """How many of the file's first `seconds` s ffmpeg decodes, 0.0 when it cannot read it, or None when that could not
-    be told (no ffmpeg, no answer within `timeout` s). A header that reads well says nothing: a copy-protected or cut
-    file has one. Not -xerror, nor the exit code alone: a few damaged frames play, and some files of noise exit 0."""
+    be told (no ffmpeg, no answer within `timeout` s, `pc_failed`). A header that reads well says nothing: a
+    copy-protected or cut file has one. Nor does the exit code: some files of noise exit 0, and ffmpeg 9 exits 69 on a
+    damaged opening that plays after it."""
     rate = 8000
     try:
         done = subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(path), "-t",
@@ -109,9 +123,9 @@ def head_seconds(path, seconds: float = HEAD_S, timeout: float = 30.0) -> float 
                               capture_output=True, timeout=timeout)
     except (ToolError, OSError, subprocess.TimeoutExpired):
         return None
-    if done.returncode < 0:   # stopped from outside: nothing about the file
+    if done.returncode < 0 or pc_failed(path, done.stderr):   # stopped from outside: nothing about the file
         return None
-    return len(done.stdout) / 2 / rate if done.returncode == 0 else 0.0
+    return len(done.stdout) / 2 / rate
 
 
 def pad_front(audio: np.ndarray, samples: int) -> np.ndarray:

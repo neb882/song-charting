@@ -2059,8 +2059,8 @@ def test_a_song_too_short_or_silent_is_refused_before_the_separation(tmp_path, o
 
 def test_the_song_files_own_errors_have_a_kind_of_their_own(tmp_path, own_cache, monkeypatch, capsys, real_codec):
     """An unreadable, a short and a silent file: "song" on the event, which the page's list does not hold against the
-    machine. A disk that fails under the decode, one that cannot take it and an ffmpeg that is killed stay "input" and
-    "tool"."""
+    machine. A disk that fails under the decode, a PC with no memory left for it, a disk that cannot take it and an
+    ffmpeg that is killed stay "input" and "tool"."""
     A.write_wav(np.full((2, 4 * SR), 0.3, np.float32), tmp_path / "short.wav")
     A.write_wav(np.zeros((2, 12 * SR), np.float32), tmp_path / "silent.wav")
     A.write_wav(np.full((2, 12 * SR), 0.3, np.float32), tmp_path / "good.wav")
@@ -2088,8 +2088,10 @@ def test_the_song_files_own_errors_have_a_kind_of_their_own(tmp_path, own_cache,
             return real(cmd, **k)
         monkeypatch.setattr(A.subprocess, "run", run)
 
-    fails(1, b"good.wav: Input/output error")
-    assert last("good.wav")[0] == "input"
+    for why in ("Input/output error", "Cannot allocate memory", "Permission denied", "Too many open files"):
+        fails(1, f"Error opening input: {why}\nError opening input files\n".encode())
+        kind, lines = last("good.wav")
+        assert kind == "input" and lines[0].startswith("ffmpeg could not read ")
     fails(-9, b"")
     kind, lines = last("good.wav")
     assert kind == "tool" and lines[0].startswith("ffmpeg was stopped (signal 9)")
@@ -2102,9 +2104,18 @@ def test_the_song_files_own_errors_have_a_kind_of_their_own(tmp_path, own_cache,
     assert last("good.wav")[0] == "input"
 
 
-def test_the_head_of_a_song_file_tells_whether_it_can_be_read(tmp_path, monkeypatch):
+def imageio_ffmpeg() -> str:
+    """The ffmpeg that songcharter uses on a PC with none on its PATH, newer than most."""
+    return pytest.importorskip("imageio_ffmpeg").get_ffmpeg_exe()
+
+
+@pytest.mark.parametrize("which", ["the one found", "imageio's"])
+def test_the_head_of_a_song_file_tells_whether_it_can_be_read(tmp_path, monkeypatch, which):
     """head_seconds: the seconds that decode of the first 10; 0.0 for a file that does not, whatever its header says;
-    None without an ffmpeg to ask. A few damaged frames are no reason to refuse a song."""
+    None without an ffmpeg to ask. A few damaged frames are no reason to refuse a song, nor is a damaged opening that
+    ffmpeg plays after (ffmpeg 9 exits 69 on it, 6 exits 0)."""
+    if which == "imageio's":
+        monkeypatch.setenv("FFMPEG", imageio_ffmpeg())
     rng = np.random.default_rng(1)
     A.write_wav(rng.uniform(-0.3, 0.3, (2, 20 * SR)).astype(np.float32), tmp_path / "a.wav")
     for name, codec in (("a.mp3", "libmp3lame"), ("a.m4a", "aac")):
@@ -2120,16 +2131,41 @@ def test_the_head_of_a_song_file_tells_whether_it_can_be_read(tmp_path, monkeypa
     at, size = data.find(b"mdat") + 4, int.from_bytes(data[data.find(b"mdat") - 4:data.find(b"mdat")], "big") - 8
     data[at:at + size] = rng.bytes(size)
     (tmp_path / "protected.m4a").write_bytes(data)
+    data = bytearray((tmp_path / "a.m4a").read_bytes())
+    data[at:at + size * 8 // 20] = bytes(size * 8 // 20)   # its first 8 s
+    (tmp_path / "opening.m4a").write_bytes(data)
     (tmp_path / "text.mp3").write_bytes(b"zog blim" * 400)
     (tmp_path / "empty.wav").write_bytes(b"")
     got = {n: A.head_seconds(tmp_path / n) for n in ("a.wav", "a.mp3", "a.m4a", "scratched.mp3", "half.wav",
-                                                     "protected.m4a", "text.mp3", "empty.wav")}
+                                                     "protected.m4a", "text.mp3", "empty.wav", "opening.m4a")}
     assert all(9.5 < got[n] <= 10.0 for n in ("a.wav", "a.mp3", "a.m4a")) and got["scratched.mp3"] > 9
     assert got["half.wav"] == 0.5 and got["protected.m4a"] == got["text.mp3"] == got["empty.wav"] == 0.0
+    assert 1 < got["opening.m4a"] < 3
     from songcharter.ui.estimate import duration
     assert duration(tmp_path / "protected.m4a") == pytest.approx(20, abs=0.2)   # the header alone would pass it
     monkeypatch.setattr(A, "ffmpeg_exe", lambda: str(tmp_path / "no-such-ffmpeg"))
     assert A.head_seconds(tmp_path / "text.mp3") is None
+
+
+def test_the_head_check_tells_nothing_when_the_pc_fails_under_it(tmp_path, monkeypatch):
+    """A disk error or no memory left, as ffmpeg says it, is None: the file is taken, not called damaged and deleted.
+    A song named so, and a file cut off inside its header (an "Input/output error" to ffmpeg 6), are still the
+    file's."""
+    good = tmp_path / "Input/output error.mp3"
+    good.parent.mkdir()
+    for path in (tmp_path / "a.mp3", good):
+        path.write_bytes(b"zog blim" * 600)
+    said = []
+    monkeypatch.setattr(A.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 1, b"", said[-1]))
+    for why, got in ((b"Input/output error", None), (b"Cannot allocate memory", None), (b"Permission denied", None),
+                     (b"Too many open files", None), (b"Invalid data found when processing input", 0.0)):
+        said.append(b"Error opening input: " + why + b"\nError opening input files\n")
+        assert A.head_seconds(tmp_path / "a.mp3") == got, why
+    said.append(f"Error opening input file {good}.\n".encode())
+    assert A.head_seconds(good) == 0.0
+    (tmp_path / "cut.flac").write_bytes(b"fLaC\0\0\0\x22")
+    said.append(b"Error opening input: Input/output error\n")
+    assert A.head_seconds(tmp_path / "cut.flac") == 0.0
 
 
 def test_options_and_seeds():
