@@ -41,8 +41,9 @@ pipeline's models, the new guitar and bass engine, then runtime.json and doctor.
     program at a newer commit (src3/) and its models (models3/, 1 GB), pinned by the app's packaging/autochart/
     engine3-files.sha256 and models3-files.sha256, sharing Node and onnxruntime-node. It is the last step and may fail
     for any reason: the install then ends well with the older engine, says what is missing (`warnings`, and
-    `engine3` in runtime.json: {"ready", "missing"}), and the next run fetches only that. Nothing charts with it
-    yet. $SONGCHARTER_AUTOCHART3_URL is a mirror of its archive, as $SONGCHARTER_AUTOCHART_URL is of the other's.
+    `engine3` in runtime.json: {"ready", "missing"}), and the next run fetches only that. `songcharter chart
+    --engine fretformer3` charts with it. $SONGCHARTER_AUTOCHART3_URL is a mirror of its archive, as
+    $SONGCHARTER_AUTOCHART_URL is of the other's.
   * **Exit status** of setup: 0 ok; 1 doctor found problems (doctor.json lists them); 2 a step failed (`songcharter:
     <step> failed: <one line>. Run the same command again to continue.`, or Gone's words, also written to
     $SONGCHARTER_FAILURE when install.sh sets it); 3 a bug, with its traceback and that line. check: 0, or 2 with each
