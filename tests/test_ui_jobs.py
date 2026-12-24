@@ -992,6 +992,10 @@ def test_stop_orphan_stops_only_the_chart_its_file_names(tmp_path):
         leader.wait(5)
         assert not proc.group_alive(leader.pid) and not path.exists()
         assert said and "job 20000101-000000" in said[0]
+        # a chart that started meanwhile has its own file there: it stays (break: the file deleted whatever it says)
+        path.write_text(json.dumps({"pid": other.pid, "start": J.proc_start(other.pid), "job": "x"}), encoding="utf-8")
+        assert J.stop_orphan(tmp_path, lambda text: path.write_text("{}"), timeout=2) == other.pid
+        assert path.read_text() == "{}"
     finally:
         for p in (leader, other):
             if p.poll() is None:

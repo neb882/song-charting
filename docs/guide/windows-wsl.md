@@ -72,6 +72,8 @@ page.
 
 - Open the Start menu, type `songcharter` and press Enter. A window opens: keep it open while you use songcharter
   (closing it stops songcharter). Then your browser opens songcharter's page.
+- If songcharter is running already, the shortcut opens its page again. If it says that songcharter "is running but does
+  not answer", close its window, then start it again.
 - If the shortcut does not work: open "Ubuntu" from the Start menu, type `songcharter` and press Enter.
 
 ## 5. Chart a song
@@ -111,6 +113,11 @@ page.
   charting until it wakes. Leaving the page in front helps too. Cancel stops only the song charting; "Pause after this
   song" stops the list after it. If the songcharter window closes, the list waits: start songcharter again and press
   "Carry on". Lyrics and pictures are for one song at a time.
+- **If a song did not finish:** press "Try again", on its row in the list or on its own screen. It keeps the title,
+  the options and its place in the list, also after you closed songcharter and started it again. If the song had
+  lyrics, it asks for them again. Two songs in a row that do not finish pause the list: "Try again" or "Carry on"
+  starts it again. A song file that cannot be read (damaged, or copy-protected) is refused when you drop it: use
+  another copy.
 - **Your charts:** every song you have charted stays listed under "Your charts" on the first screen (folded once the
   list is long: click it to open it; the Done screen has a "Your charts" button too), newest first, with whether it
   passed its check. "Install" puts it into Clone Hero again (into a new Songs folder, say, or after you deleted it

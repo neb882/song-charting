@@ -508,6 +508,12 @@ def _take_clauses(index: int | None, count: int | None) -> tuple[str, str, str]:
     return where, kept, one
 
 
+class GpuError(ToolError):
+    """The guitar's run failed on the GPU, and Device CPU is still to try. chart --events calls it "gpu" (`kind`), for
+    which the page offers the CPU: never after a kill for memory, or a run that failed on the CPU too."""
+    kind = "gpu"
+
+
 def gpu_failed(index: int | None, count: int | None, error: BaseException, retried: bool = False) -> ToolError:
     """A take whose engine failed on CUDA (take_failed) and is not run again on the CPU: what to do, in the page's
     words, then autochart's own lines; `retried`: because one take of this chart was run again on the CPU already
@@ -515,8 +521,8 @@ def gpu_failed(index: int | None, count: int | None, error: BaseException, retri
     key holds the device)."""
     where, kept, one = _take_clauses(index, count)
     again = " (one take was already run again on the CPU)" if retried else ""
-    return ToolError(f"The guitar's GPU run failed{where}{again}{kept}. Close programs that use the GPU (games, Clone "
-                     f"Hero, video) and chart it again{one}. If it fails again, set Device to CPU.\n\n{error}")
+    return GpuError(f"The guitar's GPU run failed{where}{again}{kept}. Close programs that use the GPU (games, Clone "
+                    f"Hero, video) and chart it again{one}. If it fails again, set Device to CPU.\n\n{error}")
 
 
 def retry_failed(index: int | None, count: int | None, error: BaseException) -> ToolError:
@@ -910,16 +916,16 @@ def _expert_onsets(path: Path, instrument: str) -> int:
 
 
 def check_song(name: str, mix: np.ndarray) -> None:
-    """An InputError for a decode too short to chart (under MIN_SONG_S) or silent (its peak under MIN_PEAK_DBFS),
+    """A SongError for a decode too short to chart (under MIN_SONG_S) or silent (its peak under MIN_PEAK_DBFS),
     naming the file (`name`) and which it is."""
     seconds = mix.shape[-1] / SAMPLE_RATE
     if seconds < MIN_SONG_S:
-        raise InputError(f"{name} is {seconds:.2f} s long: songcharter charts songs of {MIN_SONG_S:g} s or more")
+        raise A.SongError(f"{name} is {seconds:.2f} s long: songcharter charts songs of {MIN_SONG_S:g} s or more")
     peak = float(np.max(np.abs(mix))) if mix.size else 0.0
     if peak < 10 ** (MIN_PEAK_DBFS / 20):
         level = "every sample is 0" if peak == 0 else (f"its peak is {20 * np.log10(peak):.1f} dBFS, under "
                                                       f"{MIN_PEAK_DBFS:g} dBFS")
-        raise InputError(f"{name} is silent ({level}): there is nothing to chart")
+        raise A.SongError(f"{name} is silent ({level}): there is nothing to chart")
 
 
 def _reload(wav: Path, folder: Path, names: Sequence[str]) -> tuple[np.ndarray, dict[str, np.ndarray]]:
@@ -929,7 +935,7 @@ def _reload(wav: Path, folder: Path, names: Sequence[str]) -> tuple[np.ndarray, 
 
 def _decode(audio: Path, work: Path) -> tuple[np.ndarray, Path, bool]:
     """The decode, and work/decode.wav holding it (rewritten only when the samples differ from the last run's)."""
-    mix = A.decode(audio, SAMPLE_RATE)
+    mix = A.decode_song(audio, SAMPLE_RATE)
     key = hashlib.sha256(np.ascontiguousarray(mix, dtype="<f4").tobytes()).hexdigest()
     wav, meta = work / "decode.wav", work / "decode.json"
     try:

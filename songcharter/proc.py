@@ -3,6 +3,7 @@
     tree = proc.start([sys.executable, "-m", "songcharter.cli", "chart", ...], env, cwd, subprocess.PIPE,
                       subprocess.STDOUT)
     tree.kill()       # SIGTERM to the whole group, SIGKILL after 5 s, then wait(): idempotent
+    tree.end()        # wait for the command to exit by itself, then kill() for what it left running
 
   * **One process group.** The command starts in a session of its own (`start_new_session`), so it leads a process
     group that holds everything it starts and does not move: for `songcharter chart`, autochart's driver (`node`) and
@@ -10,6 +11,10 @@
     stops all of them; and a Ctrl+C in the server's console reaches only the server, which then kills the group.
   * **Zombies.** A process that has exited but was not reaped yet (in a container whose PID 1 does not reap orphans,
     say) counts as gone: it runs nothing and holds nothing but its pid (`alive`).
+  * **Only our own group is signalled.** A group's number is its leader's pid, and Linux gives a pid out again only
+    once no process, no group and no session has it. So `end` and `kill` look at the group and signal it before they
+    reap the leader (waitid's WNOWAIT): until then the number cannot be another program's. Of a leader that `wait` or
+    `poll` has reaped, the group is signalled only while it has a member, which holds the number as well.
   * Windows Job Objects belong to the native route (M4-99).
 """
 from __future__ import annotations
@@ -75,6 +80,7 @@ class Tree:
         self.popen = popen
         self.pid = self.pgid = popen.pid   # the session's leader: its pid is the group's id
         self.killed = False                # kill() signalled the group while its leader was running
+        self.left = False                  # end() found the group running after its leader
         self._lock = threading.Lock()
         self._done = False
 
@@ -87,6 +93,29 @@ class Tree:
 
     def wait(self, timeout: float | None = None) -> int:
         return self.popen.wait(timeout)
+
+    def _exited(self, wait: bool = False) -> bool:
+        """Whether the leader has exited (`wait`: once it has), without reaping it (the module docstring)."""
+        if self.popen.returncode is not None:
+            return True
+        if not hasattr(os, "waitid"):   # not on Linux
+            return (self.popen.wait() if wait else self.popen.poll()) is not None
+        try:
+            return os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT | (0 if wait else os.WNOHANG)) is not None
+        except ChildProcessError:   # reaped meanwhile, by another thread's wait
+            return True
+
+    def end(self, timeout: float = KILL_TIMEOUT_S) -> int:
+        """Wait for the command to exit by itself; anything of its group that still runs then is stopped as `kill`
+        does (`left`: there was some). The leader's exit code. Safe beside a `kill` from another thread."""
+        self._exited(wait=True)
+        with self._lock:
+            if not self._done:
+                self.left = group_alive(self.pgid)
+                self._done = not self.left
+            if self._done:
+                return self.popen.wait()
+        return self.kill(timeout)
 
     def _signal(self, sig: int) -> None:
         try:
@@ -103,11 +132,14 @@ class Tree:
         with self._lock:
             if self._done:
                 return self.popen.wait()
-            self.killed = self.popen.poll() is None
+            self.killed = not self._exited()
+            if self.popen.returncode is not None and not group_alive(self.pgid):   # its number may be another's by now
+                self._done = True
+                return self.popen.wait()
             self._signal(signal.SIGTERM)
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
-                if self.popen.poll() is not None and not group_alive(self.pgid):
+                if self._exited() and not group_alive(self.pgid):
                     break
                 time.sleep(POLL_S)
             else:
