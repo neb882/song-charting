@@ -71,7 +71,7 @@ TAKE = "take.json"
 OLD_ENGINE = '"The one from 0.5"'        # the page's name for today's engine
 
 # The files a run on the processor needs, in the engine folder. The installer's list is checked against `needed`.
-# (The beat finder's two graphics-card files are opened by no run on the processor, but it does not start without them.
+# (The beat finder loads its two _cpu files on the processor, but does not start without the other two beside them.
 # The licence files are the installer's.)
 APP_FILES = (f"{APP}/{ENTRY}", f"{APP}/engine/manifest.json", f"{APP}/engine/catalog.json")
 NATIVE = "node_modules/onnxruntime-node/package.json"
