@@ -422,24 +422,30 @@ ANSWER = {"seconds": 30.0, "bpm": 120.0, "times": {
     "drums": EIGHTHS, "bass": EIGHTHS, "guitar": EIGHTHS[16:], "kick": EIGHTHS[::4], "snare": EIGHTHS[2::4]}}
 
 
-def charted_clip(path: Path, late=0.0, bpm=120, drop=None, guitar=23, kick=0, snare=1) -> tuple[Path, Path]:
-    """A song folder whose chart is ANSWER's music behind a lead-in of 4 s, or is not quite; and ANSWER in a file."""
+def charted_clip(path: Path, late=0.0, bpm=120, then=None, drop=None, double=None, guitar=23,
+                 kick=0, snare=1) -> tuple[Path, Path]:
+    """A song folder whose chart is ANSWER's music behind a lead-in of 4 s, or is not quite; and ANSWER in a file.
+    The notes keep their seconds at any tempo: bpm, and from 16 s on `then`."""
+    def tick(s):
+        return round((min(s, 16) * bpm + max(s - 16, 0) * (then or bpm)) / 60 * 192)
     folder = song_folder(path / "Clip")
     report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
     report["lead_in"] = {"pad_seconds": 4.0}
     report["tracks"]["guitar"]["expert"]["onsets"] = guitar
     (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
     events: dict[str, list] = {"ExpertDrums": [], "ExpertDoubleBass": []}
-    times = {**ANSWER["times"], **({} if drop is None else {drop: ANSWER["times"][drop][::2]})}
+    times = {**ANSWER["times"], **({} if drop is None else {drop: ANSWER["times"][drop][::2]}),
+             **({} if double is None else {double: [t + d for t in ANSWER["times"][double] for d in (0, 0.125)]})}
     for name, section, notes in (("drums", "ExpertDrums", (2, 66)), ("kick", "ExpertDrums", (kick,)),
                                  ("snare", "ExpertDrums", (snare,)), ("bass", "ExpertDoubleBass", (3,))):
-        events[section] += [(round((t + 4.0 + late) * bpm / 60 * 192), f"N {n} 0") for t in times[name] for n in notes]
+        events[section] += [(tick(t + 4.0 + late), f"N {n} 0") for t in times[name] for n in notes]
     if drop == "drums":                         # and no kick or snare is left to hold their places
         events["ExpertDrums"] = [e for e in events["ExpertDrums"] if e[1] in ("N 2 0", "N 66 0")]
     body = "".join("[%s]\n{\n%s}\n" % (name, "".join(f"  {t} = {e}\n" for t, e in sorted(ev)))
                    for name, ev in events.items())
     (folder / "notes.chart").write_text("[Song]\n{\n  Resolution = 192\n}\n[SyncTrack]\n{\n  0 = TS 4\n  0 = B "
-                                        f"{bpm * 1000}\n}}\n{body}", encoding="utf-8")
+                                        f"{bpm * 1000}\n" + (f"  {tick(16)} = B {then * 1000}\n" if then else "")
+                                        + f"}}\n{body}", encoding="utf-8")
     (path / "clip.wav.json").write_text(json.dumps(ANSWER), encoding="utf-8")
     return folder, path / "clip.wav.json"
 
@@ -456,10 +462,14 @@ NOT_THE_CLIP = {
     "HalfTheDrums": (dict(drop="drums"), ["drums: F1 0.667", "kick: F1 0.000", "snare: F1 0.000"]),
     "HalfTheKicks": (dict(drop="kick"), ["kick: F1 0.667 against the clip, under 0.95 (15 of 30 in place, 15 charted)"]),
     "HalfTheBass": (dict(drop="bass"), ["bass: F1 0.667"]),
+    "TwiceTheBass": (dict(double="bass"), [
+        "bass: F1 0.667 against the clip, under 0.95 (120 of 120 in place, 240 charted)"]),
     "KickAndSnareSwapped": (dict(kick=1, snare=0), ["kick: F1 0.000", "snare: F1 0.000"]),
     "Late": (dict(late=0.0313), [f"{x}: 31.2 ms late as a whole" for x in ("drums", "kick", "snare", "bass")]),
     "Early": (dict(late=-0.0313), [f"{x}: 31.2 ms early as a whole" for x in ("drums", "kick", "snare", "bass")]),
     "HalfTheTempo": (dict(bpm=60), ["the tempo is 60.00 BPM, not 120"]),
+    "NearlyTheTempo": (dict(bpm=121), ["the tempo is 121.00 BPM, not 120"]),
+    "AnotherTempoFromTheMiddleOn": (dict(then=60), ["the tempo is 120.00, 60.00 BPM, not 120"]),
     "AnotherGuitar": (dict(guitar=24), ["guitar: 24 onsets, not 23 as in every chart of this clip before"]),
 }
 

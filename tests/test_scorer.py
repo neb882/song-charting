@@ -199,11 +199,14 @@ def test_the_constant_the_notes_are_late_by_is_its_own_result(score):
     """Found to the millisecond, said in the summary, and none for a grid that follows nothing."""
     on_time = score(chart_text())
     assert late(on_time, "guitar") == (0.0, 0.0, 0.0, 0.0, 21) and "x1.0, notes +0.0 ms, fast" in on_time["summary"]
-    for ms in (58, -30):
+    for ms in (58, -30, 100, -100):
         d = score(chart_text(moved(GUITAR, ms), moved(BASS, ms), moved(DRUMS, ms)))
         for part, n in (("guitar", 21), ("bass", 10), ("drums", 18)):
             assert late(d, part) == (ms, ms, 0.0, 0.0, n)
         assert f"notes {ms:+.1f} ms | drums" in d["summary"]
+    # 10 ms early and late in turn: on time as a whole, and 10 ms from it at every note
+    d = score(chart_text(bass={t + 10 * (-1) ** k: f for k, (t, f) in enumerate(BASS.items())}))
+    assert late(d, "bass")[:3] == (0.0, 0.0, 10.0)
     d = score(chart_text({t: (0,) for t in range(2160, 8000, 240)}))
     assert late(d, "guitar")[0] is None and "notes off by no one constant" in d["summary"]
 
@@ -228,8 +231,10 @@ def test_the_metronome_stands_beside_every_f1(score):
     """The guitar's onsets are 21, from 2.00 s to 7.55 s. 8ths: 23 lines (2.16 to 7.44 s), 6 of them within 50 ms of an
     onset of their own and 10 within 100 ms. 16ths: 47 lines (2.04 to 7.56 s), 16 and 18 (all but 4.50 s and 4 of the
     run's 12; all but 3 of the run's), the better of the two. The drums' 18, to 8.00 s: 16ths, 17 of 51 lines within
-    50 ms; 8ths, 17 of 25 within 100 ms. The candidate has no say in it."""
-    d = score(chart_text(guitar={t + 60: (0,) for t in GUITAR}), "--windows", "3")
+    50 ms; 8ths, 17 of 25 within 100 ms. The candidate has no say in it: its own beat lines are
+    100 ms late here, its notes where they were."""
+    d = score(chart_text({t - 40: (0,) for t in GUITAR}, moved(BASS, -100), moved(DRUMS, -100), sync=LONG[100]),
+              "--windows", "3")
     beside = {part: {k: (*count(v), v["grid"], v["f1"]) for k, v in d["tracks"][f"{part}/expert"]["metronome"].items()}
               for part in ("guitar", "drums")}
     assert beside == {"guitar": {"onset_50ms": (16, 21, 47, "16ths", 0.4706), "onset_100ms": (18, 21, 47, "16ths", 0.5294)},
