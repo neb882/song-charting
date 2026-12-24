@@ -2,7 +2,7 @@
 # 70-release.sh (M4-07): the release's files, and the guide's own line run as the friend pastes it.
 #   1. packaging/release/build.sh's four files (install.sh, the tarball, SHA256SUMS, GUIDE.md) and nothing else;
 #   2. GUIDE.md: no {{ or }} left, and its one install line is exactly the expected one, with the release URL and
-#      install.sh's SHA-256, the same as SHA256SUMS's line for it;
+#      install.sh's SHA-256, the same as SHA256SUMS's line for it; "What's new" is in it;
 #   3. the tarball: NOTICE.txt (packaging/NOTICE.txt as it is) and LICENSE at its root, and check_no_audio.py passes
 #      on it;
 #   4. a local HTTP server serving the three assets at the release's path (/neb882/song-charting/releases/download/
@@ -50,6 +50,7 @@ if [ "$line" != "$want" ]; then
   printf 'GUIDE.md: %s\nexpected: %s\n' "$line" "$want"
   fail "the guide's install line is not the expected one"
 fi
+grep -qx "## What's new" "$dist/GUIDE.md" || fail "GUIDE.md does not say what is new"
 echo "70-release: GUIDE.md's line has install.sh's SHA-256 $install_sha"
 
 # --- 3. the tarball

@@ -260,7 +260,7 @@ Steps:
 ### `packaging/release/build.sh <version> <out>`
 
 - `git archive --format=tar.gz --prefix=songcharter-<v>/ HEAD` gives `songcharter-<v>.tar.gz`. `check_no_audio.py`
-  runs on its listing.
+  runs on its listing. (Since order 14 only the folders and files on `build.sh`'s `app_files` list are in it.)
 - Fill in `install.sh`'s placeholders: the version, the app tarball's SHA-256, uv's release tarball URL with the SHA-256
   read from its published `.sha256`, and the release URL.
 - `SHA256SUMS` for both files.

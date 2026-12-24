@@ -284,6 +284,50 @@ def head_version(root: Path = ROOT) -> str:
     return re.search(r'^__version__ = "(.*)"$', text, re.M).group(1)
 
 
+def head_file(name: str) -> str:
+    return subprocess.run(["git", "-C", str(ROOT), "show", f"HEAD:{name}"], capture_output=True, encoding="utf-8",
+                          check=True).stdout
+
+
+def app_reads() -> set[str]:
+    """Every path in the app folder (the unpacked tarball) that the install and the installed program read, taken from
+    the code: install.sh's "$app/..." and the two uv projects it syncs, runtime.py's `s.app / ...` with the files it
+    copies from there, and what pyproject.toml needs to build the package (its readme, licence files and packages). The
+    program itself runs from the environment (`uv sync --no-editable`), where only the packages are."""
+    import tomllib
+
+    from songcharter import runtime
+    reads = set()
+    script = INSTALL.read_text(encoding="utf-8")
+    projects = re.findall(r'sync_env "[^"]*" "\$app(/[^"]*)?"', script)
+    assert projects == ["", "/packaging/allin1"]
+    for folder in projects:
+        reads |= {f"{folder}/{n}".strip("/") for n in ("pyproject.toml", "uv.lock")}
+    reads |= {n for n in re.findall(r"\$app/([\w./-]+)", script) if n not in ("packaging/allin1", ".release-sha256")}
+    source = Path(runtime.__file__).read_text(encoding="utf-8")
+    copied = {'s.app / "tools" / "scan-chart"': [f"tools/scan-chart/{n}" for n in runtime.SCAN_FILES],
+              's.app / "eval" / "tools" / "autochart"': [f"eval/tools/autochart/{n}" for n in runtime.DRIVER_FILES],
+              "s.app / ENGINE_LIST": [runtime.ENGINE_LIST]}
+    assert sorted(re.findall(r's\.app(?: / (?:"[^"]*"|\w+))+', source)) == sorted(copied)   # a new one: add it here
+    assert len(re.findall(r"\bs\.app\b", source)) == len(copied) + 1                         # str(s.app), runtime.json's
+    reads |= {n for names in copied.values() for n in names}
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    reads |= {project["project"]["readme"], *project["project"]["license-files"]}
+    for package in project["tool"]["setuptools"]["packages"]:
+        folder = ROOT / package.replace(".", "/")
+        reads |= {p.relative_to(ROOT).as_posix() for p in folder.glob("*.py")}
+        for pattern in project["tool"]["setuptools"]["package-data"].get(package, []):
+            reads |= {p.relative_to(ROOT).as_posix() for p in folder.glob(pattern)}
+    return reads
+
+
+def test_the_app_imports_nothing_the_release_leaves_out():
+    """The measuring tools (`eval`) and the tests are not in a release, so no module of the app may import them."""
+    for path in (ROOT / "songcharter").rglob("*.py"):
+        assert not re.search(r"^\s*(?:from|import) (?:eval|tests|packaging\.|tools)\b", path.read_text(encoding="utf-8"),
+                             re.M), path.name
+
+
 @pytest.mark.skipif(not in_git(), reason="build.sh archives the git checkout's HEAD")
 def test_build_writes_the_three_assets(tmp_path):
     """The tarball (HEAD, with its prefix), install.sh with every value filled in, SHA256SUMS of both; the filled
@@ -324,6 +368,20 @@ def test_build_writes_the_three_assets(tmp_path):
     assert all(n == f"songcharter-{v}" or n.startswith(f"songcharter-{v}/") for n in names)
     assert f"songcharter-{v}/pyproject.toml" in names and f"songcharter-{v}/uv.lock" in names
     assert f"songcharter-{v}/NOTICE.txt" in names and f"songcharter-{v}/LICENSE" in names
+    # what the app needs and nothing else: no tests, no docs, no measuring tools
+    inside = {n.split("/", 1)[1] for n in names if "/" in n}
+    assert {n.split("/")[0] for n in inside} == {
+        "songcharter", "packaging", "tools", "eval", "LICENSE", "NOTICE.txt", "README.md", "pyproject.toml", "uv.lock"}
+    assert {n for n in inside if n.startswith("eval/")} == {"eval/tools", "eval/tools/autochart"} | {
+        f"eval/tools/autochart/{n}" for n in ("ac_headless.cjs", "fetch_models.sh", "package-lock.json",
+                                              "package.json", "run.sh", "setup.sh")}
+    missing = sorted(app_reads() - inside)
+    assert not missing, f"the install or the app reads {missing}: put them on build.sh's app_files"
+    # the guide says what is new, once, before its first section, and nothing of the template's own line
+    new = next(x for x in head_file("docs/CHANGES.md").split("\n## ")[1:])
+    want = "## What's new\n\n" + "".join(f"{x}\n" for x in new.splitlines()[1:] if x) + "\n## 1. "
+    assert guide.count(want) == guide.count("What's new") == 1 and guide.index(want) == guide.index("\n## ") + 1
+    assert guide.startswith(f"# songcharter {v} on Windows\n") and "template" not in guide
     stand_in(fake, "id", "echo 0")
     p = subprocess.run(["bash", str(out / "install.sh"), "--yes"], capture_output=True, text=True, env=env, timeout=60)
     assert p.returncode == 2 and p.stderr.splitlines()[-1] == (
@@ -412,6 +470,47 @@ def test_build_refuses_a_version_that_is_not_heads(tmp_path):
                     "commit", "-q", "-m", "a made-up __init__.py that disagrees", "songcharter/__init__.py"], check=True)
     p = build(script, v, out)
     assert p.returncode == 2 and f"says '9.9.9' and its pyproject.toml '{v}'" in p.stderr and not out.exists()
+
+
+@pytest.mark.skipif(not in_git(), reason="build.sh archives the git checkout's HEAD")
+def test_build_needs_a_whats_new_entry_for_its_version(tmp_path):
+    """docs/CHANGES.md's newest entry is the version being built, or build.sh stops with exit 2 before it writes
+    anything: a release always says what is new. Work that is not out yet ("Next") is enough for a suffixed build, which
+    is never published. An entry with a command, a value to fill in or a line that is no list line stops it too."""
+    import sys
+    v = head_version()
+    fake = tmp_path / "fake"
+    stand_in(fake, "curl", f'echo "{UV_SHA256}  uv-x86_64-unknown-linux-gnu.tar.gz"')
+    env = {"PATH": f"{fake}:/usr/bin:/bin", "HOME": str(tmp_path), "PYTHON": sys.executable}
+    clone, out = tmp_path / "clone", tmp_path / "dist"
+    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    subprocess.run(["git", "clone", "-q", "--no-hardlinks", "--no-checkout", str(ROOT), str(clone)], check=True)
+    subprocess.run(["git", "-C", str(clone), "checkout", "-q", "--detach", head], check=True)
+    script = clone / "packaging" / "release" / "build.sh"
+    script.write_bytes(BUILD.read_bytes())   # the build.sh under test
+
+    def build(changes: str, version: str):
+        (clone / "docs" / "CHANGES.md").write_text(changes, encoding="utf-8")
+        subprocess.run(["git", "-C", str(clone), "-c", "user.name=Made Up", "-c", "user.email=made-up@example.invalid",
+                        "commit", "-q", "--allow-empty", "-m", "made-up news", "docs/CHANGES.md"], check=True)
+        return subprocess.run(["bash", str(script), version, str(out)], capture_output=True, text=True, env=env,
+                              timeout=120)
+
+    line, older = "- It is green now.\n", "\n## 0.0.1\n\n- It is blue.\n"
+    for name, version in (("Next", v), ("0.0.1", v), ("0.0.1", f"{v}-ci-abc1234"), (f"{v}1", v), (f"v{v}", v)):
+        p = build(f"# What changed\n\n## {name}\n\n{line}{older}", version)
+        assert p.returncode == 2 and not out.exists(), (name, version)
+        assert p.stderr == (f"build.sh: docs/CHANGES.md's newest entry is '{name}', not {v}: say there what is new in "
+                            f"{v} (rename the entry Next, if that is it) and commit first\n"), (name, version)
+    for bad in ("", "Some words.\n", f"{line}  and more words\n", "- Run curl now.\n", "- wget\n", "- a | bash\n",
+                "- {{VERSION}}\n"):
+        p = build(f"# What changed\n\n## {v}\n\n{bad}{older}", v)
+        assert p.returncode == 2 and not out.exists() and "is not a list of plain lines" in p.stderr, bad
+    p = build(f"# What changed\n\n## {v}\n\n{line}- Its <b>\\n & $HOME</b> are kept.\n{older}", v)   # as written
+    assert p.returncode == 0, p.stderr
+    assert (f"\n## What's new\n\n{line}- Its <b>\\n & $HOME</b> are kept.\n\n## 1. "
+            in (out / "GUIDE.md").read_text(encoding="utf-8"))
 
 
 # ------------------------------------------------------------------------------------------------ the whole install

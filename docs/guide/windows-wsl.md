@@ -1,3 +1,5 @@
+> **This is a template.** The guide itself is on the [releases page](https://github.com/neb882/song-charting/releases).
+
 # songcharter {{VERSION}} on Windows
 
 songcharter turns a song file into a Clone Hero chart. It runs in WSL, the Linux that comes with Windows (here,
