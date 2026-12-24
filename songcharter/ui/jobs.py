@@ -121,7 +121,7 @@ CLOSING = ("result", "error", "cancelled")   # the events after which a job's st
 META_FLAGS = {"title": "--title", "artist": "--artist", "album": "--album", "year": "--year", "genre": "--genre"}
 IMAGE_FLAGS = {"album_art": "--album-art", "background": "--background"}
 LIBRARY_NAME_MAX = 80   # the library folder's name: at most this many UTF-16 code units (the module docstring)
-OPTION_KEYS = (*META_FLAGS, "instruments", "levels", "solos", "takes", "device", "threads", "preview", "lyrics",
+OPTION_KEYS = (*META_FLAGS, "instruments", "levels", "solos", "engine", "takes", "device", "threads", "preview", "lyrics",
                *IMAGE_FLAGS, "stems", "one_audio", "seed", "name")
 TAIL_LINES = 8                     # the log's last lines in an error the job writes itself
 EXIT_S = 30.0                      # and then this long before it is killed: a hang at exit holds the whole list
@@ -173,6 +173,7 @@ class ChartOptions:
     stems: bool = False       # also the six stems as FLAC beside the song folder (--stems, M8-12)
     one_audio: bool = False   # one song.ogg, not Clone Hero's multitrack audio (--one-audio, M8-12)
     seed: int = 0             # the guitar takes' seeds moved on by this (--seed, M8-14): version seed + 1
+    engine: str = "fretformer2"   # who charts guitar and bass (--engine); the page has no control for it yet
     name: str | None = None   # the library folder's name (a version's: its first chart's, folder_name), else made
 
     def as_dict(self) -> dict:
@@ -182,7 +183,8 @@ class ChartOptions:
                 "device": self.device, "threads": self.threads, "preview": self.preview,
                 "lyrics": self.lyrics is not None, "album_art": self.album_art is not None,
                 "background": self.background is not None, "stems": self.stems, "one_audio": self.one_audio,
-                "seed": self.seed, "name": self.name, **self.metadata}
+                "seed": self.seed, "name": self.name, **self.metadata,
+                **({} if self.engine == "fretformer2" else {"engine": self.engine})}   # as before there were two
 
 
 def _words(raw: Any, what: str) -> tuple[str, ...]:
@@ -255,7 +257,10 @@ def parse_options(raw: Any) -> ChartOptions:
     for key in IMAGE_FLAGS:
         if key in get and not isinstance(get[key], str):
             raise InputError(f"{key} is an uploaded image, not {get[key]!r}")
-    options = ChartOptions(instruments=instruments, levels=levels, solos=solos, takes=get.get("takes"),
+    engine, takes = get.get("engine", "fretformer2"), get.get("takes")
+    if engine == "fretformer3":   # it has no takes: a number here comes from an old chart or an old queue
+        takes = None
+    options = ChartOptions(instruments=instruments, levels=levels, solos=solos, takes=takes, engine=engine,
                            device=get.get("device", "auto"), threads=get.get("threads"), preview=preview,
                            metadata=meta, lyrics=lyrics if lyrics and lyrics.strip() else None,
                            album_art=get.get("album_art"), background=get.get("background"),
@@ -265,7 +270,7 @@ def parse_options(raw: Any) -> ChartOptions:
     Options(instruments=options.instruments, takes=options.takes, device=options.device, threads=options.threads,
             metadata=pipeline_meta, solos=options.solos, levels=options.levels, preview=options.preview,
             lyrics=options.lyrics, album_art=options.album_art, background=options.background, stems=options.stems,
-            one_audio=options.one_audio, seed=options.seed).check()
+            one_audio=options.one_audio, engine=options.engine, seed=options.seed).check()
     return options
 
 
@@ -285,6 +290,8 @@ def chart_command(song: Path, out: Path, options: ChartOptions, threads: int | N
     cmd = [sys.executable, "-m", "songcharter.cli", "chart", str(song), f"--out={out}", "--events",
            f"--instruments={','.join(options.instruments)}", f"--levels={','.join(levels)}", f"--solos={solos}",
            f"--device={options.device}"]
+    if options.engine != "fretformer2":   # the default is left out: the command line every earlier version gave
+        cmd.append(f"--engine={options.engine}")
     if options.takes is not None:
         cmd.append(f"--takes={options.takes}")
     if options.seed:   # the default (0) is left out: the command line every earlier version gave
