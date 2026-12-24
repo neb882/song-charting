@@ -49,6 +49,9 @@ a part the chart lacks is marked missing. `compare` gives a part no verdict whil
 one arm has, a seed too few, or, with `--set`, a song neither arm has. `--out <song>/<part>` leaves out a song its engine
 crashed on twice, and the report says so.
 
+To let a player judge blind, `python tools/pair.py A B --audio SONG --part drums --out DIR --key FILE` makes two song
+folders that differ in the chart alone, and DIR.zip to send; which is which is in FILE, which stays with you.
+
 ## Golden charts (`golden.py`)
 
 songcharter's own charts of the reference set, built before and after a change, so that a change which moves a chart
