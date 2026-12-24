@@ -77,6 +77,23 @@ crashed on twice, and the report says so.
 To let a player judge blind, `python tools/pair.py A B --audio SONG --part drums --out DIR --key FILE` makes two song
 folders that differ in the chart alone, and DIR.zip to send; which is which is in FILE, which stays with you.
 
+## The app against the engine's own files (`app_engine_check.py`)
+
+Whether the app's guitar and bass charts are still what the new engine wrote, and what the app's own rules cost against the
+human charts. It puts a comparison's kept engine files where the app keeps the engine's output, charts the songs with
+`songcharter chart` (the engine itself cannot start), and compares: every onset within 5 ms, with its frets and its
+strum, HOPO or tap, or the named rule that changed it. The bars are in the script, fixed before any number.
+
+```sh
+export SONGCHARTER_AUTOCHART=... SONGCHARTER_ALLIN1_PYTHON=...   # the engine's folder (only its files are read), allin1's Python
+python -m eval.app_engine_check run --songs public6 --refs REFS --engine 'F3/charts/own-s{seed}' \
+    --jobs 'F3/work/jobs/own-s{seed}' --old V050 --out DIR
+```
+
+It takes the heavy lock itself, a song at a time. The tables are in `DIR/result.md`, the songs in `DIR/<label>/`; the same
+command goes on after a stop (`touch DIR/STOP` ends it after a song). Exit code 0: everything held; 1: a bar failed or a song is
+missing; 2: it could not run. The 24 songs (`--songs fair24`) are read once: another reading needs `--reading 2` and `--because`.
+
 ## Golden charts (`golden.py`)
 
 songcharter's own charts of the reference set, built before and after a change, so that a change which moves a chart
