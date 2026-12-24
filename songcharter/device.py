@@ -464,15 +464,17 @@ def _allin1() -> dict:
 
 def _models() -> dict | None:
     """The installed copy's model files, each by its size and SHA-256 (runtime.bad_models): {"ok"} or {"ok": False,
-    "error": the names of those missing or damaged}; None when this is not an install."""
+    "error": the names of those missing or damaged}, with "notes" when the install goes without a part (runtime.without);
+    None when this is not an install."""
     if _install() is None:
         return None
-    from .runtime import bad_models
+    from .runtime import bad_models, without
+    home = Path(os.environ["SONGCHARTER_HOME"])
     try:
-        bad = bad_models(Path(os.environ["SONGCHARTER_HOME"]))
+        bad, notes = bad_models(home), without(home)
     except Exception as e:  # noqa: BLE001  the look itself failed: said, never doctor's crash
         return {"ok": False, "error": f"they could not be checked: {_first_line(e)}"}
-    return {"ok": True} if not bad else {"ok": False, "error": ", ".join(bad)}
+    return {**({"ok": True} if not bad else {"ok": False, "error": ", ".join(bad)}), **({"notes": notes} if notes else {})}
 
 
 def components(full: bool = True, models: bool = True) -> dict:
@@ -554,6 +556,7 @@ def findings(r: dict, allin1_python: str | None = None) -> tuple[list[str], list
     if comps.get("models") and not comps["models"].get("ok"):
         problems.append(f"model files are missing or damaged ({comps['models'].get('error')}): close songcharter and "
                         "paste the install line again, which downloads them again")
+    notes += (comps.get("models") or {}).get("notes") or []
     disk = r.get("disk") or {}
     for key, where in (("home_free_mb", f"in WSL ({Path.home()})" if r.get("wsl") else f"in {Path.home()}"),
                        ("windows_c_free_mb", "on C:, where WSL's disk grows")):

@@ -1,13 +1,13 @@
 """The install's second half (M4-03), run by packaging/linux/install.sh in the environment uv made: Node,
 scan-chart, autochart's engine with its models (and, on a GPU lane, onnxruntime-node's CUDA provider), the
-pipeline's models, then runtime.json and doctor.json.
+pipeline's models, the new guitar and bass engine, then runtime.json and doctor.json.
 
     python -m songcharter.runtime setup --home H --app A --lane cpu|cu126|cu132 --lane-reason TEXT
     python -m songcharter.runtime check --home H          # verifies what setup made, downloading nothing
 
   * **The layout.** H ($SONGCHARTER_HOME, ~/.local/share/songcharter) holds runtime/: node/ (Node 24.19.0),
     scan-chart/ (scan.cjs and its node_modules), autochart/ (src/, the engine at its pinned commit; models/; our
-    driver ac_headless.cjs and its node_modules), runtime.json, and state/ (downloads in progress, install.done). The
+    driver ac_headless.cjs and its node_modules; src3/ and models3/, the new engine's), runtime.json, and state/ (downloads in progress, install.done). The
     pipeline's models go to the per-user cache, ~/.cache/songcharter/models (hf/ for the hub's, adtof/), where the
     pipeline looks for them.
   * **Rerunnable.** Each step first checks its result (a version, a stamp, every file's size and SHA-256) and is done
@@ -35,8 +35,14 @@ pipeline's models, then runtime.json and doctor.json.
     libraries out of it, each checked too. They are kept in runtime/cuda-provider and hard-linked into node_modules,
     which `npm ci` empties whenever its lock changes. On the cpu lane they are removed; on cu126 they are installed
     too, though they need CUDA 13 (cu132) to load, so the switch to cu132 after a driver update downloads less.
-  * **allin1's folds** are the one part an install can do without: gone from the hub, they are a warning that says what
+  * **allin1's folds** are a part an install can do without: gone from the hub, they are a warning that says what
     is lost (runtime.json's `warnings`, doctor's notes and install.sh's closing summary), not a failed install.
+  * **The new engine**, Fretformer 3 for guitar and bass, stands beside the one charts are made with: autochart's
+    program at a newer commit (src3/) and its models (models3/, 0.9 GB), pinned by the app's packaging/autochart/
+    engine3-files.sha256 and models3-files.sha256, sharing Node and onnxruntime-node. It is the last step and may fail
+    for any reason: the install then ends well with the older engine, says what is missing (`warnings`, and
+    `fretformer3` in runtime.json: {"ready", "missing"}), and the next run fetches only that. Nothing charts with it
+    yet. $SONGCHARTER_AUTOCHART3_URL is a mirror of its archive, as $SONGCHARTER_AUTOCHART_URL is of the other's.
   * **Exit status** of setup: 0 ok; 1 doctor found problems (doctor.json lists them); 2 a step failed (`songcharter:
     <step> failed: <one line>. Run the same command again to continue.`, or Gone's words, also written to
     $SONGCHARTER_FAILURE when install.sh sets it); 3 a bug, with its traceback and that line. check: 0, or 2 with each
@@ -89,6 +95,19 @@ SCAN_FILES = ("scan.cjs", "package.json", "package-lock.json")            # from
 MODELS_COMPONENT = "fretformer-2-onnx"   # in the engine's catalog.json: Fretformer 2, as fetch_models.sh fetches it
 MODELS_URLS = (   # folders: each file's path in the catalog follows
     "https://huggingface.co/Dvaro/autochart-models/resolve/8a88855d745f0b508f68ac606d7cbdac2878c87d",)
+# The new engine, Fretformer 3 (step_engine3), beside the one above in the same folder: its program in src3/, its models
+# in models3/; Node and onnxruntime-node are shared. Both lists are packaging/autochart/make_engine_list.py's.
+AUTOCHART3_COMMIT = "ced7d2aa2e259afe7066792d9693fb4859a5e28e"
+AUTOCHART3_URLS = (f"https://github.com/dvar0/autochart/archive/{AUTOCHART3_COMMIT}.zip",)
+ENGINE3_LIST = "packaging/autochart/engine3-files.sha256"    # every file of src3/
+MODELS3_LIST = "packaging/autochart/models3-files.sha256"    # every file of models3/, the licence texts too
+_AUDIO3 = ("https://huggingface.co/Dvaro/autochart-audio/resolve/281029d5adc4edb099aadabb151fe74e37e998d9",)
+_PARTS3 = ("https://huggingface.co/Dvaro/fretformer-3/resolve/3776d0f0152b0dcf79ff202dde3dca71a49461d9",)
+MODELS3_URLS = {   # models3/'s folders -> theirs: each file's path in the list follows
+    "melsplit-1": _AUDIO3, "mel-80-1": _AUDIO3, "md-beat-1": _AUDIO3, "f3-guitar-1": _PARTS3, "f3-bass-1": _PARTS3}
+ENGINE3_NAMES = {   # what a person reads for src3/ and each folder of models3/
+    "src3": "program", "melsplit-1": "model that separates the instruments", "mel-80-1": "listening model",
+    "md-beat-1": "beat model", "f3-guitar-1": "guitar model", "f3-bass-1": "bass model", "licenses": "licence texts"}
 ORT_BIN = "node_modules/onnxruntime-node/bin/napi-v6/linux/x64"   # in runtime/autochart
 # the CUDA provider's NuGet package, as onnxruntime-node's script/install-metadata.js names it (tests/test_runtime.py
 # compares the two: another onnxruntime-node needs another package, size and hashes here)
@@ -108,6 +127,7 @@ PROVIDER = {"libonnxruntime_providers_cuda.so":     # each library's SHA-256 and
 # the package's third library, which nothing uses: never taken out; one its installer left (0.5.1 and older) goes on
 # the cpu lane
 PROVIDER_OTHER = ("libonnxruntime_providers_tensorrt.so",)
+MB, GB = 10 ** 6, 10 ** 9
 STAMP = ".songcharter-npm"   # in a folder npm ci filled: its lock's SHA-256 and Node's version
 NPM_CI = ("ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund")   # no audit or funding request either
 PROGRESS_BYTES = 50 * 10 ** 6   # fetch prints a line every 50 MB
@@ -115,8 +135,8 @@ TIMEOUT_S = 60.0                # fetch's socket timeout
 ATTEMPTS = 4                    # fetch's tries in a row that bring nothing new, each resuming the last
 KEPT_BYTES = 10 ** 5            # a try that adds this much to the .part is not counted: the line drops, but it works
 RETRY_PAUSE_S = 2.0             # the pause before retry n is n times this
+KEEP_FREE = GB                  # what the new engine's download leaves free on the disk
 HUB_CHUNK = 1 << 16             # the hub's client writes this much at a time (hub_settings)
-MB = 10 ** 6
 # the answers that say the file is gone, or closed to us, for good: 451 is a legal takedown's (GitHub's for one)
 GONE_CODES = (401, 403, 404, 410, 451)
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
@@ -130,6 +150,10 @@ class StepFailed(ToolError):
 
 class Refused(StepFailed):
     """An address that answered with one of GONE_CODES."""
+
+
+class DiskFull(StepFailed):
+    """Too little free disk for a download that the install can do without."""
 
 
 class Gone(StepFailed):
@@ -434,6 +458,7 @@ class Setup:
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run
     done: dict = field(default_factory=dict)  # step name -> when it was done or verified
     warnings: list = field(default_factory=list)   # what this install goes without (runtime.json's, doctor's notes)
+    fretformer3: dict | None = None           # step_engine3's: {"ready", "missing"} (runtime.json's)
 
     @property
     def runtime(self) -> Path:
@@ -558,37 +583,43 @@ def step_scan_chart(s: Setup) -> None:
     _copy_files(s, package, folder, SCAN_FILES)
 
 
+def get_engine(s: Setup, src: Path, listing: dict[str, tuple[str, int]], commit: str, urls: Sequence[str],
+               what: str) -> None:
+    """autochart's archive of `commit`, from `urls`, unpacked as the folder `src`, every file checked against `listing`
+    (read_list): through <src>.part, so the folder there stays until the new one is whole."""
+    problems = check_tree(src, listing) if src.is_dir() else [f"no {src.name}/"]
+    if not problems:
+        return
+    s.need(f"{what} ({problems[0]})")
+    part = src.with_name(src.name + ".part")
+
+    def unpacked(archive: Path) -> str | None:   # into <src>.part; what is wrong with it
+        _rmtree(part)
+        try:
+            extract_zip(archive, part)
+        except (zipfile.BadZipFile, EOFError, zlib.error) as e:
+            return f"it is not a whole zip: {e}"
+        except StepFailed as e:   # another archive altogether, or an unsafe path
+            return str(e)
+        differs = check_tree(part, listing)
+        return f"it differs from songcharter's list of its files: {len(differs)} files, {'; '.join(differs[:3])}" if differs else None
+
+    try:
+        archive = fetch(urls, s.downloads / f"autochart-{commit}.zip", None, check=unpacked, say=s.say)
+    except (StepFailed, OSError):
+        _rmtree(part)
+        raise
+    archive.unlink()
+    _rmtree(src)
+    os.replace(part, src)
+
+
 def step_autochart(s: Setup) -> None:
     """autochart's engine at the pinned commit in runtime/autochart/src (every file checked against the list), our
     driver and its package files, npm ci, and the CUDA provider on a GPU lane (removed on the cpu lane)."""
-    listing = read_list(s.app / ENGINE_LIST)
-    src = s.autochart / "src"
-    problems = check_tree(src, listing) if src.is_dir() else ["no src/"]
-    if problems:
-        s.need(f"autochart's engine ({problems[0]})")
-        part = s.autochart / "src.part"
-
-        def unpacked(archive: Path) -> str | None:   # into src.part; what is wrong with it
-            _rmtree(part)
-            try:
-                extract_zip(archive, part)
-            except (zipfile.BadZipFile, EOFError, zlib.error) as e:
-                return f"it is not a whole zip: {e}"
-            except StepFailed as e:   # another archive altogether, or an unsafe path
-                return str(e)
-            differs = check_tree(part, listing)
-            return f"it differs from {ENGINE_LIST}: {len(differs)} files, {'; '.join(differs[:3])}" if differs else None
-
-        mirror = os.environ.get("SONGCHARTER_AUTOCHART_URL")
-        try:
-            archive = fetch(mirror or AUTOCHART_URLS, s.downloads / f"autochart-{AUTOCHART_COMMIT}.zip", None,
-                            check=unpacked, say=s.say)
-        except StepFailed:
-            _rmtree(part)
-            raise
-        archive.unlink()
-        _rmtree(src)
-        os.replace(part, src)
+    mirror = os.environ.get("SONGCHARTER_AUTOCHART_URL")
+    get_engine(s, s.autochart / "src", read_list(s.app / ENGINE_LIST), AUTOCHART_COMMIT,
+               (mirror,) if mirror else AUTOCHART_URLS, "autochart's engine")
     package = s.app / "eval" / "tools" / "autochart"
     if not s.download:
         _copy_files(s, package, s.autochart, DRIVER_FILES)
@@ -704,6 +735,91 @@ def step_models(s: Setup) -> None:
             continue
         s.need(f"autochart's model {f['path']}")
         fetch([f"{url}/{f['path']}" for url in MODELS_URLS], dest, f["sha256"], f["size"], say=s.say)
+
+
+def engine3_lists(s: Setup) -> tuple[dict[str, tuple[str, int]], dict[str, tuple[str, int]]]:
+    """The new engine's files, as read_list gives them: src3/'s and models3/'s."""
+    return read_list(s.app / ENGINE3_LIST), read_list(s.app / MODELS3_LIST)
+
+
+def engine3_missing(s: Setup) -> list[str]:
+    """What of the new engine is not in runtime/autochart as pinned: "src3 (<the first difference>)" and each file of
+    models3/. It downloads nothing."""
+    src, (program, models) = s.autochart / "src3", engine3_lists(s)
+    differs = check_tree(src, program) if src.is_dir() else ["it is not here"]
+    return ([f"src3 ({differs[0]})"] if differs else []) + [
+        f"models3/{rel}" for rel, (sha, size) in models.items()
+        if not file_ok(s.autochart / "models3" / rel, sha, size)]
+
+
+def engine3_names(missing: Sequence[str], files: bool = False) -> list[str]:
+    """engine3_missing's entries by the names a person reads, each part once; with `files` (doctor's) also which files,
+    or how many when they are more than two."""
+    parts: dict[str, list[str]] = {}
+    for entry in missing:
+        rel = entry.removeprefix("models3/")
+        part, _, file = ("src3", "", "") if rel == entry else rel.partition("/")
+        parts.setdefault(part, []).extend([file] if file else [])
+    return [ENGINE3_NAMES[part] + (f" ({', '.join(held) if len(held) <= 2 else f'{len(held)} files'})"
+                                   if files and held else "") for part, held in parts.items()]
+
+
+def _get_engine3(s: Setup) -> None:
+    mirror = os.environ.get("SONGCHARTER_AUTOCHART3_URL")
+    program, pins = engine3_lists(s)
+    get_engine(s, s.autochart / "src3", program, AUTOCHART3_COMMIT, (mirror,) if mirror else AUTOCHART3_URLS,
+               "the new engine's program")
+    models = s.autochart / "models3"
+    wanted = {rel: pin for rel, pin in pins.items() if not file_ok(models / rel, *pin)}
+    if wanted:
+        s.need(f"the new engine's {next(iter(wanted))}")
+        # install.sh has checked the disk, but a download that fills it would take runtime.json and the charts with it
+        size, free = sum(size for _, size in wanted.values()), shutil.disk_usage(s.autochart).free
+        if free < size + KEEP_FREE:
+            raise DiskFull(f"the new engine needs {size / GB:.1f} GB and {KEEP_FREE / GB:.0f} GB to spare, and "
+                           f"{free / GB:.1f} GB are free")
+    for rel, (sha, size) in wanted.items():
+        folder, _, name = rel.partition("/")
+        if folder != "licenses":
+            fetch([f"{url}/{rel}" for url in MODELS3_URLS[folder]], models / rel, sha, size, say=s.say)
+            continue
+        (models / folder).mkdir(parents=True, exist_ok=True)   # the engine brings them: they stay beside the models
+        shutil.copyfile(s.autochart / "src3" / "engine" / folder / name, models / rel)
+
+
+def step_engine3(s: Setup) -> None:
+    """The new engine, Fretformer 3, for guitar and bass: its program (runtime/autochart/src3, every file checked) and
+    its models with their licence texts (runtime/autochart/models3, each by its size and SHA-256). It runs last and may
+    fail: whatever keeps it from being whole (a file that is gone, a line that is lost, a full disk), the install goes
+    on with the engine it has. What is missing is then said in s.warnings (runtime.json, doctor's notes, install.sh's
+    summary) and listed in runtime.json's `fretformer3`, and the next run fetches only that. `check` fails it as any
+    other step."""
+    if not s.download:
+        _get_engine3(s)
+        return
+    missing, why = [], None
+    try:
+        _get_engine3(s)
+    except (StepFailed, OSError) as e:
+        s.say(f"the new engine: {e}")
+        missing, why = engine3_missing(s), e
+    s.fretformer3 = {"ready": not missing, "missing": missing}
+    if missing:
+        s.warnings.append(engine3_lost(missing, why))
+        s.say(f"warning: {s.warnings[-1]}")
+
+
+def engine3_lost(missing: Sequence[str], why: BaseException) -> str:
+    """What a person reads when the install goes on without the whole new engine."""
+    if isinstance(why, Gone):
+        so = ("because its publisher removed or changed a file. There is nothing you need to do: a newer version of "
+              "songcharter may bring it back")
+    elif isinstance(why, DiskFull):
+        so = "because the disk is nearly full. Free some space, then paste the install line again: it fetches only these"
+    else:
+        so = "because the download did not finish. Paste the install line again: it fetches only these"
+    return (f"the new guitar and bass engine (Fretformer 3) is not whole on this PC. Your songs are charted as before, "
+            f"with the engine songcharter has used so far. Missing: the {', the '.join(engine3_names(missing))}, {so}.")
 
 
 def hf_home() -> Path:
@@ -898,7 +1014,8 @@ def bad_models(home: Path) -> list[str]:
     """The installed copy's model files that are missing or damaged (size and SHA-256), by the names a person reads;
     doctor's look (device.components). It downloads nothing. A fold of allin1 the install went without (get_folds) is
     not counted: fold 0 when runtime.json's warnings say so, the others, which only a model asked for by name needs,
-    whenever they are missing; a damaged one is."""
+    whenever they are missing; a damaged one is. Nor is what runtime.json's `fretformer3` lists as missing (`without`
+    says it)."""
     from huggingface_hub import try_to_load_from_cache
 
     from . import separate
@@ -911,6 +1028,9 @@ def bad_models(home: Path) -> list[str]:
                 if not file_ok(s.autochart / "models" / f["path"], f["sha256"], f["size"])]
     except (OSError, ValueError, KeyError, StepFailed):
         pass   # no engine: autochart's own problem says so
+    if isinstance(engine3 := runtime.get("fretformer3"), dict):   # an older version's install has none
+        bad = [x for x in engine3_missing(s) if x not in (engine3.get("missing") or [])]
+        out += [f"the new engine's {name}" for name in engine3_names(bad, files=True)]
     revisions = {separate.MODELS[SEPARATION].repo: separate.MODELS[SEPARATION].revision,
                  sections.ALLIN1_REPO: sections.ALLIN1_REVISION}
     auto = (sections.ALLIN1_REPO, sections.ALLIN1_FOLDS[sections.AUTO_MODEL][0])
@@ -928,9 +1048,15 @@ def bad_models(home: Path) -> list[str]:
     return out
 
 
+def without(home: Path) -> list[str]:
+    """What the install in `home` goes without, in runtime.json's words: doctor's notes."""
+    return list(json.loads(runtime_file(home).read_text(encoding="utf-8")).get("warnings") or [])
+
+
 STEPS: list[tuple[str, Callable[[Setup], None]]] = [
     ("node", step_node), ("scan-chart", step_scan_chart), ("autochart", step_autochart),
-    ("autochart's models", step_models), ("the pipeline's models", step_pipeline_models)]
+    ("autochart's models", step_models), ("the pipeline's models", step_pipeline_models),
+    ("the new engine", step_engine3)]   # last: it may fail, and the rest is whole by then
 
 
 # ------------------------------------------------------------------------------------------------ runtime.json
@@ -950,7 +1076,7 @@ def runtime_record(s: Setup) -> dict:
             "allin1_python": str(allin1) if allin1.exists() else None, "node": str(s.node),
             "scan_chart": str(s.runtime / "scan-chart" / "scan.cjs"), "autochart": str(s.autochart),
             "ffmpeg": imageio_ffmpeg.get_ffmpeg_exe(), "hf_home": str(hf_home()), "models_complete": True,
-            "steps": dict(s.done), "warnings": list(s.warnings)}
+            "fretformer3": s.fretformer3, "steps": dict(s.done), "warnings": list(s.warnings)}
 
 
 def set_allin1(home: Path, keep: bool) -> bool:
@@ -1041,7 +1167,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m songcharter.runtime",
                                      description="The install's second half (install.sh runs it).")
     sub = parser.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("setup", help="Node, scan-chart, autochart and its models, the pipeline's models, runtime.json")
+    p = sub.add_parser("setup", help="Node, scan-chart, autochart and its models, the pipeline's models, the new "
+                                     "engine, runtime.json")
     p.add_argument("--home", type=Path, required=True)
     p.add_argument("--app", type=Path, required=True)
     p.add_argument("--lane", required=True)
