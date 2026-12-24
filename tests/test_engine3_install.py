@@ -176,16 +176,14 @@ def changed(pc):
 
 
 def line_lost(pc):   # half of this file comes, then nothing more, of it or of any file after it
-    data, stop = pc.server.files[f"/m3/{ONE}"], False
+    cuts = [len(pc.server.files[f"/m3/{ONE}"]) // 2]
 
     class Lost(dict):
-        def get(self, path, default=None):
-            nonlocal stop
-            stop = stop or path == f"/m3/{ONE}"
-            return (0 if (pc.engine / "models3" / f"{ONE}.part").exists() else len(data) // 2) if stop else default
-
-        def pop(self, path, default=None):   # Server's `drop`: `or` it goes on to `every`
-            return default
+        def get(self, path, default=None):   # the bytes after which Server closes this answer
+            if path != f"/m3/{ONE}" and cuts[0]:
+                return default
+            cut, cuts[0] = cuts[0], 0
+            return cut
     pc.server.every = Lost()
 
 
