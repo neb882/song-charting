@@ -36,7 +36,14 @@ SONG_AUDIO_NAMES = ("song", "guitar", "bass", "rhythm", "keys", "vocals", "vocal
                     "drums_2", "drums_3", "drums_4", "crowd", "preview")
 SONG_AUDIO_EXTENSIONS = (".ogg", ".mp3", ".wav", ".opus")
 NOT_MUSIC = ("preview", "crowd")
+HEAD_S = 10.0                 # how much of a song file is decoded to see that it can be read (head_seconds)
 BITEXACT = ("-fflags", "+bitexact", "-flags:a", "+bitexact")   # a fixed Ogg serial, no version in the header
+
+
+class SongError(InputError):
+    """The song file itself: it cannot be read, or it is too short or silent. chart --events calls it "song" (`kind`,
+    cli._error_kind), which says nothing against the machine: the page's list goes on past any number of them."""
+    kind = "song"
 
 
 def ffmpeg_exe() -> str:
@@ -66,11 +73,45 @@ def decode(path, sample_rate: int = SAMPLE_RATE, channels: int = 2) -> np.ndarra
     try:
         raw = subprocess.run(cmd, check=True, capture_output=True).stdout
     except subprocess.CalledProcessError as e:
+        if e.returncode < 0:   # killed: the machine's doing, not the file's
+            raise ToolError(f"ffmpeg was stopped (signal {-e.returncode}) while it read {path}") from e
         raise InputError(f"ffmpeg could not read {path}: {ffmpeg_error(e)}") from e
     y = np.frombuffer(raw, dtype="<f4")
     if y.size == 0:
         raise InputError(f"no audio decoded from {path}")
     return y.reshape(-1, channels).T.copy()
+
+
+def unreadable(name: str) -> str:
+    """What a person reads about a song file that does not decode (at the upload, and from its chart)."""
+    return f"songcharter cannot read {name}: it may be damaged or copy-protected. Try another copy of it."
+
+
+def decode_song(path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
+    """`decode` of the user's file: one that ffmpeg cannot read is a SongError. A disk that fails under it is not the
+    song's doing: that stays decode's own InputError."""
+    try:
+        return decode(path, sample_rate)
+    except InputError as e:
+        if "Input/output error" in str(e):
+            raise
+        raise SongError(f"{unreadable(Path(path).name)}\n{e}") from e
+
+
+def head_seconds(path, seconds: float = HEAD_S, timeout: float = 30.0) -> float | None:
+    """How many of the file's first `seconds` s ffmpeg decodes, 0.0 when it cannot read it, or None when that could not
+    be told (no ffmpeg, no answer within `timeout` s). A header that reads well says nothing: a copy-protected or cut
+    file has one. Not -xerror, nor the exit code alone: a few damaged frames play, and some files of noise exit 0."""
+    rate = 8000
+    try:
+        done = subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin", "-i", str(path), "-t",
+                               f"{seconds:g}", "-map", "0:a:0", "-ac", "1", "-ar", str(rate), "-f", "s16le", "pipe:1"],
+                              capture_output=True, timeout=timeout)
+    except (ToolError, OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode < 0:   # stopped from outside: nothing about the file
+        return None
+    return len(done.stdout) / 2 / rate if done.returncode == 0 else 0.0
 
 
 def pad_front(audio: np.ndarray, samples: int) -> np.ndarray:

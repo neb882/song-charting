@@ -9,6 +9,7 @@ Nearly every test charts the same 64-s song, whose sections and solos need the l
 encoding the same stems and decoding the same files again. So the codec's results are kept (`kept_codec`): the same
 samples give the same .ogg (BITEXACT), and the same file the same samples. The end-to-end chart (`charted`, which the
 gate's and the split audio's tests read) and the second song's test (`real_codec`) run the codec for real."""
+import errno
 import gc
 import hashlib
 import json
@@ -1419,8 +1420,8 @@ def test_a_guitar_take_that_fails_on_cuda_says_what_to_do(charted, tmp_path, mon
     message = f"The guitar's GPU run failed in take 2 of 4; the takes that finished are kept. {advice}\n\n" \
               f"autochart seed 101 failed (exit 1):\n{OOM}"
     assert (code, ran, takes) == (2, [DEFAULT_SEED, 101], [(1, 4), (2, 4)])
-    assert last == {"event": "error", "kind": "tool", "message": message}
-    assert report["error"] == f"ToolError: {message}" and report["fallbacks"] == []
+    assert last == {"event": "error", "kind": "gpu", "message": message}   # Device CPU is still to try
+    assert report["error"] == f"GpuError: {message}" and report["fallbacks"] == []
     assert report["options"]["cpu_retry"] is False   # the flag reaches Options
     code, last, report, ran, takes = chart_it(a, None, "--takes", "1")
     assert (code, ran, last["event"], last["ok"]) == (0, [], "result", True)
@@ -1542,7 +1543,7 @@ def test_a_guitar_take_that_fails_on_cuda_is_run_again_on_the_cpu(charted, tmp_p
     b = warm_work(result, tmp_path, "b")
     code, last, report, ran, takes = chart_it(b, (202, 303), how={"cuda": 1})
     assert (code, driver["run"].on[2:]) == (2, [(202, "cuda"), (202, "cpu"), (303, "cuda")])
-    assert last == {"event": "error", "kind": "tool", "message": (
+    assert last == {"event": "error", "kind": "gpu", "message": (
         "The guitar's GPU run failed in take 4 of 4 (one take was already run again on the CPU); the takes that "
         "finished are kept. Close programs that use the GPU (games, Clone Hero, video) and chart it again, or set "
         "Guitar takes to 1 (it uses the first take if that one finished). If it fails again, set Device to CPU.\n\n"
@@ -2048,12 +2049,87 @@ def test_a_song_too_short_or_silent_is_refused_before_the_separation(tmp_path, o
         assert str(e.value).startswith(words), str(e.value)
         assert [c[0] for c in engines.calls] == [] and not (tmp_path / "Song").exists()
         report = json.loads((default_work(own_cache, tmp_path / name) / "pipeline.json").read_text(encoding="utf-8"))
-        assert [s["stage"] for s in report["stages"]] == ["decode"] and report["error"] == f"InputError: {e.value}"
+        assert [s["stage"] for s in report["stages"]] == ["decode"] and report["error"] == f"SongError: {e.value}"
     monkeypatch.setattr(P, "Engines", standins())
     assert main(["chart", str(tmp_path / "short.wav"), "--out", str(tmp_path / "Cli")]) == 2
     err = capsys.readouterr().err
     assert "songcharter: error: short.wav is 4.00 s long" in err and "Traceback" not in err
     assert P.Engines.calls == [] and not (tmp_path / "Cli").exists()
+
+
+def test_the_song_files_own_errors_have_a_kind_of_their_own(tmp_path, own_cache, monkeypatch, capsys, real_codec):
+    """An unreadable, a short and a silent file: "song" on the event, which the page's list does not hold against the
+    machine. A disk that fails under the decode, one that cannot take it and an ffmpeg that is killed stay "input" and
+    "tool"."""
+    A.write_wav(np.full((2, 4 * SR), 0.3, np.float32), tmp_path / "short.wav")
+    A.write_wav(np.zeros((2, 12 * SR), np.float32), tmp_path / "silent.wav")
+    A.write_wav(np.full((2, 12 * SR), 0.3, np.float32), tmp_path / "good.wav")
+    (tmp_path / "broken.mp3").write_bytes(b"zog blim" * 400)
+    monkeypatch.setattr(P, "Engines", standins())
+
+    def last(name):
+        assert main(["chart", str(tmp_path / name), "--out", str(tmp_path / "Out"), "--events"]) == 2
+        e = events_in(capsys.readouterr().err)[-1]
+        assert e["event"] == "error"
+        return e["kind"], e["message"].split("\n")
+
+    kind, lines = last("broken.mp3")
+    assert (kind, lines[0]) == ("song", "songcharter cannot read broken.mp3: it may be damaged or copy-protected. "
+                                        "Try another copy of it.")
+    assert lines[1].startswith("ffmpeg could not read ") and "tmp" not in lines[0]
+    assert last("short.wav") == ("song", ["short.wav is 4.00 s long: songcharter charts songs of 10 s or more"])
+    assert last("silent.wav")[0] == "song"
+    real = A.subprocess.run
+
+    def fails(code, stderr):
+        def run(cmd, **k):
+            if "-map" in cmd:
+                raise subprocess.CalledProcessError(code, cmd, b"", stderr)
+            return real(cmd, **k)
+        monkeypatch.setattr(A.subprocess, "run", run)
+
+    fails(1, b"good.wav: Input/output error")
+    assert last("good.wav")[0] == "input"
+    fails(-9, b"")
+    kind, lines = last("good.wav")
+    assert kind == "tool" and lines[0].startswith("ffmpeg was stopped (signal 9)")
+    monkeypatch.setattr(A.subprocess, "run", real)
+
+    def full(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(A, "write_wav", full)
+    assert last("good.wav")[0] == "input"
+
+
+def test_the_head_of_a_song_file_tells_whether_it_can_be_read(tmp_path, monkeypatch):
+    """head_seconds: the seconds that decode of the first 10; 0.0 for a file that does not, whatever its header says;
+    None without an ffmpeg to ask. A few damaged frames are no reason to refuse a song."""
+    rng = np.random.default_rng(1)
+    A.write_wav(rng.uniform(-0.3, 0.3, (2, 20 * SR)).astype(np.float32), tmp_path / "a.wav")
+    for name, codec in (("a.mp3", "libmp3lame"), ("a.m4a", "aac")):
+        subprocess.run([A.ffmpeg_exe(), "-loglevel", "error", "-i", str(tmp_path / "a.wav"), "-c:a", codec,
+                        str(tmp_path / name)], check=True)
+    A.write_wav(np.zeros((2, SR // 2), np.float32), tmp_path / "half.wav")
+    data = bytearray((tmp_path / "a.mp3").read_bytes())
+    for at in rng.integers(4000, len(data) // 3, 6):
+        data[at:at + 20] = rng.bytes(20)
+    (tmp_path / "scratched.mp3").write_bytes(data)
+    # as a protected file: the header reads (its length is there), the sound does not decode
+    data = bytearray((tmp_path / "a.m4a").read_bytes())
+    at, size = data.find(b"mdat") + 4, int.from_bytes(data[data.find(b"mdat") - 4:data.find(b"mdat")], "big") - 8
+    data[at:at + size] = rng.bytes(size)
+    (tmp_path / "protected.m4a").write_bytes(data)
+    (tmp_path / "text.mp3").write_bytes(b"zog blim" * 400)
+    (tmp_path / "empty.wav").write_bytes(b"")
+    got = {n: A.head_seconds(tmp_path / n) for n in ("a.wav", "a.mp3", "a.m4a", "scratched.mp3", "half.wav",
+                                                     "protected.m4a", "text.mp3", "empty.wav")}
+    assert all(9.5 < got[n] <= 10.0 for n in ("a.wav", "a.mp3", "a.m4a")) and got["scratched.mp3"] > 9
+    assert got["half.wav"] == 0.5 and got["protected.m4a"] == got["text.mp3"] == got["empty.wav"] == 0.0
+    from songcharter.ui.estimate import duration
+    assert duration(tmp_path / "protected.m4a") == pytest.approx(20, abs=0.2)   # the header alone would pass it
+    monkeypatch.setattr(A, "ffmpeg_exe", lambda: str(tmp_path / "no-such-ffmpeg"))
+    assert A.head_seconds(tmp_path / "text.mp3") is None
 
 
 def test_options_and_seeds():
