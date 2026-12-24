@@ -401,7 +401,7 @@ def test_the_default_engine_leaves_no_word_of_there_being_two(charted):
         result.config.read_text())["parts"] for k in p)}
     for path in (result.config, result.work / "pipeline.json", result.folder / "report.json"):
         assert "fretformer3" not in path.read_text(encoding="utf-8"), path.name
-    assert "f3" not in [p.name for p in result.work.iterdir()] and "autochart's scratch folder" in summary(result)
+    assert "f3" not in [p.name for p in result.work.iterdir()] and "autochart's scratch folder" in P.summary(result)
 
 
 def test_the_kept_codec_gives_what_the_real_one_gives(charted, codec, tmp_path):
