@@ -368,8 +368,8 @@ def test_the_drums_alone_keep_the_engine_and_do_not_name_it(tmp_path):
     assert (form["values"]["engine"], form["words"]) == (R.NEW, "Drums only")
 
 
-def test_the_choices_of_0_5_1_are_read_as_they_are(tmp_path):
-    """choices.json as 0.5.1 wrote it: everything in it as it was, and the first engine (break: an error, or Best
+def test_the_choices_from_before_two_engines_are_read_as_they_are(tmp_path):
+    """choices.json from before there were two engines: everything in it as it was, and the first engine (break: an error, or Best
     lost)."""
     path = tmp_path / "state" / "choices.json"
     path.parent.mkdir()

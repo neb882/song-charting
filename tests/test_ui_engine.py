@@ -335,9 +335,9 @@ def test_a_folder_changed_by_hand_is_said_for_either_engine(two, monkeypatch):
 
 
 def test_the_state_folder_of_0_5_1_is_read_as_it_is(two, monkeypatch):
-    """A home that 0.5.1 left: its queue with a song still to chart on 4 takes, its remembered choices, a rating and a
-    marked spot: all there, the song charted by the engine and with the takes it was sent with, and its chart again by
-    either (breaks: a waiting song given to the new engine, or its 4 takes lost)."""
+    """A home that 0.5.1 left, with a song still to chart on 4 takes and a rating, and the choices that the builds since
+    kept: all there, the song charted by the engine and with the takes it was sent with, and its chart again by either
+    (breaks: a waiting song given to the new engine, or its 4 takes lost)."""
     state = two.home / "state"
     state.mkdir(exist_ok=True)
     entry = {"id": "0123456789ab", "run": 1, "upload": {"id": A, "name": "First Song.wav", "seconds": 245.0},
@@ -355,6 +355,7 @@ def test_the_state_folder_of_0_5_1_is_read_as_it_is(two, monkeypatch):
     assert app.last()["values"] == {"instruments": ["guitar", "bass"], "levels": ["expert"], "one_audio": False,
                                     "stems": False, "engine": remembered.FIRST_ENGINE,
                                     "how": "best" if remembered.FIRST_ENGINE == OLD else "quick"}
+    assert next(c for c in app.library()["charts"] if c["id"] == V1)["rating"] == 4
     [shown] = app.queue.snapshot()["entries"]
     assert (shown["state"], shown["version"], shown["other"], shown["engine"]) == ("waiting", 1, None, None)
     app.queue.carry_on()
