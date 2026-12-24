@@ -427,28 +427,32 @@ ANSWER = {"seconds": 30.0, "bpm": 120.0, "times": {
 
 
 def charted_clip(path: Path, late=0.0, bpm=120, then=None, drop=None, double=None, guitar=23,
-                 kick=0, snare=1) -> tuple[Path, Path]:
+                 kick=0, snare=1, engine=None) -> tuple[Path, Path]:
     """A song folder whose chart is ANSWER's music behind a lead-in of 4 s, or is not quite; and ANSWER in a file.
-    The notes keep their seconds at any tempo: bpm, and from 16 s on `then`."""
+    The notes keep their seconds at any tempo: bpm, and from 16 s on `then`. `engine`: the guitar's, as report.json
+    names it."""
     def tick(s):
         return round((min(s, 16) * bpm + max(s - 16, 0) * (then or bpm)) / 60 * 192)
     folder = song_folder(path / "Clip")
     report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
     report["lead_in"] = {"pad_seconds": 4.0}
     report["tracks"]["guitar"]["expert"]["onsets"] = guitar
+    if engine:
+        report["pipeline"] = {"engines": {"guitar": {"name": engine}}}
     (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
-    events: dict[str, list] = {"ExpertDrums": [], "ExpertDoubleBass": []}
+    events: dict[str, list] = {"ExpertDrums": [], "ExpertDoubleBass": [], "ExpertSingle": []}
     times = {**ANSWER["times"], **({} if drop is None else {drop: ANSWER["times"][drop][::2]}),
              **({} if double is None else {double: [t + d for t in ANSWER["times"][double] for d in (0, 0.125)]})}
     for name, section, notes in (("drums", "ExpertDrums", (2, 66)), ("kick", "ExpertDrums", (kick,)),
-                                 ("snare", "ExpertDrums", (snare,)), ("bass", "ExpertDoubleBass", (3,))):
+                                 ("snare", "ExpertDrums", (snare,)), ("bass", "ExpertDoubleBass", (3,)),
+                                 ("guitar", "ExpertSingle", (0, 1))):
         events[section] += [(tick(t + 4.0 + late), f"N {n} 0") for t in times[name] for n in notes]
     if drop == "drums":                         # and no kick or snare is left to hold their places
         events["ExpertDrums"] = [e for e in events["ExpertDrums"] if e[1] in ("N 2 0", "N 66 0")]
     body = "".join("[%s]\n{\n%s}\n" % (name, "".join(f"  {t} = {e}\n" for t, e in sorted(ev)))
                    for name, ev in events.items())
     (folder / "notes.chart").write_text("[Song]\n{\n  Resolution = 192\n}\n[SyncTrack]\n{\n  0 = TS 4\n  0 = B "
-                                        f"{bpm * 1000}\n" + (f"  {tick(16)} = B {then * 1000}\n" if then else "")
+                                        f"{int(bpm * 1000)}\n" + (f"  {tick(16)} = B {then * 1000}\n" if then else "")
                                         + f"}}\n{body}", encoding="utf-8")
     (path / "clip.wav.json").write_text(json.dumps(ANSWER), encoding="utf-8")
     return folder, path / "clip.wav.json"
@@ -487,6 +491,44 @@ def test_a_chart_that_is_not_the_clip_fails_though_its_gate_passed(tmp_path, nam
     assert code == 1 and len(got) == len(failures), out
     assert all(line.startswith(f"  {want}") for line, want in zip(got, failures)), out
     assert check_gate(folder)[0] == 0                  # without the answer nothing sees it
+
+
+def test_a_chart_of_the_new_engine_is_held_to_the_clips_chords_and_beats(tmp_path):
+    """Its guitar has every chord, and its tempo reads a little off from beat to beat while the lines stay in place: the
+    real clip's was 119.25, 117, 121 ... with every line within 20 ms."""
+    folder, answer = charted_clip(tmp_path, guitar=104, engine="fretformer3")
+    chart = folder / "notes.chart"
+    text = chart.read_text(encoding="utf-8")
+    chart.write_text(text.replace("  0 = B 120000\n", "  0 = B 120000\n  1920 = B 117000\n  2112 = B 123150\n"
+                                                      "  2304 = B 120000\n"), encoding="utf-8")
+    code, out = check_gate(folder, answer)
+    assert code == 0 and "; guitar by fretformer3; against the clip: 120.00 BPM, beat lines at most 12.8 ms off" in out, out
+    assert out.rstrip().endswith("guitar F1 1.000, +0.0 ms"), out
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    (folder / "report.json").write_text(json.dumps({**report, "pipeline": {}}), encoding="utf-8")
+    code, out = check_gate(folder, answer)          # today's engine is held to its one tempo and its 23 onsets as before
+    assert code == 1 and "the tempo is 120.00, 117.00, 123.15, 120.00 BPM, not 120" in out, out
+    assert "guitar: 104 onsets, not 23" in out, out
+
+
+NOT_THE_CLIP_EITHER = {
+    "HalfTheGuitar": (dict(drop="guitar"), ["guitar: F1 0.667 against the clip, under 0.95 (52 of 104 in place, 52 "]),
+    "TwiceTheTempo": (dict(bpm=240), ["the tempo is 240.00 BPM in the middle, not 120", "a beat line is 250.0 ms"]),
+    "HalfTheTempo": (dict(bpm=60), ["the tempo is 60.00 BPM in the middle, not 120"]),
+    "LinesThatDrift": (dict(bpm=120.25), ["a beat line is"]),
+    "AnotherTempoFromTheMiddleOn": (dict(then=100), ["the tempo is 100.00 BPM in the middle", "a beat line is"]),
+    "LateGuitarToo": (dict(late=0.0313), [f"{x}: 31.2 ms late" for x in ("drums", "kick", "snare", "bass", "guitar")]),
+}
+
+
+@pytest.mark.parametrize("name", list(NOT_THE_CLIP_EITHER))
+def test_a_chart_of_the_new_engine_that_is_not_the_clip_fails(tmp_path, name):
+    how, failures = NOT_THE_CLIP_EITHER[name]
+    folder, answer = charted_clip(tmp_path, guitar=104, engine="fretformer3", **how)
+    code, out = check_gate(folder, answer)
+    got = out.splitlines()[1:]
+    assert code == 1 and len(got) == len(failures), out
+    assert all(line.startswith(f"  {want}") for line, want in zip(got, failures)), out
 
 
 def test_a_clip_of_another_length_has_no_guitar_number(tmp_path):

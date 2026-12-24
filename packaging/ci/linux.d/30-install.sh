@@ -69,7 +69,7 @@ name="sc-install-$$"
 docker run -d --name "$name" -v "$dist:/dist:ro" -v "$PWD/packaging/ci:/ci:ro" -v "$CI_CLIP:/clip.wav:ro" \
   -v "$CI_CLIP.json:/clip.wav.json:ro" \
   ubuntu:26.04 sleep infinity >/dev/null
-trap 'keep /tmp/install-1.log /tmp/install-killed.log /tmp/install-2.log || true   # a step that failed kept none
+trap 'keep /tmp/install-1.log /tmp/install-killed.log /tmp/install-2.log /tmp/clip-3.log || true   # a step that failed kept none
 docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 docker exec -e DEBIAN_FRONTEND=noninteractive "$name" bash -euo pipefail -c \
   'apt-get update -qq && apt-get install -y -qq curl ca-certificates git xz-utils >/dev/null && useradd -m friend'
@@ -247,8 +247,11 @@ if ! ~/.local/bin/songcharter chart --help | grep -- "--engine " >/dev/null; the
 fi
 ~/.local/bin/songcharter chart /clip.wav --out ~/Songs/"Clip new engine" --device cpu --engine fretformer3 >/tmp/clip-3.log 2>&1 ||
   { tail -n 40 /tmp/clip-3.log; exit 1; }
-~/.local/share/songcharter/runtime/env/bin/python /ci/check_gate.py ~/Songs/"Clip new engine" /clip.wav.json'
-keep /tmp/clip-3.log
+~/.local/share/songcharter/runtime/env/bin/python /ci/check_gate.py ~/Songs/"Clip new engine" /clip.wav.json | tee /tmp/clip-3.txt
+grep -q "; guitar by fretformer3;" /tmp/clip-3.txt || { echo "30-install: not a chart of the new engine"; exit 1; }
+grep -E "^(grid|tempo map|guitar|bass|drums|stages): " /tmp/clip-3.log
+cp ~/Songs/"Clip new engine/report.json" /tmp/report-3.json'
+keep /tmp/clip-3.log /tmp/report-3.json
 
 friend "uninstall, keeping the downloads, then the install again" '
 printf "n\n" | ~/.local/bin/songcharter uninstall

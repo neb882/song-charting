@@ -15,6 +15,10 @@ It passes when:
   not 30 ms or more early or late as a whole, and on the 30-s clip exactly 23 guitar onsets. The guitar's number is a
   tripwire, not a mark: the engine hears 23 of the 104 chords, on every machine so far, so another number means that
   something changed. When that was meant, change GUITAR_ONSETS.
+  A chart whose guitar report.json says fretformer3 made is held to the clip itself instead: its guitar as the other
+  parts are (it hears every chord), and its tempo by its beat lines, each within 30 ms of the clip's beat, with the
+  middle tempo the clip's. Its beats come from a finder that looks every 20 ms, so beat by beat the tempo reads 117 to
+  123 where the clip's is 120, while the lines stand at most 19 ms off.
 
 A build the gate fails is written to SONG_FOLDER.failed instead (songcharter.assemble.FAILED_SUFFIX), and SONG_FOLDER
 keeps what an earlier build left there, which may pass. A build that passes deletes the .failed folder
@@ -39,6 +43,7 @@ MIN_F1, TOLERANCE_S, MAX_OFF_MS, MAX_OFF_BPM = 0.95, 0.050, 30.0, 0.5
 # what is held against the clip: its Expert section in notes.chart, and the note numbers (None: any)
 HEARD = {"drums": ("ExpertDrums", None), "kick": ("ExpertDrums", {0}), "snare": ("ExpertDrums", {1}),
          "bass": ("ExpertDoubleBass", None)}
+NEW_ENGINE, GUITAR = "fretformer3", ("ExpertSingle", None)     # report.json's name for it; its guitar's section
 FAILED_SUFFIX = ".failed"   # songcharter.assemble.FAILED_SUFFIX
 
 
@@ -75,11 +80,13 @@ def check(folder: Path) -> tuple[list[str], dict]:
         onsets[part] = n = expert.get("onsets") if isinstance(expert, dict) else None
         if not isinstance(n, int) or n <= 0:
             failures.append(f"{part}: no Expert onsets ({'no Expert track' if n is None else n})")
-    return failures, {"scan": scan, "onsets": onsets}
+    engines = (report.get("pipeline") or {}).get("engines") or {}
+    return failures, {"scan": scan, "onsets": onsets, "engine": (engines.get("guitar") or {}).get("name")}
 
 
-def read_chart(text: str) -> tuple[list[float], dict[str, list[tuple[float, int]]]]:
-    """A notes.chart's tempos (BPM), and each section's notes as (second, note number)."""
+def read_chart(text: str) -> tuple[list[float], dict[str, list[tuple[float, int]]], list[float]]:
+    """A notes.chart's tempos (BPM), each section's notes as (second, note number), and the second of each beat line up
+    to the last note."""
     sections = {name: re.findall(r"^\s*(\d+) = (.+?)\s*$", body, re.M)
                 for name, body in re.findall(r"^\[(\w+)\]\s*\{(.*?)^\}", text, re.M | re.S)}
     resolution = int(re.search(r"^\s*Resolution = (\d+)", text, re.M)[1])
@@ -90,9 +97,11 @@ def read_chart(text: str) -> tuple[list[float], dict[str, list[tuple[float, int]
         for (start, bpm), (end, _) in zip(tempos, tempos[1:] + [(tick, 0.0)]):
             at += max(0, min(end, tick) - start) * 60 / (bpm * resolution)
         return at
-    return [bpm for _, bpm in tempos], {
-        name: [(second(int(tick)), int(e.split()[1])) for tick, e in events if e.startswith("N ")]
-        for name, events in sections.items()}
+    notes = {name: [(int(tick), int(e.split()[1])) for tick, e in events if e.startswith("N ")]
+             for name, events in sections.items()}
+    end = max((tick for part in notes.values() for tick, _ in part), default=0)
+    return [bpm for _, bpm in tempos], {name: [(second(tick), n) for tick, n in part] for name, part in notes.items()}, [
+        second(tick) for tick in range(0, end + 1, resolution)]
 
 
 def paired(want: list[float], got: list[float]) -> list[float]:
@@ -107,16 +116,32 @@ def paired(want: list[float], got: list[float]) -> list[float]:
     return out
 
 
-def against(folder: Path, answer: dict, onsets: dict) -> tuple[list[str], list[str]]:
+def beats_off(lines: list[float], bpm: float) -> tuple[list[str], str]:
+    """The new engine's beat lines (seconds of the clip) against a clip that is `bpm` throughout: the failures, and what
+    was measured. The middle tempo sees lines at half or twice the clip's beats, which all stand on one."""
+    if len(lines) < 3:
+        return [f"{len(lines)} beat lines over the clip"], "no tempo"
+    middle = 60 / statistics.median(b - a for a, b in zip(lines, lines[1:]))
+    worst = 1000 * max((t - round(t * bpm / 60) * 60 / bpm for t in lines), key=abs)
+    failures = [] if abs(middle - bpm) <= MAX_OFF_BPM else [f"the tempo is {middle:.2f} BPM in the middle, not {bpm:g}"]
+    if abs(worst) >= MAX_OFF_MS:
+        failures.append(f"a beat line is {abs(worst):.1f} ms {'late' if worst > 0 else 'early'}")
+    return failures, f"{middle:.2f} BPM, beat lines at most {abs(worst):.1f} ms off"
+
+
+def against(folder: Path, answer: dict, onsets: dict, engine: str | None = None) -> tuple[list[str], list[str]]:
     """The chart against the clip it was made from: the failures, and what was measured."""
     pad = (json.loads((folder / "report.json").read_text(encoding="utf-8")).get("lead_in") or {}).get("pad_seconds")
     if not isinstance(pad, (int, float)):
         return ["report.json does not say the lead-in (lead_in.pad_seconds)"], []
-    tempos, notes = read_chart((folder / "notes.chart").read_text(encoding="utf-8-sig"))
-    failures, seen = [], [f"{tempos[0]:.2f} BPM"]
-    if max(abs(bpm - answer["bpm"]) for bpm in tempos) > MAX_OFF_BPM:
+    tempos, notes, lines = read_chart((folder / "notes.chart").read_text(encoding="utf-8-sig"))
+    new, failures, seen = engine == NEW_ENGINE, [], [f"{tempos[0]:.2f} BPM"]
+    if new:
+        failures, tempo = beats_off([t - pad for t in lines if t >= pad - TOLERANCE_S], answer["bpm"])
+        seen = [tempo]
+    elif max(abs(bpm - answer["bpm"]) for bpm in tempos) > MAX_OFF_BPM:
         failures.append(f"the tempo is {', '.join(f'{b:.2f}' for b in tempos[:6])} BPM, not {answer['bpm']:g}")
-    for name, (section, kinds) in HEARD.items():
+    for name, (section, kinds) in ({**HEARD, "guitar": GUITAR} if new else HEARD).items():
         want = answer["times"][name]
         got = sorted({t - pad for t, n in notes.get(section, []) if kinds is None or n in kinds})
         off = paired(want, got)
@@ -128,7 +153,7 @@ def against(folder: Path, answer: dict, onsets: dict) -> tuple[list[str], list[s
                             f"{len(got)} charted)")
         if abs(late) >= MAX_OFF_MS:
             failures.append(f"{name}: {abs(late):.1f} ms {'late' if late > 0 else 'early'} as a whole")
-    guitar = GUITAR_ONSETS.get(answer["seconds"])
+    guitar = None if new else GUITAR_ONSETS.get(answer["seconds"])
     if guitar is not None and onsets["guitar"] != guitar:
         failures.append(f"guitar: {onsets['guitar']} onsets, not {guitar} as in every chart of this clip before: "
                         f"something changed what the guitar engine hears (check_gate.py's GUITAR_ONSETS)")
@@ -161,13 +186,14 @@ def main(argv: list[str]) -> int:
     failures, seen = check(folder)
     heard = []
     if answer is not None and not failures:
-        failures, heard = against(folder, answer, seen["onsets"])
+        failures, heard = against(folder, answer, seen["onsets"], seen["engine"])
     if failures:
         print(f"check_gate: FAIL, {folder}:", *(f"  {f}" for f in failures), sep="\n")
         return 1
     counts = ", ".join(f"{part} {n}" for part, n in seen["onsets"].items())
     print(f"check_gate: ok, {folder}: gate ok, scan-chart {seen['scan'].get('version')} playable with 0 chart issues; "
-          f"Expert onsets {counts}" + (f"; against the clip: {'; '.join(heard)}" if heard else ""))
+          f"Expert onsets {counts}" + (f"; guitar by {NEW_ENGINE}" if seen["engine"] == NEW_ENGINE else "")
+          + (f"; against the clip: {'; '.join(heard)}" if heard else ""))
     return 0
 
 

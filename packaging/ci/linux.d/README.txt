@@ -43,7 +43,7 @@ Helpers (packaging/ci/; check_gate.py and check_no_audio.py need only the standa
                                     a built song folder passed its gate: the four files, gate.ok, scan-chart ran and
                                     found it playable with 0 chart issues, Expert onsets on guitar, bass and drums,
                                     and no SONG_FOLDER.failed beside it (the latest build into it failed); with
-                                    the clip's answer, the drums, bass and tempo are the clip's
+                                    the clip's answer, the drums, bass and tempo are the clip's, and the new engine's guitar
   check_no_audio.py PATH ...        no audio in a folder or a file, by extension or by first bytes, also inside zip
                                     and tar archives (gz, xz, bz2) at any depth up to 4; exit 1 lists each file
   scope.py                          whether only docs changed since a commit that passed (ci.yml's first step)
