@@ -2673,3 +2673,354 @@ def test_an_unknown_scan_chart_issue_refuses(built, monkeypatch):
     issues = verify_folder(result.folder, result.chart, result.lead.pad_seconds)
     assert [(i.kind, i.error) for i in issues] == [("madeUpKind", True), ("madeUpNote", True),
                                                    ("isDefaultBPM", False)]
+
+
+# ------------------------------------------------------------------------ an engine's beats as the grid ("beats")
+
+GIVEN_SECONDS = 60.0
+GIVEN_BPM = 138.0       # 1/32s 54 ms apart: under about 49 the quantizer prefers the beat line beside one (SLOT_PRIOR)
+GIVEN_LAST = 105        # the last beat given, 14 s before the audio ends
+GIVEN_LATE = 0.010      # the drum tool runs this late
+# one 4/4 bar each, on beats 4n + 1: (place in 48ths of a beat from the bar line, frets, sustain in 48ths, marks)
+GIVEN_BARS = (
+    [(8 * j, ((0, 1, 2, 1, 0, 3)[j % 6],), 0, "") for j in range(24)],                       # 16th-note triplets
+    [(6 * j, ((0, 1, 2, 3)[j % 4],), 0, "flip" if j == 5 else "") for j in range(32)],       # 1/32s, one forced
+    [(0, (0,), 48, ""), (96, (1,), 0, "tap"), (120, (2,), 0, ""), (144, (3,), 0, "tap")],    # a sustain, lone taps
+    [(12 * j, (j % 3, j % 3 + 1), 0, "") if j % 2 else (12 * j, (j % 3,), 0, "")             # chords inside a run of
+     for j in range(16)],                                                                    # 16ths 109 ms apart
+)
+GIVEN_HITS = (
+    [(24 * j, 2) for j in range(8)] + [(0, 0), (48, 1), (96, 0), (144, 1)],                  # 8ths of a hi-hat
+    [(48 * j, 0) for j in range(4)] + [(96 + 6 * j, 1) for j in range(16)],                  # a roll in 1/32s
+    [(48 * j, 0) for j in range(4)] + [(96 + 8 * j, 1) for j in range(12)],                  # one in 16th triplets
+    [(24 * j, 2) for j in range(8)] + [(0, 0), (48, 1), (96, 0), (144, 1)],
+)
+GIVEN_PICKUP = [(24, (4,), 0, ""), (40, (3,), 0, "")]   # in beat 0, before the first bar line
+
+
+def _bars(bars, beats):
+    """(place in 48ths of a beat from beat 0, ...) of the bars round and round, up to `beats` beats."""
+    return [(48 * (4 * b + 1) + place, *rest) for b in range((beats - 1) // 4) for place, *rest in bars[b % len(bars)]]
+
+
+@pytest.fixture(scope="module")
+def given_song(tmp_path_factory):
+    """A song at about 138 BPM whose beats an engine found: the first at 0 with an odd gap after it, the tempo
+    swaying by 1 %, the last 14 s before the audio ends, beat 1 of the bar on the second. Its guitar is written on
+    those beats; its drums on a clock of their own, GIVEN_LATE late. allin1 heard half the tempo."""
+    root = tmp_path_factory.mktemp("given")
+    tempos = [Tempo(0, 131000)] + [Tempo(480 * k, round(1000 * GIVEN_BPM * (1 + 0.01 * math.sin(k / 9))))
+                                   for k in range(1, GIVEN_LAST + 40)]
+    tm = TempoMap(480, tempos)
+    all_beats = np.array([tm.tick_to_sec(480 * k) for k in range(GIVEN_LAST + 38)])
+    beats = all_beats[:GIVEN_LAST + 1]
+    assert GIVEN_SECONDS - 14.5 < beats[-1] < GIVEN_SECONDS - 13.5
+    guitar = GIVEN_PICKUP + _bars(GIVEN_BARS, GIVEN_LAST)
+    notes = [FretNote(10 * p, frets, 10 * length, flip=mark == "flip", tap=mark == "tap")
+             for p, frets, length, mark in guitar]
+    (root / "guitar.chart").write_text(write_chart(Chart(SongInfo("tool", "tool"), tm, [], [
+        Track("Expert", "Single", notes)])), encoding="utf-8", newline="")
+    drums = _bars(GIVEN_HITS, GIVEN_LAST)
+    clock = TempoMap(480, [Tempo(0, 120000)])
+    hits = [DrumHit(round(clock.sec_to_tick(tm.tick_to_sec(10 * p) + GIVEN_LATE)), pad) for p, pad in sorted(drums)]
+    (root / "drums.chart").write_text(write_chart(Chart(SongInfo("tool", "tool"), clock, [], [
+        Track("Expert", "Drums", hits)])), encoding="utf-8", newline="")
+    eighths = [tm.tick_to_sec(240 * k) for k in range(2, 2 * len(all_beats))]
+    y = fast_drums(beats=[t for t in eighths if t < GIVEN_SECONDS - 1], seconds=GIVEN_SECONDS)
+    A.write_wav(y, root / "mix.wav")
+    A.write_wav(y, root / "drums.wav")
+    (root / "beats.json").write_text(json.dumps({"source": "engine-x", "beats": [round(b, 9) for b in beats],
+                                                 "downbeats": [round(b, 9) for b in beats[1::4]]}), encoding="utf-8")
+    segments = [[0.0, 0.5, "start"], [0.5, 25.0, "verse"], [25.0, GIVEN_SECONDS, "chorus"]]
+    (root / "allin1.json").write_text(json.dumps({"segments": segments, "beats": [
+        round(b, 2) for b in all_beats[1::2] if b < GIVEN_SECONDS]}), encoding="utf-8")
+    config = {"audio": "mix.wav", "stems": {"drums": "drums.wav"}, "beats": "beats.json", "sections": "allin1.json",
+              "parts": [{"instrument": "guitar", "source": "guitar.chart", "place": "given"},
+                        {"instrument": "drums", "source": "drums.chart"}],
+              "metadata": {**CONFIG["metadata"], "name": "Given Song"}, "output": "out/given"}
+    return root, config, {"beats": beats, "guitar": guitar, "drums": drums, "notes": notes,
+                          "tempos": tempos[:GIVEN_LAST]}
+
+
+@pytest.fixture(scope="module")
+def given_built(given_song):
+    """The song charted with every step that finds or tests a grid taken away."""
+    root, config, tool = given_song
+
+    def never(*args, **kwargs):
+        raise AssertionError("the beats are given: nothing is found or tested")
+
+    words = L.Timed(L.parse("zorp blen quiv fim"), tuple(tool["beats"][[21, 25, 29, 33]]))
+    with pytest.MonkeyPatch.context() as mp:
+        for name in ("onset_features", "beat_grid", "_octave_pass"):
+            mp.setattr(assemble_module, name, never)
+        return assemble(parse_config(config, root), lyrics=words)
+
+
+def _places(result, name):
+    """{place in 48ths of a beat from the given beat 0: the notes there}, exact places only."""
+    track = next(t for t in result.chart.tracks if t.name == name)
+    out = {}
+    for n in track.notes:
+        place, rest = divmod((n.tick - result.lead.first_beat * result.chart.tempo.resolution) * 48,
+                             result.chart.tempo.resolution)
+        assert rest == 0, n
+        out.setdefault(place, []).append(n)
+    return out
+
+
+def test_a_part_written_on_the_given_beats_keeps_every_place_fret_and_state(given_song, given_built):
+    """16th-note triplets, 1/32s, lone taps, a forced note, sustains, chords inside a fast run and the notes before
+    the first bar line come out as the source has them: no slot, no offset, no rule of ours on taps or fast chords.
+    The times are the source's too, within the tempo map's tolerance, and its Expert passes the final check."""
+    _, _, tool = given_song
+    result = given_built
+    assert result.ok, [i for i in result.issues if i.error]
+    got = _places(result, "ExpertSingle")
+    assert {p: n[0].frets for p, n in got.items()} == {p: frets for p, frets, *_ in tool["guitar"]}
+    assert all(len(n) == 1 for n in got.values())
+    ours = [got[p][0] for p in sorted(got)]
+    assert play_states(ours, 192) == play_states(tool["notes"], 480)
+    assert sum(n.tap for n in ours) == sum(mark == "tap" for *_, mark in tool["guitar"]) > 10
+    assert {p for p, n in got.items() if n[0].length} == {p for p, _, length, _ in tool["guitar"] if length}
+    report = result.report["parts"]["guitar"]
+    assert report["slots"] == {"straight": 192, "triplet": 0}
+    assert (report["offset"]["mode"], report["offset"]["applied"]) == ("given", 0.0)
+    assert report["place"]["rule"] == "given" and report["place"]["max_ms"] <= 3.0
+    q = report["quantize"]["expert"]
+    assert q["notes_out"] == len(ours) and q["run_chord_s"] == 0 and q["merged"] == q["dropped"] == 0
+    tm, pad = result.chart.tempo, result.lead.pad_seconds
+    b = tool["beats"]
+    true = [np.interp(p / 48, np.arange(len(b)), b) for p in sorted(got)]
+    assert [tm.tick_to_sec(n.tick) - pad for n in ours] == pytest.approx(true, abs=0.0031)
+
+
+def test_a_placed_part_is_still_trimmed_in_silence_and_clipped_at_the_audios_end(given_song, tmp_path):
+    """Keeping every place does not keep an engine's false notes: the guitar loses those before its stem first plays
+    and after it stops, and only those. The bass, which has no stem to trim by, plays on past the audio: its last
+    sustain ends inside it and the note after it goes, so the final check passes."""
+    root, config, tool = given_song
+    starts, stops = 5.0, 40.0
+    y = 0.1 * np.random.default_rng(0).standard_normal((2, int(GIVEN_SECONDS * SR))).astype(np.float32)
+    y[:, :int(starts * SR)] = y[:, int(stops * SR):] = 0.0
+    A.write_wav(y, tmp_path / "guitar.wav")
+    tm = TempoMap(480, tool["tempos"])   # after the last beat given it goes on at the last period, as the grid does
+    held, past = GIVEN_LAST + 20, GIVEN_LAST + 40
+    assert tm.tick_to_sec(480 * held) < GIVEN_SECONDS - 1 and tm.tick_to_sec(480 * past) > GIVEN_SECONDS + 1
+    bass = [FretNote(480 * k, (k % 4,)) for k in range(1, held)] + [
+        FretNote(480 * held, (0,), 480 * (past - held - 1)), FretNote(480 * past, (1,))]
+    (tmp_path / "bass.chart").write_text(write_chart(Chart(SongInfo("tool", "tool"), tm, [], [
+        Track("Expert", "DoubleBass", bass)])), encoding="utf-8", newline="")
+    parts = config["parts"] + [{"instrument": "bass", "source": str(tmp_path / "bass.chart"), "place": "given"}]
+    result = assemble(parse_config({**config, "parts": parts, "levels": ["expert"], "stems": {
+        **config["stems"], "guitar": str(tmp_path / "guitar.wav")}}, root, tmp_path / "out"))
+    assert result.ok, [i for i in result.issues if i.error]
+
+    b = tool["beats"]
+    at = {p: float(np.interp(p / 48, np.arange(len(b)), b)) for p, *_ in tool["guitar"]}
+    heard = {p for p, t in at.items() if starts - 0.2 <= t < stops + 0.05}   # SILENT_WINDOW
+    assert min(at.values()) < starts - 1 and max(at.values()) > stops + 1   # false notes on both sides
+    assert set(_places(result, "ExpertSingle")) == heard
+    report = result.report["parts"]["guitar"]
+    assert report["trimmed"]["stem"] == "guitar" and len(report["trimmed"]["onsets"]["expert"]) == len(at) - len(heard)
+
+    got = _places(result, "ExpertDoubleBass")
+    assert set(got) == {48 * k for k in range(1, held + 1)}
+    last = got[48 * held][0]
+    assert last.tick + last.length == last_tick_by(
+        result.chart.tempo, GIVEN_SECONDS + result.lead.pad_seconds - CLIP_MARGIN_S)
+    report = result.report["parts"]["bass"]
+    assert "trimmed" not in report
+    assert report["clipped"]["levels"]["expert"] == {"onsets_dropped": 1, "sustains_clipped": 1, "sustains_removed": 0}
+
+
+def test_the_other_parts_snap_to_the_given_beats_with_finer_slots(given_song, given_built):
+    """The drums, from another engine, snap to 8 straight and 6 triplet slots of the given beats, so a roll in 1/32s
+    or in 16th-note triplets keeps every hit; their own offset is measured on those beats. Nothing tests whether the
+    notes are dense for the tempo (given_built takes the octave pass away)."""
+    _, _, tool = given_song
+    result = given_built
+    want = {}
+    for p, pad in tool["drums"]:
+        want.setdefault(p, set()).add(pad)
+    assert {p: {h.pad for h in n} for p, n in _places(result, "ExpertDrums").items()} == want
+    report = result.report["parts"]["drums"]
+    assert report["slots"] == {"straight": 8, "triplet": 6} and "place" not in report
+    assert report["offset"]["mode"] == "auto" and report["offset"]["trusted"]
+    assert report["offset"]["applied"] == pytest.approx(GIVEN_LATE, abs=0.003)
+    g = result.report["grid"]
+    assert (g["mode"], g["octave"], g["octave_reason"]) == ("given", 1, "the beats are given: no octave test")
+    for part in (PartConfig(i, Path("x.chart")) for i in ("guitar", "bass", "drums")):   # the bass's doubled-grid
+        rules = part_rules(part, given=True)                                             # slots are not for these
+        assert (rules.straight, rules.triplet) == (8, 6)
+
+
+def test_given_beats_go_on_to_the_end_of_the_audio_without_a_warning(given_song, given_built):
+    """The engine's beats end 14 s before the audio: the map goes on at their last period, and no warning says the
+    drums do not follow it. The bar line is on the first downbeat, not on the first beat, whose pickup notes stay in
+    time (a bar is filled up in front of them)."""
+    _, config, tool = given_song
+    result = given_built
+    b, g = tool["beats"], result.grid.beats
+    assert np.array_equal(g[:len(b)], np.round(b, 9))
+    assert g[-1] >= GIVEN_SECONDS - (g[-1] - g[-2])
+    assert np.diff(g[len(b) - 1:]) == pytest.approx(b[-1] - b[-2], abs=1e-6)
+    assert result.report["warnings"] == []
+    grid = result.report["grid"]
+    assert (grid["downbeat_source"], grid["downbeat_phase"], grid["downbeats_uncertain"]) == ("engine-x", 1, False)
+    assert grid["stats"]["start"]["source"] == "engine-x" and grid["stats"]["start"]["n_beats"] == len(b)
+    tm, pad = result.chart.tempo, result.lead.pad_seconds
+    assert (result.lead.first_beat + 1) % 4 == 0 and pad >= 2.0
+    assert tm.tick_to_sec((result.lead.first_beat + 1) * tm.resolution) - pad == pytest.approx(b[1], abs=0.0031)
+    assert "grid: given (the beats of engine-x)" in _summary(result)
+    said = (result.folder / "report.json").read_text(encoding="utf-8")
+    assert json.loads(said)["config"]["beats"] == "beats.json"   # not the folder it is in
+
+
+def test_the_lyrics_take_the_coarse_slots_on_beats_at_twice_allin1s_rate(given_song, given_built):
+    """The given beats run at 138 BPM and allin1 heard 69: the words snap to the 8ths, as on a doubled grid."""
+    assert given_built.report["lyrics"]["slots"] == {"straight": 2, "triplet": 3}
+    record = given_built.report["grid"]["octave_stats"]["lyrics"]
+    assert record["octave"] == 2 and record["rate_ratio"] == pytest.approx(2.0, abs=0.05)
+    assert record["bpm"] == pytest.approx(GIVEN_BPM, abs=1.0)
+
+
+@pytest.mark.parametrize("bpm, allin1, octave", [
+    (174.0, 87.0, 2), (200.0, 100.0, 2), (150.0, 75.0, 2),   # twice allin1's rate, whatever the tempo
+    (120.0, 120.0, 1), (200.0, 200.0, 1),                    # the same rate, also past the range the finder folds to
+    (170.0, 100.0, 1), (174.0, 78.0, 1),                     # 1.7 and 2.23 times: neither
+    (184.0, None, 1), (186.0, None, 2),                      # no allin1 beats: over the finder's range (185)
+])
+def test_the_lyrics_slots_on_given_beats(bpm, allin1, octave):
+    beats = None if allin1 is None else np.arange(0, 100, 60 / allin1)
+    got, record = assemble_module.given_lyric_octave(bpm, beats, 100.0)
+    assert (got, record["octave"]) == (octave, octave)
+    if beats is not None:   # under 16 beats of allin1's say nothing: the tempo decides
+        assert assemble_module.given_lyric_octave(bpm, beats[:15], 100.0)[0] == (2 if bpm > 185 else 1)
+
+
+def test_the_first_bar_line_follows_the_downbeats_vote():
+    """The bar phase on given beats: most of the engine's own downbeats, then allin1's by the rule every grid has;
+    a split vote is flagged, and leaves a sure phase it holds alone. With no downbeats at all it is the first beat,
+    flagged."""
+    beats = np.arange(40) * 0.5
+
+    def bars(own, allin1=()):
+        g = assemble_module.given_grid("x", beats, beats[list(own)], beats[list(allin1)], 20.0)
+        db = g.stats["downbeats"]
+        assert np.array_equal(g.downbeats, np.arange(db["phase"], len(g.beats), 4)) and "kick" not in db
+        assert ("given" in db) == (db["source"] == "allin1")   # the phase allin1's vote replaced, and only that
+        return db["phase"], db["source"], db["uncertain"]
+
+    assert bars(range(3, 40, 4)) == (3, "x", False)
+    assert bars([2, 6, 10, 13, 18, 22, 26, 30, 34, 38]) == (2, "x", False)            # one odd one out of ten
+    assert bars([2, 6, 10, 14, 18, 3, 7, 11, 15])[1:] == ("x", True)
+    assert bars(range(3, 40, 4), range(1, 40, 4)) == (1, "allin1", False)
+    assert bars(range(3, 40, 4), [*range(1, 20, 4), *range(23, 40, 4)]) == (3, "x", False)  # split, 3 one of them
+    assert bars(range(3, 40, 4), [*range(1, 20, 4), *range(22, 40, 4)])[1:] == ("allin1", True)
+    assert bars([]) == (0, "none", True)
+    assert bars([], range(1, 40, 4)) == (1, "allin1", False)
+
+
+def test_the_report_says_where_the_given_bar_phase_is_unsure(given_song, tmp_path):
+    """allin1's downbeats against the engine's, and no downbeats from either, are each a warning that names whose
+    they are, not the kick's."""
+    root, config, tool = given_song
+    b = tool["beats"]
+    allin1 = json.loads((root / "allin1.json").read_text(encoding="utf-8"))
+    (tmp_path / "allin1.json").write_text(json.dumps({**allin1, "downbeats": list(b[3::4])}), encoding="utf-8")
+    (tmp_path / "none.json").write_text(json.dumps({"beats": list(b)}), encoding="utf-8")
+
+    def build(name, **change):
+        r = assemble(parse_config({**config, **change, "levels": ["expert"]}, root, tmp_path / name))
+        assert r.ok
+        tm, pad = r.chart.tempo, r.lead.pad_seconds
+        k = -r.lead.first_beat % 4   # the first given beat on a bar line
+        assert tm.tick_to_sec((r.lead.first_beat + k) * tm.resolution) - pad == pytest.approx(b[k], abs=0.0031)
+        return k, r.report
+
+    k, report = build("allin1", sections=str(tmp_path / "allin1.json"))
+    margin = report["grid"]["stats"]["downbeats"]["given"]["margin"]
+    assert k == 3 and report["warnings"] == [f"downbeats follow allin1's, 2 beat(s) after engine-x's beat 1 "
+                                             f"(bar-phase margin {margin:.3f}): check where beat 1 is"]
+    k, report = build("none", beats=str(tmp_path / "none.json"))
+    said = json.loads((tmp_path / "none" / "report.json").read_text(encoding="utf-8"))
+    assert said["config"]["beats"] == "none.json"   # a file outside the song's work folder: its name alone
+    assert k == 0 and report["warnings"] == ["downbeats uncertain (bar-phase margin 0.000): no downbeats were given: "
+                                             "check where beat 1 is"]
+
+
+@pytest.mark.parametrize("text, message", [
+    (None, "cannot be read"), ("{", "cannot be read"), ("[0, 1]", "not an object"),
+    ('{"downbeats": [0]}', "0 beats; a grid needs at least two"), ('{"beats": [0]}', "1 beats; a grid needs"),
+    ('{"beats": [0, 0.5, 0.4, 1]}', r"not in order \(beat 2 is at 0.400 s"), ('{"beats": [0, 0.5, 0.5]}', "in order"),
+    ('{"beats": [0.4, 0.9, 1.4]}', "the first beat is at 0.400 s, not at 0"), ('{"beats": 3}', "beats must be a list"),
+    ('{"beats": [0, "x"]}', r"beats\[1\] must be a number"), ('{"beats": [0, NaN]}', r"beats\[1\]"),
+    ('{"beats": [0, 1], "downbeats": [null]}', r"downbeats\[0\] must be a number"),
+])
+def test_beats_no_grid_can_be_are_bad_input(tmp_path, text, message):
+    """A missing or broken beats file, one beat, beats out of order or starting late: an InputError (exit 2) that
+    names the file, before any audio work."""
+    path = tmp_path / "beats.json"
+    if text is not None:
+        path.write_text(text, encoding="utf-8")
+    with pytest.raises(InputError, match=r"beats .*beats\.json: .*" + message):
+        assemble_module.read_given_beats(path)
+    for name in ("mix.wav", "guitar.chart"):
+        (tmp_path / name).write_bytes(b"x")
+    cfg = parse_config({"audio": "mix.wav", "beats": "beats.json", "metadata": CONFIG["metadata"], "output": "out",
+                        "parts": [{"instrument": "guitar", "source": "guitar.chart"}]}, tmp_path)
+    with pytest.raises((InputError, FileNotFoundError), match=r"beats"):
+        check_inputs(cfg)
+
+
+def test_a_part_from_other_beats_is_refused_before_any_audio_work(given_song, tmp_path, monkeypatch):
+    """place "given" with a source on other beats than the file's would put every note in the wrong place."""
+    root, config, tool = given_song
+    moved = tool["beats"].copy()
+    moved[50:] += 0.004
+    (tmp_path / "beats.json").write_text(json.dumps({"beats": list(moved)}), encoding="utf-8")
+    monkeypatch.setattr(assemble_module.A, "decode", lambda *a: pytest.fail("audio work"))
+    with pytest.raises(InputError, match="part guitar: .*was not written on the beats given .*4 ms from theirs"):
+        assemble(parse_config({**config, "beats": str(tmp_path / "beats.json")}, root, tmp_path / "out"))
+
+
+def test_beats_and_place_in_the_config(tmp_path):
+    """`beats` is the whole grid, so it takes no setting of the beat finder; place "given" needs it, and nothing
+    that would move the notes."""
+    part = CONFIG["parts"][1]
+    cfg = parse_config({**CONFIG, "beats": "b.json", "parts": [{**part, "time_shift": 0, "place": "given"}]}, tmp_path)
+    assert cfg.beats == tmp_path / "b.json" and cfg.parts[0].place == "given"
+    assert parse_config(CONFIG, tmp_path).beats is None and parse_config(CONFIG, tmp_path).parts[0].place is None
+    given = {**part, "time_shift": 0, "place": "given"}
+    for change, message in [
+        ({"beats": 3}, "beats must be a string or null"),
+        ({"beats": "b.json", "beat_hints": {"bpm": 120}}, "does not go with beat_hints"),
+        ({"beats": "b.json", "beat_hints": {"first_beat": 0.5}}, "does not go with beat_hints"),
+        ({"beats": "b.json", "grid_mode": "free"}, "does not go with grid_mode"),
+        ({"beats": "b.json", "grid_octave": 1}, "does not go with grid_octave"),
+        ({"beats": "b.json", "grid_source": "drums"}, "does not go with grid_source"),
+        ({"beats": "b.json", "grid_secondary": "none"}, "does not go with grid_secondary"),
+        ({"parts": [given]}, "part bass: place 'given' needs 'beats'"),
+        ({"beats": "b.json", "parts": [{**given, "place": "kept"}]}, "place is 'given' or null, not 'kept'"),
+        ({"beats": "b.json", "parts": [{**given, "time_shift": 0.1}]}, "takes no takes, offset or time_shift"),
+        ({"beats": "b.json", "parts": [{**given, "offset": 0.0}]}, "takes no takes, offset or time_shift"),
+        ({"beats": "b.json", "parts": [{**given, "takes": ["a.chart", "b.chart"]}]}, "takes no takes, offset"),
+    ]:
+        with pytest.raises(InputError, match=message):
+            parse_config({**CONFIG, **change}, tmp_path)
+
+
+def test_a_build_without_given_beats_reports_nothing_new(built):
+    """Neither key set (every build today): report.json has the fields it had before there were any."""
+    root, result, _ = built
+    said = json.loads((result.folder / "report.json").read_text(encoding="utf-8"))
+    assert set(said["config"]) == {
+        "audio", "output", "parts", "metadata", "stems", "bpm", "first_beat", "grid_mode", "grid_octave", "grid_source",
+        "grid_secondary", "lead_in", "tempo_tolerance", "sections", "solos", "levels", "album_art", "background",
+        "quality", "split_audio"}
+    assert all(set(p) == {"instrument", "source", "source_instrument", "time_shift", "offset", "take_difficulties",
+                          "hopo", "name", "trim_silence", "takes"} for p in said["config"]["parts"])
+    assert set(said["grid"]["octave_stats"]) & {"lyrics", "given"} == set()
+    assert all("place" not in p and p["offset"]["mode"] == "auto" for p in said["parts"].values())
+    assert set(said["grid"]["stats"]["downbeats"]) & {"given"} == set()

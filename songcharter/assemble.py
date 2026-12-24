@@ -25,26 +25,30 @@ own difficulties, star power, fills and sections, and a Clone Hero folder that i
      (beatgrid.with_downbeats; else the kick's, beatgrid.bar_phase; DESIGN.md 2.3 step 4). A window whose
      tempo the grid does not follow (stats["tempo_check"]), and a stretch of 16 or more beats that neither the drums
      nor the second stem time, are warned about. plan_lead_in puts silence in front so tick 0 is a measure line, and
-     TempoMap.from_beats builds the map (3 ms). From here every input second t sits at t + pad_seconds on the map,
-     and every stage is given the pad: the notes, the sections, the solo test and the audio all move by it
-     together. Then the sections (allin1's segments, or an imported chart's; DESIGN.md
-     2.5: under 4 measures merged, an allin1 segment over 16 split into parts of about 8), built here because a
-     part's takes are spliced by them.
+     TempoMap.from_beats builds the map (3 ms). From here every input second t sits at t + pad_seconds on the map, and
+     every stage is given the pad: the notes, the sections, the solo test and the audio all move by it together. With
+     `beats` in the config the song's beats are that file's instead (DESIGN.md 2.3 step 8, `given_grid`): no beat
+     finding, no octave pass; its downbeats vote for the bar phase, then allin1's as ever, and the beats before the
+     first measure line keep their times too (`_given_lead_in`). Then the sections (allin1's segments, or an imported
+     chart's; DESIGN.md 2.5: under 4 measures merged, an allin1 segment over 16 split into parts of about 8), built
+     here because a part's takes are spliced by them.
   3. **Parts.** Each part is read with importers.read_song (a .chart, a .mid or a song folder, with its song.ini)
      plus its `time_shift`. Its constant offset against our grid is measured on its Expert part
      (quantize.estimate_offset) and removed when trusted ("auto"), or set by hand. A part with `takes` (other runs
      of the same tool on the same audio; a take with the same Expert notes as another run is refused) gets its
      Expert spliced from all of them, section by section, by the takes' agreement (takes.splice, DESIGN.md 2.7),
      on windows at the section starts moved by that offset: the takes share the source's clock. Then quantize_part
-     puts every taken difficulty on our grid. HOPOs: by default only the states the source forced are kept and the
-     rest follow the natural rule on our grid (`HOPO_RULES`). The tools' own star power, fills and solos are
-     dropped: ours replace them. Onsets before the part's own stem first plays or after it last plays are removed
-     from every taken level (`active_span`, DESIGN.md 2.8: no notes after the stem stops; a part's `trim_silence`
-     turns it off); an onset elsewhere where the stem is silent is only reported. Last, every taken level ends inside
-     the audio (`clip_to_audio`): a note starting in song.ogg's last CLIP_MARGIN_S or after its end is dropped, a
-     sustain running past that point is cut there, and one cut below its level's shortest sustain becomes a plain
-     note (counted in report.json's `clipped`). The lower levels are reduced from the clipped Expert, so no written
-     track has a note or a sustain end after the audio (the gate's noteAfterAudio).
+     puts every taken difficulty on our grid. On given beats a part marked `"place": "given"` is not quantized: each
+     note keeps its position in the beat, to the tick (`_place_given`), with no offset and neither the fast-chord nor
+     the tap rule; any other part snaps to 8 straight and 6 triplet slots a beat (part_rules). HOPOs: by default only
+     the states the source forced are kept and the rest follow the natural rule on our grid (`HOPO_RULES`). The tools'
+     own star power, fills and solos are dropped: ours replace them. Onsets before the part's own stem first plays or
+     after it last plays are removed from every taken level (`active_span`, DESIGN.md 2.8: no notes after the stem
+     stops; a part's `trim_silence` turns it off); an onset elsewhere where the stem is silent is only reported. Last,
+     every taken level ends inside the audio (`clip_to_audio`): a note starting in song.ogg's last CLIP_MARGIN_S or
+     after its end is dropped, a sustain running past that point is cut there, and one cut below its level's shortest
+     sustain becomes a plain note (counted in report.json's `clipped`). The lower levels are reduced from the clipped
+     Expert, so no written track has a note or a sustain end after the audio (the gate's noteAfterAudio).
   4. **Chart.** Star power, fills and (opt-in, or on the sections named in `solos`) solos on Expert
      (starpower.place_phrases); only the difficulties in `levels` are written. Then Hard, Medium and
      Easy, each reduced from the level above (reduce.py; with take_difficulties "all" the source's own levels, any
@@ -100,8 +104,12 @@ The config (JSON; relative paths are relative to the config file, keys starting 
      "grid_mode": null,                                       ("free" or "click" overrides the choice)
      "grid_octave": "auto",                                   (1 or 2 forces the octave pass's choice)
      "grid_secondary": null,                                  (a stem name, "mix" or "none"; null: guitar, other)
+     "beats": "beats.json",                                   (optional: an engine's beats as the grid, {"source": its
+                                                               name, "beats": [seconds, the first 0], "downbeats":
+                                                               [seconds]}; not with beat_hints or a grid_ setting)
      "lead_in": 2.5,
-     "parts": [{"instrument": "guitar", "source": "autochart/notes.chart"},
+     "parts": [{"instrument": "guitar", "source": "autochart/notes.chart"},   (with "beats" also "place": "given": the
+                                                               part was written on them, and every note keeps its place)
                {"instrument": "drums", "source": "strum/notes.mid", "time_shift": 0.0697, "offset": "auto",
                 "take_difficulties": "expert", "hopo": "forced", "trim_silence": true},
                {"instrument": "bass", "source": "run1/notes.chart", "takes": ["run2/notes.chart", "run3/notes.chart"]}],
@@ -153,7 +161,7 @@ from .sections import (read_allin1, read_allin1_beats, read_allin1_downbeats, se
                        sections_from_segments)
 from .starpower import SOLO_RULES, check_phrases, fill_crash_share, fit_chart, place_phrases, stem_confirm
 from .takes import splice
-from .tempo import LeadIn, TempoMap, plan_lead_in
+from .tempo import DEFAULT_RESOLUTION, LeadIn, TempoMap, plan_lead_in
 from .timed import DIFFICULTIES, INSTRUMENTS, TimedHit, TimedNote, TimedPart, TimedSong, TimedSpan
 
 SAMPLE_RATE = A.SAMPLE_RATE
@@ -216,6 +224,10 @@ INI_DIFF_KEY = {"Single": "diff_guitar", "DoubleBass": "diff_bass", "Drums": "di
 # notes on a half-tempo map) does not become a forced one; "source" reproduces every played state
 HOPO_RULES = {"forced": replace(RULES, forced_only=True), "source": RULES,
               "natural": replace(RULES, source_hopo=False)}
+# a part with "place": "given" (DESIGN.md 2.3 step 8): its notes come to the quantizer on exact ticks (_place_given), so
+# every tick is a slot and the timing scale only has to make the note's own tick win; every source tap is kept
+PLACED = {"straight": DEFAULT_RESOLUTION, "triplet": 0, "sigma_s": 1e-4, "tap_run": 0}
+SAME_BEATS_S = 0.001       # its source's own beats must be the given ones this closely
 # a source's ladder is its own: these reduction rules only warn on levels imported with take_difficulties "all"
 # (the ladder's shares only warn on every level: STYLE_NOTES)
 _SOURCE_LADDER_KINDS = {"notNested"}
@@ -237,6 +249,8 @@ class PartConfig:
     trim_silence: bool = True           # remove onsets before its stem first plays and after it last plays
     takes: tuple[Path, ...] = ()        # other runs of the same tool on the same audio: Expert is spliced from
                                         # all of them by their agreement (takes.py; with take_difficulties "expert")
+    place: str | None = None            # "given": every note keeps its place in the config's `beats`, which the
+                                        # source was written on (_place_given); None: quantized
 
     @property
     def key(self) -> str:
@@ -274,11 +288,13 @@ class AssembleConfig:
     quality: float = 7.0                           # song.ogg Vorbis quality
     split_audio: bool = False                      # Clone Hero's multitrack audio: <part>.ogg from the stem of each
                                                    # part charted (package.SPLIT_PARTS), song.ogg the rest
+    beats: Path | None = None                      # an engine's beats, taken as the grid (read_given_beats); None:
+                                                   # the grid is found (beat_grid, _octave_pass)
 
 
 _CONFIG_KEYS = {"audio", "output", "parts", "metadata", "stems", "beat_hints", "grid_mode", "grid_octave",
                 "grid_source", "grid_secondary", "lead_in", "tempo_tolerance", "sections", "solos", "levels", "album_art",
-                "background", "quality", "split_audio"}
+                "background", "quality", "split_audio", "beats"}
 _PART_KEYS = {f.name for f in fields(PartConfig)}
 _METADATA_KEYS = {"name", "artist", "album", "genre", "year", "charter", "album_track", "preview_start_ms",
                   "loading_phrase"}
@@ -390,7 +406,8 @@ def parse_config(data: dict, base: Path | str = ".", output: Path | str | None =
                           hopo=_string(p.get("hopo", "forced"), f"{where}.hopo").lower(),
                           name=_string(p.get("name"), f"{where}.name", True),
                           trim_silence=p.get("trim_silence", True),
-                          takes=tuple(path(t, f"{where}.takes[{j}]") for j, t in enumerate(takes)))
+                          takes=tuple(path(t, f"{where}.takes[{j}]") for j, t in enumerate(takes)),
+                          place=_string(p.get("place"), f"{where}.place", True))
         if part.instrument not in INSTRUMENTS or part.from_instrument not in INSTRUMENTS:
             raise InputError(f"parts[{i}]: instruments are {', '.join(INSTRUMENTS)}")
         if (part.instrument == "drums") != (part.from_instrument == "drums"):
@@ -399,6 +416,11 @@ def parse_config(data: dict, base: Path | str = ".", output: Path | str | None =
             raise InputError(f"parts[{i}]: take_difficulties is 'expert' or 'all'")
         if part.hopo not in HOPO_RULES:
             raise InputError(f"parts[{i}]: hopo is {', '.join(repr(k) for k in HOPO_RULES)}")
+        if part.place not in (None, "given"):
+            raise InputError(f"parts[{i}]: place is 'given' or null, not {part.place!r}")
+        if part.place and (part.takes or part.offset != "auto" or part.time_shift):
+            raise InputError(f"parts[{i}]: place 'given' keeps every note where its source has it, so it takes no "
+                             "takes, offset or time_shift")
         if part.takes and part.take_difficulties != "expert":
             raise InputError(f"parts[{i}]: takes splice Expert only, so they need take_difficulties 'expert'")
         if len(part.takes) == 1:
@@ -461,7 +483,7 @@ def parse_config(data: dict, base: Path | str = ".", output: Path | str | None =
         sections=_string(d.get("sections"), "sections", True), solos=_solos(d.get("solos", "off")),
         levels=_levels(d.get("levels", list(DIFFICULTIES))),
         album_art=path(d.get("album_art"), "album_art", True), background=path(d.get("background"), "background", True),
-        quality=opt("quality", 7.0, low=0, high=10), split_audio=split_audio)
+        quality=opt("quality", 7.0, low=0, high=10), split_audio=split_audio, beats=path(d.get("beats"), "beats", True))
     for key in ("album_art", "background"):
         image = getattr(cfg, key)
         if image is not None and image.suffix.lower() not in IMAGE_SUFFIXES:
@@ -472,6 +494,17 @@ def parse_config(data: dict, base: Path | str = ".", output: Path | str | None =
         raise InputError(f"grid_source {cfg.grid_source!r} is not 'mix' or one of the stems")
     if cfg.grid_secondary and cfg.grid_secondary != "mix" and cfg.grid_secondary not in cfg.stems:
         raise InputError(f"grid_secondary {cfg.grid_secondary!r} is not 'mix', 'none' or one of the stems")
+    if cfg.beats is None:
+        placed = [p.key for p in parts if p.place]
+        if placed:
+            raise InputError(f"part {placed[0]}: place 'given' needs 'beats', the beats its source was written on")
+    else:   # each of these says how to find the beats, which are given
+        clash = [k for k, v in (("beat_hints", None if bpm is None and first_beat is None else hints),
+                                ("grid_mode", cfg.grid_mode), ("grid_octave", None if octave == "auto" else octave),
+                                ("grid_source", cfg.grid_source), ("grid_secondary", cfg.grid_secondary))
+                 if v is not None]
+        if clash:
+            raise InputError(f"'beats' is the whole grid: it does not go with {', '.join(clash)}")
     if isinstance(cfg.solos, str) and cfg.solos not in ("off", "stems", "labels"):
         raise InputError("solos is 'off', 'stems', 'labels' or a list of section names")
     if cfg.sections is not None and str(cfg.sections).startswith("from:"):
@@ -516,6 +549,36 @@ def _read_allin1_beats(cfg: AssembleConfig, downbeats: bool = False) -> np.ndarr
         return (read_allin1_downbeats if downbeats else read_allin1_beats)(cfg.sections)
     except (KeyError, TypeError, IndexError, ValueError) as e:
         raise InputError(f"sections {cfg.sections}: not an allin1 result ({type(e).__name__}: {e})") from e
+
+
+def read_given_beats(path) -> tuple[str, np.ndarray, np.ndarray]:
+    """The config's `beats` file: (whose beats they are, the beats, the downbeats), seconds of the input audio. The
+    beats end where the engine's do, often seconds before the audio (given_grid goes on from there). An InputError
+    for a file that is not there or not one, and for beats no grid can be: under two, not in order, or the first not
+    at 0, the audio's first sample, which is tick 0 of the chart they come from."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        raise InputError(f"beats {path}: cannot be read ({type(e).__name__}: {e})") from e
+    if not isinstance(data, dict):
+        raise InputError(f"beats {path}: not an object with 'beats' and 'downbeats'")
+
+    def times(key: str) -> np.ndarray:
+        v = data.get(key) if data.get(key) is not None else []
+        if not isinstance(v, list):
+            raise InputError(f"beats {path}: {key} must be a list of seconds")
+        return np.array([_number(x, f"beats {path}: {key}[{i}]") for i, x in enumerate(v)], dtype=np.float64)
+
+    beats, downbeats = times("beats"), times("downbeats")
+    if len(beats) < 2:
+        raise InputError(f"beats {path}: {len(beats)} beats; a grid needs at least two")
+    if abs(beats[0]) > 1e-6:
+        raise InputError(f"beats {path}: the first beat is at {beats[0]:.3f} s, not at 0")
+    back = np.flatnonzero(np.diff(beats) <= 0)
+    if len(back):
+        raise InputError(f"beats {path}: not in order (beat {back[0] + 1} is at {beats[back[0] + 1]:.3f} s, the one "
+                         f"before it at {beats[back[0]]:.3f} s)")
+    return str(data.get("source") or "given"), beats, downbeats
 
 
 def failed_folder(output: Path) -> Path:
@@ -591,6 +654,8 @@ def check_inputs(cfg: AssembleConfig, keep_earlier: Path | None = None) -> None:
         _read_sections(cfg.sections)
         _read_allin1_beats(cfg)
         _read_allin1_beats(cfg, downbeats=True)
+    if cfg.beats is not None:
+        read_given_beats(cfg.beats)
     for folder in (cfg.output, failed_folder(cfg.output)):
         check_output(folder, keep_earlier)
 
@@ -1511,11 +1576,13 @@ def _offset(part: PartConfig, song: TimedSong, tempo: TempoMap, pad: float) -> t
     measured, conc = estimate_offset(times, tempo, pad)
     trusted = RULES.applies(measured, conc, n)
     applied = (measured if trusted else 0.0) if part.offset == "auto" else float(part.offset)
-    info = {"mode": "auto" if part.offset == "auto" else "fixed", "measured": round(measured, 5),
+    if part.place:
+        applied = 0.0   # its notes are where they belong; the measurement is information
+    info = {"mode": part.place or ("auto" if part.offset == "auto" else "fixed"), "measured": round(measured, 5),
             "concentration": round(conc, 4), "evidence": round(n * conc ** 2, 1), "trusted": bool(trusted),
             "applied": round(applied, 5)}
     warnings = []
-    if part.offset == "auto" and not trusted:
+    if part.offset == "auto" and not trusted and not part.place:
         warnings.append(f"part {part.key}: offset {measured * 1000:+.1f} ms measured but not applied "
                         f"(concentration {conc:.2f}, evidence {n * conc ** 2:.0f})")
     return applied, info, warnings
@@ -1528,14 +1595,20 @@ def _halved_slots(rules: QuantizeRules) -> QuantizeRules:
     return replace(rules, straight=2 * rules.straight, triplet=2 * rules.triplet)
 
 
-def part_rules(part: PartConfig, octave: float = 1):
+def part_rules(part: PartConfig, octave: float = 1, given: bool = False):
     """The quantizer's rules for a part: its HOPO rule (HOPO_RULES); on a doubled grid (octave 2) the bass one
     slot level coarser and with no triplet slots (DOUBLED_BASS_SLOTS, DESIGN.md 2.6): the bass engine's onsets spread
     about a 16th either side of the notes at 200 BPM, which the doubled grid's 16ths cannot resolve, and its 8ths that
     far off lie nearer the doubled grid's triplets than its 8ths; on a halved grid (octave 0.5) every part one slot
-    level finer (_halved_slots)."""
+    level finer (_halved_slots). On given beats (`given`, DESIGN.md 2.3 step 8) every part has those finer slots, as
+    nothing tested whether the beats are slow for its notes, but one with "place": "given", which keeps every tick
+    (PLACED)."""
     rules = HOPO_RULES[part.hopo]
-    if octave == 2 and part.instrument == "bass":
+    if part.place:
+        rules = replace(rules, **PLACED)
+    elif given:
+        rules = _halved_slots(rules)
+    elif octave == 2 and part.instrument == "bass":
         rules = replace(rules, straight=DOUBLED_BASS_SLOTS[0], triplet=DOUBLED_BASS_SLOTS[1])
     elif octave == 0.5:
         rules = _halved_slots(rules)
@@ -1557,21 +1630,57 @@ def lyric_rules(octave: float = 1) -> QuantizeRules:
     return RULES
 
 
-def _quantize(part: PartConfig, song: TimedSong, tempo: TempoMap, pad: float, offset: float, octave: float = 1
-              ) -> dict[str, tuple[Track, QuantizeReport]]:
+def _quantize(part: PartConfig, song: TimedSong, tempo: TempoMap, pad: float, offset: float, octave: float = 1,
+              given: bool = False) -> dict[str, tuple[Track, QuantizeReport]]:
     """The part's taken difficulties on our grid, every one moved by the part's offset (_offset), with its rules
-    (part_rules); on the guitar a chord inside a fast run becomes one note (quantize.run_chords, DESIGN.md 2.6)."""
+    (part_rules); on the guitar a chord inside a fast run becomes one note (quantize.run_chords, DESIGN.md 2.6), but
+    not in a part with "place": "given", whose times are _place_given's."""
     levels = {d: p for (i, d), p in song.parts.items() if i == part.from_instrument}
-    rules = part_rules(part, octave)
-    if part.instrument == "guitar":
+    rules = part_rules(part, octave, given)
+    if part.instrument == "guitar" and not part.place:
         rules = replace(rules, run_chord_s=RUN_CHORD_S)
     take = ["expert"] if part.take_difficulties == "expert" else [d for d in DIFFICULTIES if d in levels]
     out = {}
     for d in take:
         p = levels[d]
         clean = TimedPart(part.instrument, d, list(p.notes))  # the tool's phrases go: ours replace them
-        out[d] = quantize_part(clean, tempo, pad, offset, rules, song.beats)
+        out[d] = quantize_part(clean, tempo, pad, offset, rules, None if part.place else song.beats)
     return out
+
+
+def _check_same_beats(part: PartConfig, song: TimedSong, beats: np.ndarray) -> None:
+    """An InputError unless the source of a part with "place": "given" is on the given beats: its own beats (one
+    every quarter note of its tempo map) are theirs, as far as both lists go."""
+    n = min(len(song.beats), len(beats))
+    apart = np.abs(np.asarray(song.beats[:n]) - beats[:n])
+    if n < 2 or apart.max() > SAME_BEATS_S:
+        raise InputError(f"part {part.key}: {part.source} was not written on the beats given (" + (
+            "it has no beats" if n < 2 else f"beat {int(apart.argmax())} is {apart.max() * 1000:.0f} ms from theirs")
+            + "), so its notes have no place in them")
+
+
+def _place_given(part: PartConfig, song: TimedSong, beats: np.ndarray, first: int, tempo: TempoMap, pad: float
+                 ) -> tuple[TimedSong, dict]:
+    """The song with every note of the part, and every sustain's end, on the tick that has its position in the given
+    beats (`beats`, beat 0 being the map's beat `first`): the source's own place, which a slot would change. Only
+    the map's tolerance (cfg.tempo_tolerance against those beats) moves a note, and the record says by how much."""
+    res = tempo.resolution
+
+    def at(t: float) -> float:
+        i = int(np.clip(np.searchsorted(beats, t + 1e-6, "right") - 1, 0, len(beats) - 2))
+        tick = (first + i) * res + round((t - beats[i]) / (beats[i + 1] - beats[i]) * res)
+        return tempo.tick_to_sec(tick) - pad
+
+    def put(n):
+        ends = {"end": at(n.end)} if isinstance(n, TimedNote) and n.end is not None else {}
+        return replace(n, time=at(n.time), **ends)
+
+    parts = {k: replace(p, notes=[put(n) for n in p.notes]) if k[0] == part.from_instrument else p
+             for k, p in song.parts.items()}
+    key = (part.from_instrument, "expert")
+    moved = [abs(b.time - a.time) * 1000 for a, b in zip(song.parts[key].notes, parts[key].notes)]
+    return replace(song, parts=parts), {"rule": "given", "median_ms": round(float(np.median(moved)), 3),
+                                        "max_ms": round(max(moved), 3)}
 
 
 def _ladder(expert: Track, own: dict[str, Track], tempo: TempoMap, sections: list[int],
@@ -1737,6 +1846,50 @@ def _grid_record(g: BeatGrid) -> dict:
     return {"bpm_median": round(g.bpm, 4), "click_bpm": g.stats["click"]["bpm"], "mode": g.mode,
             "confident_share": ev["confident_share"], "n_confident": ev["n_confident"], "n_beats": ev["n_beats"],
             **({"half_beat": g.stats["half_beat"]} if "half_beat" in g.stats else {})}
+
+
+def given_grid(source: str, given: np.ndarray, downbeats: np.ndarray, allin1: np.ndarray | None,
+               duration: float) -> BeatGrid:
+    """The song's grid from an engine's beats (read_given_beats; DESIGN.md 2.3 step 8), as they are: nothing is found
+    or refined. The list goes on at its last period to the audio's end. The bar phase is the one most of its own
+    downbeats vote for, then allin1's by the rule every grid has (beatgrid.with_downbeats, under which a
+    split vote that holds a sure phase leaves it); beat 1 is the first beat, and flagged, when neither votes."""
+    last = given[-1] - given[-2]
+    more = max(math.ceil((duration - given[-1]) / last), 4 - len(given), 0)   # plan_lead_in needs four
+    beats = np.concatenate([given, given[-1] + last * np.arange(1, more + 1)])
+    stats = {"start": {"grid": "given", "source": source, "n_beats": len(given), "last_beat": float(given[-1])},
+             "evidence": {"confident_share": None}, "drift_ms": None,
+             "mode": {"mode": "given", "reason": f"the beats of {source}"},
+             "downbeats": {"phase": 0, "margin": 0.0, "uncertain": True, "source": "none"}}
+    grid = with_downbeats(BeatGrid(beats, np.arange(0, len(beats), 4), "given", stats), downbeats, source=source)
+    grid.stats["downbeats"].pop("kick", None)   # with_downbeats' name for the phase before the vote: here nobody's
+    grid = with_downbeats(grid, allin1)
+    if "kick" in grid.stats["downbeats"]:       # ... and here the engine's own
+        grid.stats["downbeats"]["given"] = grid.stats["downbeats"].pop("kick")
+    return grid
+
+
+def _given_lead_in(grid: BeatGrid, sample_rate: int, min_lead: float, duration: float) -> LeadIn:
+    """plan_lead_in for given beats, `first_beat` being beat 0 of the list. plan_lead_in replaces the beats before the
+    first measure line with evenly spaced ones; a part written on these beats has notes there, so here the bar they
+    are in is filled up in front of them instead, at the opening tempo."""
+    b = grid.beats
+    k = -int(grid.downbeats[0]) % 4
+    whole = np.concatenate([b[0] - float(np.median(np.diff(b[:9]))) * np.arange(k, 0, -1), b])
+    lead = plan_lead_in(whole, range(0, len(whole), 4), sample_rate, min_lead=min_lead, duration=duration)
+    return replace(lead, first_beat=lead.first_beat + k)
+
+
+def given_lyric_octave(bpm: float, allin1: np.ndarray | None, duration: float = math.inf,
+                       rules: OctaveRules = OCTAVE_RULES) -> tuple[int, dict]:
+    """(octave, record) for lyric_rules on given beats, whose octave nothing tests: 2 when they run at twice allin1's
+    rate, halving_test's measure (2 within rules.halve_tolerance, over at least rules.halve_min_beats of allin1's);
+    without that many, when their median tempo is over BPM_RANGE's top. Else 1."""
+    _, test = halving_test(bpm, allin1, duration, rules)
+    ratio = test["rate_ratio"]
+    twice = bpm > BPM_RANGE[1] if ratio is None else abs(ratio / 2 - 1) <= rules.halve_tolerance
+    return 2 if twice else 1, {"octave": 2 if twice else 1, "bpm": round(bpm, 4),
+                               **{k: test[k] for k in ("allin1_beats", "allin1_bpm", "rate_ratio")}}
 
 
 def allin1_start(allin1: np.ndarray | None, grid_bpm: float, duration: float = math.inf
@@ -1925,6 +2078,13 @@ def _octave_pass(cfg: AssembleConfig, first: BeatGrid, onsets: dict[str, list[fl
                                   f"no evidence at {2 * first.bpm:.1f} BPM: check the tempo"]
 
 
+def _config_record(cfg: AssembleConfig) -> dict:
+    """report.json's `config`; `beats` and a part's `place` only when set, so a report without them is as it was
+    before there were any."""
+    parts = [{k: v for k, v in asdict(p).items() if k != "place" or v is not None} for p in cfg.parts]
+    return {k: v for k, v in {**asdict(cfg), "parts": parts}.items() if k != "beats" or v is not None}
+
+
 def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | None = None,
              art: dict | None = None, pipeline: dict | None = None,
              keep_earlier: Path | None = None) -> AssembleResult:
@@ -1945,10 +2105,13 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
     check_inputs(cfg, keep_earlier)
     songs = {p.key: _import(p) for p in cfg.parts}  # a bad source fails here, before any audio work
     takes = {p.key: _import_takes(p, songs[p.key]) for p in cfg.parts}
+    given = read_given_beats(cfg.beats) if cfg.beats is not None else None
+    for p in cfg.parts:
+        if p.place:
+            _check_same_beats(p, songs[p.key], given[1])
     sr = SAMPLE_RATE
     warnings: list[str] = []
-    report: dict[str, Any] = {"config": _jsonable({**asdict(cfg), "parts": [asdict(p) for p in cfg.parts]}),
-                              "pipeline": pipeline}
+    report: dict[str, Any] = {"config": _jsonable(_config_record(cfg)), "pipeline": pipeline}
 
     # 1. audio and stems (a file ffmpeg cannot read is an InputError)
     mix = A.decode(cfg.audio, sr)
@@ -1970,26 +2133,36 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
     levels_db = {name: frame_levels(y, sr) for name, y in stems.items()}
 
     # 2. grid, lead-in, tempo map
-    src = cfg.grid_source or ("drums" if "drums" in stems else "mix")
-    sec = cfg.grid_secondary if cfg.grid_secondary is not None else (
-        next((n for n in STEMS_FOR["guitar"] if n in stems and n != src), None) if src != "mix" else None)
-    sec = sec or None
-    grid_audio = mix if src == "mix" else stems[src]
-    features = onset_features(grid_audio, sr)  # once, for both passes and the backbeat test
-    second_stem = (mix if sec == "mix" else stems[sec]) if sec else None
-    grid = beat_grid(grid_audio, sr, duration=duration, bpm=cfg.bpm, first_beat=cfg.first_beat, mode=cfg.grid_mode,
-                     secondary=second_stem, features=features)
-    onsets = {p.key: sorted({n.time for n in songs[p.key].parts[(p.from_instrument, "expert")].notes})
-              for p in cfg.parts}
-    grid, octave, octave_stats, octave_reason, warn = _octave_pass(
-        cfg, grid, onsets, features if src == "drums" else None,
-        lambda bpm, bpm_range, start=None, half_beat=True, line_test=False: beat_grid(
-            grid_audio, sr, duration=duration, bpm=bpm, mode=cfg.grid_mode, secondary=second_stem, features=features,
-            bpm_range=bpm_range, half_beat=half_beat, keep_line=True, start=start, line_test=line_test),
-        _read_allin1_beats(cfg), duration)
-    warnings += warn
-    grid = with_downbeats(grid, _read_allin1_beats(cfg, downbeats=True))  # the bar phase (DESIGN.md 2.3 step 4)
-    lead = plan_lead_in(grid.beats, grid.downbeats, sr, min_lead=cfg.lead_in, duration=duration)
+    if given is not None:
+        src, sec, octave = given[0], None, 1
+        allin1 = _read_allin1_beats(cfg)
+        grid = given_grid(*given, _read_allin1_beats(cfg, downbeats=True), duration)
+        lyric_octave, of_lyrics = given_lyric_octave(60.0 / float(np.median(np.diff(given[1]))), allin1, duration)
+        octave_reason = "the beats are given: no octave test"
+        octave_stats = {"octave": octave, "reason": octave_reason, "lyrics": of_lyrics}
+        lead = _given_lead_in(grid, sr, cfg.lead_in, duration)
+    else:
+        src = cfg.grid_source or ("drums" if "drums" in stems else "mix")
+        sec = cfg.grid_secondary if cfg.grid_secondary is not None else (
+            next((n for n in STEMS_FOR["guitar"] if n in stems and n != src), None) if src != "mix" else None)
+        sec = sec or None
+        grid_audio = mix if src == "mix" else stems[src]
+        features = onset_features(grid_audio, sr)  # once, for both passes and the backbeat test
+        second_stem = (mix if sec == "mix" else stems[sec]) if sec else None
+        grid = beat_grid(grid_audio, sr, duration=duration, bpm=cfg.bpm, first_beat=cfg.first_beat, mode=cfg.grid_mode,
+                         secondary=second_stem, features=features)
+        onsets = {p.key: sorted({n.time for n in songs[p.key].parts[(p.from_instrument, "expert")].notes})
+                  for p in cfg.parts}
+        grid, octave, octave_stats, octave_reason, warn = _octave_pass(
+            cfg, grid, onsets, features if src == "drums" else None,
+            lambda bpm, bpm_range, start=None, half_beat=True, line_test=False: beat_grid(
+                grid_audio, sr, duration=duration, bpm=bpm, mode=cfg.grid_mode, secondary=second_stem, features=features,
+                bpm_range=bpm_range, half_beat=half_beat, keep_line=True, start=start, line_test=line_test),
+            _read_allin1_beats(cfg), duration)
+        warnings += warn
+        grid = with_downbeats(grid, _read_allin1_beats(cfg, downbeats=True))  # the bar phase (DESIGN.md 2.3 step 4)
+        lead = plan_lead_in(grid.beats, grid.downbeats, sr, min_lead=cfg.lead_in, duration=duration)
+        lyric_octave = octave
     tm = TempoMap.from_beats(lead.beats, bars=lead.bars, tolerance=cfg.tempo_tolerance)
     tm_offset = offset_map(tm, lead.beats, octave, cfg.tempo_tolerance)
     pad = lead.pad_seconds
@@ -2008,13 +2181,15 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
                       "drift_ms": grid.stats["drift_ms"], "octave": octave, "octave_reason": octave_reason,
                       "octave_stats": octave_stats, "stats": _jsonable(grid.stats)}
     db = grid.stats["downbeats"]
+    before, whose = (db.get("kick"), "the kick") if given is None else (db.get("given"), src)
     if db["uncertain"]:
         warnings.append(f"downbeats uncertain (bar-phase margin {db['margin']:.3f}): " + (
-            "allin1's downbeats fall on more than one beat of the bar: check where beat 1 is"
-            if db["source"] == "allin1" else "check that beat 1 is on the kick"))
-    elif db["source"] == "allin1" and not db["kick"]["uncertain"] and db["kick"]["phase"] != db["phase"]:
-        warnings.append(f"downbeats follow allin1's, {(db['phase'] - db['kick']['phase']) % 4} beat(s) after the "
-                        f"kick's beat 1 (bar-phase margin {db['kick']['margin']:.3f}): check where beat 1 is")
+            "check that beat 1 is on the kick" if db["source"] == "kick" else
+            "no downbeats were given: check where beat 1 is" if db["source"] == "none" else
+            f"{db['source']}'s downbeats fall on more than one beat of the bar: check where beat 1 is"))
+    elif db["source"] == "allin1" and before and not before["uncertain"] and before["phase"] != db["phase"]:
+        warnings.append(f"downbeats follow allin1's, {(db['phase'] - before['phase']) % 4} beat(s) after "
+                        f"{whose}'s beat 1 (bar-phase margin {before['margin']:.3f}): check where beat 1 is")
     if not cfg.grid_mode and grid.stats["start"]["grid"] == "line" and abs(share - FREE_SHARE) < MODE_MARGIN:
         warnings.append(f"grid mode {grid.mode} chosen on a thin margin (confident share {share:.3f} against "
                         f"{FREE_SHARE}); grid_mode overrides it")
@@ -2053,7 +2228,7 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
     by_inst: dict[str, dict[str, Track]] = {}
     report["parts"] = {}
     for part in cfg.parts:
-        song, spliced = songs[part.key], None
+        song, spliced, placed_at = songs[part.key], None, None
         applied, offset, warn = _offset(part, song, tm_offset, pad)
         if tm_offset is not tm:
             offset["map"] = "the halved grid's beats with their midpoints: the first grid's level (offset_map)"
@@ -2063,7 +2238,10 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
                                           [(tm.tick_to_sec(t) - pad, n) for t, n in sections], applied)
             if not sections:
                 warnings.append(f"part {part.key}: takes need sections to splice by; the source alone is used")
-        q = _quantize(part, song, tm, pad, applied, octave)
+        if part.place:
+            song, placed_at = _place_given(part, song, grid.beats, lead.first_beat, tm, pad)
+        rules = part_rules(part, octave, given is not None)
+        q = _quantize(part, song, tm, pad, applied, octave, given is not None)
         by_inst[part.instrument] = {d: track for d, (track, _) in q.items()}
         src_counts = {d: len({n.time for n in p.notes}) for (i, d), p in songs[part.key].parts.items()
                       if i == part.from_instrument}
@@ -2071,10 +2249,12 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
             "instrument": part.instrument, "source": str(part.source), "source_instrument": part.from_instrument,
             "time_shift": part.time_shift, "take_difficulties": part.take_difficulties, "hopo": part.hopo,
             "source_onsets": src_counts, "offset": offset,
-            "slots": {"straight": part_rules(part, octave).straight, "triplet": part_rules(part, octave).triplet},
+            "slots": {"straight": rules.straight, "triplet": rules.triplet},
             "quantize": {d: _jsonable(asdict(r)) for d, (_, r) in q.items()}}
         if spliced is not None:
             report["parts"][part.key]["takes"] = spliced
+        if placed_at is not None:
+            report["parts"][part.key]["place"] = placed_at
         stem = next((s for s in STEMS_FOR[part.instrument] if s in levels_db), None)
         if stem and part.trim_silence:
             by_inst[part.instrument], removed = trim_silent_edges(by_inst[part.instrument], levels_db[stem], tm, pad)
@@ -2130,7 +2310,7 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
         tracks += _ladder(placed[CHART_INSTRUMENT[part.instrument]], own, tm, [t for t, _ in sections], loud)
     chart = fit_chart(Chart(info, tm, sections, [t for t in tracks if LEVEL_KEY[t.difficulty] in cfg.levels]))
     if lyrics is not None:   # only the counts go into the report
-        rules = lyric_rules(octave)
+        rules = lyric_rules(lyric_octave)
         phrases, stats = L.place(lyrics.lyrics, lyrics.starts, tm, pad,
                                  end_tick=last_tick_by(tm, song_end - CLIP_MARGIN_S), rules=rules)
         chart.lyrics = L.events(phrases)
@@ -2248,7 +2428,8 @@ def shareable_report(report: dict, cfg: AssembleConfig) -> str:
     the caller in this process."""
     from .diagnostics import home_pattern, scrub   # it imports clonehero, and cli both
     work = cfg.audio.resolve().parent
-    given = [cfg.audio, cfg.output, failed_folder(cfg.output), cfg.album_art, cfg.background, *cfg.stems.values()]
+    given = [cfg.audio, cfg.output, failed_folder(cfg.output), cfg.album_art, cfg.background, cfg.beats,
+             *cfg.stems.values()]
     given += [p for part in cfg.parts for p in (part.source, *part.takes)]
     if cfg.sections is not None and not str(cfg.sections).startswith("from:"):
         given.append(Path(cfg.sections))

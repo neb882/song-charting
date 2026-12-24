@@ -864,6 +864,29 @@ input file ──ffmpeg (bundled), gapless──► mix: 44.1 kHz stereo float32
        holds 75.0 BPM; at 90 s it reads 76.0 and the start beats win the test). The test then keeps the start
        beats, today's grid: never worse than before, but not fixed.
 
+8. **Beats an engine gives** (the new engine's order 1) [code; no engine sets the keys yet]. A part written by an
+   engine that finds its own beats (Fretformer 3) already sits on exact fractions of those beats, and a grid of ours
+   under it only moves its notes. So the config may name a `beats` file, `{"source", "beats", "downbeats"}` in seconds
+   of the input, and mark that engine's parts `"place": "given"`. Without the two keys nothing here runs, and
+   assemble.json and report.json have no field for it.
+   - **The grid is the file's beats** (`assemble.given_grid`): steps 1 to 3 and the octave pass do not run, nor does
+     anything test the notes' density. The list usually ends some seconds before the audio (0.6 to 14 s on 24 songs);
+     it goes on at its last period, without a warning. An unreadable file, under two beats, beats out of order or a
+     first beat not at 0 is an InputError, and so is `beats` beside a setting of the beat finder.
+   - **The bar phase** is the one most of the file's downbeats vote for, then allin1's by step 4's rule, the file's
+     phase in the kick's place. The meter stays 4/4.
+   - **The lead-in keeps the beats before the first bar line** (`_given_lead_in`): step 6's `plan_lead_in` spaces them
+     evenly, but this part can have notes there. A bar is filled up in front of them instead.
+   - **A part with `"place": "given"`** keeps each note's position in the beat, to the tick, and its sustains' ends
+     (`_place_given`): no slots, no offset, no tap rule and no fast-chord rule (§2.6). The chord limits, the shortest
+     sustain, the spacing, the trim where the stem is silent (§2.8), the clip at the audio's end and the final check
+     stay. Its source must be on the same beats, within 1 ms, or it is an InputError.
+   - **Every other part** (ADTOF's drums) snaps to 8 straight and 6 triplet slots a beat, always, with its own offset
+     measured on these beats: nothing tested whether the beats are slow for its notes.
+   - **Lyrics** take the coarse slots (§2.15) when the beats run at twice allin1's rate (`given_lyric_octave`:
+     step 7's halving statistic, 2 within 10 % over at least 16 of allin1's beats); without those beats, when the
+     median tempo is over 185 BPM.
+
 **Whole-song runs tonight** [here, beatgrid run].
 
 Test song, against the guitar audit's 800 local drum beats (rising-edge picker, found within ±60 ms of the rigid grid):
@@ -1329,6 +1352,10 @@ The quantizer is the only place where seconds become ticks (Resolution 192). It 
      32 ms at 154).
      `SLOT_PRIOR` is keyed by the slot's level on the chart's own grid, so on a halved grid the first grid's odd
      16ths take the 1/32 prior (0.020 for 0.17): the humans' mix at their level.
+   - **On beats an engine gives** (§2.3 step 8): the part written on them keeps its places (`assemble.PLACED`: every
+     tick is a slot, and the tap and fast-chord rules are off), and every other part, the bass too, has the halved
+     grid's 8 and 6 slots. The prior still applies: beside a beat line a 1/32 snaps to the line above about 152 BPM
+     (closer than 49 ms), and the spacing rule then usually moves one of the two on by a slot.
    - **The bass on a doubled grid** (M5-01; decided 2026-11-05, an amendment to the order's "no change to the slot
      levels"; its triplet slots removed by M6-02): on a grid the octave pass doubled (§2.3 step 7), the bass part
      snaps one slot level coarser, to the grid's 8ths only (`assemble.DOUBLED_BASS_SLOTS` (2, 0), report.json's
