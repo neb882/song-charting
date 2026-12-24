@@ -553,10 +553,12 @@ def test_a_song_the_new_engine_cannot_chart_goes_on_with_the_other(web):
     assert b.js(button) is None
 
 
-def test_two_charts_of_one_song_say_who_made_them(web):
+def test_two_charts_of_one_song_say_who_made_them(web, monkeypatch):
     """A song with one chart says nothing of an engine; charted differently with the other one, asked for in the panel,
     both rows of Your charts and the Done screen say which made it, and the list's rows too (breaks: the engine said of
     every chart; the panel sending the chart's own engine; two charts nobody can tell apart)."""
+    from test_ui_remembered import first_engine
+    first_engine(monkeypatch, OLD)   # whose chart is the first here
     b = web.open()
     web.end("Glass Harbour")
     web.chart("Glass Harbour")
