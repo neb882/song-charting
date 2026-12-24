@@ -400,12 +400,13 @@ function fillMany(ups) {
   editedLine(ups);
 }
 
-// a song whose chart here was edited by hand since songcharter made it: charted again, that chart is kept
+// a song whose chart folder somebody changed since songcharter made it (the notes, the cover, song.ini, a file added
+// or removed): charted again, that folder is kept
 function editedLine(ups) {
   const n = ups.filter((u) => u.edited).length;
   text($("edited-line"), ups.length > 1 ?
-    `You edited the chart of ${n} of these songs by hand. Charting them again makes new charts; what you edited is kept.` :
-    "You edited this song's chart by hand. Charting it again makes a new chart; the one you edited is kept.").hidden = !n;
+    `You changed files in the chart folder of ${n} of these songs: charting them again makes new ones, and yours are kept.` :
+    "You changed files in this song's chart folder: charting it again makes a new one, and yours is kept.").hidden = !n;
 }
 
 function clearPicture(key) {
@@ -1290,7 +1291,7 @@ async function loadResults(job) {
 function renderBuilt(res) {
   $("built-row").hidden = !res.folder;
   $("open-built").title = res.windows_path || "";
-  $("earlier-row").hidden = !res.earlier;   // the chart this one replaced (edited by hand, say)
+  $("earlier-row").hidden = !res.earlier;   // the chart this one replaced (one with files he changed, say)
 }
 
 // the album art beside the song's name, and a line when there is a background

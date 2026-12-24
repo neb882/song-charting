@@ -84,10 +84,11 @@ The output folder is replaced only by a build that passes the gate. A build the 
 sync) leaves both as they were.
 
 With `assemble(config, keep_earlier=<folder>)` (the page's charts: `songcharter chart --keep-earlier`) a build never
-destroys what it replaces: at the swap, an earlier folder whose notes.chart differs from the new one, or that holds
-files of the person's own, moves whole to `<folder>/<yyyyMMdd-HHmmss>/<its name>` (`_swap`), so `check_output` has
-nothing to refuse there. A failed build edited by hand is left where it is by the next good one. report.json's
-`notes_sha256` is the notes.chart as built, by which `edited` tells a chart edited since.
+destroys what it replaces: report.json's `files` has the SHA-256 of every other file as built, by which `as_built`
+tells a folder nobody has touched since. Only such a folder, with the same notes.chart as the new one, is replaced in
+place; any other (a file changed, added or removed, other notes, or a chart from before `files` was recorded) moves
+whole to `<folder>/<yyyyMMdd-HHmmss>/<its name>` at the swap (`_swap`), so `check_output` has nothing to refuse there.
+The next good build clears a failed one only when `as_built` says that nobody touched it.
 
 The config (JSON; relative paths are relative to the config file, keys starting with "_" are ignored):
 
@@ -120,7 +121,6 @@ from __future__ import annotations
 
 import bisect
 import errno
-import hashlib
 import json
 import math
 import os
@@ -146,6 +146,7 @@ from .package import SPLIT_PARTS, PackageResult, build_song_folder
 from .quantize import (RULES, RUN_CHORD_S, TRACK_DIFFICULTY, TRACK_INSTRUMENT, QuantizeReport, QuantizeRules,
                        estimate_offset, quantize_part, sustain_kept)
 from .reduce import LEVELS, Issue, check_reductions, hopo_states, reduce_level
+from .runtime import file_sha256
 from .sections import (read_allin1, read_allin1_beats, read_allin1_downbeats, sections_from_chart,
                        sections_from_segments)
 from .starpower import SOLO_RULES, check_phrases, fill_crash_share, fit_chart, place_phrases, stem_confirm
@@ -196,6 +197,8 @@ SPLIT_AUDIO = {"guitar.ogg", "bass.ogg", "drums.ogg"}
 # a background is ours only when the earlier build's report.json says it wrote it (`_ours`): v0.1 wrote none, so one
 # in a folder it made is the person's, which a build refuses to replace, as v0.1 did (M5-12)
 BACKGROUNDS = {"background.png", "background.jpg", "background.jpeg"}
+# so is album art where that report has an `art` record (from M4-11 on); without one album.* is ours, as v0.1 had it
+ALBUM_ART = {"album.png", "album.jpg", "album.jpeg"}
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg")   # album art and backgrounds as Clone Hero reads them
 _HARMLESS_FILES = {"thumbs.db", "desktop.ini"}  # and names starting with "."; left where they are
 FAILED_SUFFIX = ".failed"  # a build the gate fails goes to <output>.failed
@@ -518,35 +521,51 @@ def failed_folder(output: Path) -> Path:
 
 
 def _ours(folder: Path) -> set[str]:
-    """The names (lower case) an earlier build in `folder` may have left there: OUTPUT_FILES but the backgrounds and
-    the split audio files, the split files its report.json's `audio_files` lists (M8-12), and the background its
-    report.json's `art` says it added, while the file there still has the size it recorded (a
-    picture the person put in its place under the same name is theirs). A background nothing recorded is the
-    person's."""
+    """The names (lower case) an earlier build in `folder` may have left there: OUTPUT_FILES but the pictures and the
+    split audio files, the split files its report.json's `audio_files` lists (M8-12), and the pictures its
+    report.json's `art` says it added, while the file there is still the one it wrote (`_added`). A background nothing
+    recorded is the person's; album art is the person's only when the report's `art` says that the build added none,
+    or another."""
     names = OUTPUT_FILES - BACKGROUNDS - SPLIT_AUDIO
     try:
         report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
         names |= {str(f).lower() for f in report.get("audio_files") or []} & SPLIT_AUDIO
-        record = report["art"]["background"]
-        name = str(record.get("file")).lower()
-        if record.get("added") is True and name in BACKGROUNDS:
-            size = record.get("bytes")
-            there = [p for p in folder.iterdir() if p.is_file() and p.name.lower() == name]
-            if not isinstance(size, int) or all(p.stat().st_size == size for p in there):
-                names |= {name}
+        album = report["art"].get("album_art")
+        if isinstance(album, dict) and isinstance(album.get("added"), bool):
+            names = names - ALBUM_ART | _added(folder, report, album, ALBUM_ART)
+        names |= _added(folder, report, report["art"]["background"], BACKGROUNDS)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):   # no record, or not one of ours
         pass
     return names
 
 
+def _added(folder: Path, report: dict, record: dict, pictures: set[str]) -> set[str]:
+    """The name in `pictures` that `record` (one of the report's `art`) says the build added, or none when the file
+    there has another size or SHA-256 than the report has for it: a picture the person put in its place."""
+    name = str(record.get("file")).lower()
+    if record.get("added") is not True or name not in pictures:
+        return set()
+    size, sha = record.get("bytes"), (report.get("files") or {}).get(record["file"])
+    for p in folder.iterdir():
+        if p.is_file() and p.name.lower() == name and (
+                isinstance(size, int) and p.stat().st_size != size or sha is not None and file_sha256(p) != sha):
+            return set()
+    return {name}
+
+
+def _clutter(p: Path) -> bool:
+    """Whether `p` is a file the system leaves in a folder (Thumbs.db, a name starting with "."): nobody's."""
+    return p.is_file() and (p.name.lower() in _HARMLESS_FILES or p.name.startswith("."))
+
+
 def _foreign(folder: Path) -> list[str]:
     """What an existing output folder holds that a build does not write (OS clutter such as Thumbs.db aside), or
-    that no earlier build there wrote (a background.* of the person's: `_ours`)."""
+    that no earlier build there wrote (a picture of the person's: `_ours`)."""
     if not folder.is_dir():
         return []
-    ours = _ours(folder) | _HARMLESS_FILES
+    ours = _ours(folder)
     return sorted(p.name for p in folder.iterdir()
-                  if not (p.is_file() and (p.name.lower() in ours or p.name.startswith("."))))
+                  if not (_clutter(p) or p.is_file() and p.name.lower() in ours))
 
 
 def check_inputs(cfg: AssembleConfig, keep_earlier: Path | None = None) -> None:
@@ -1562,21 +1581,24 @@ def _ladder(expert: Track, own: dict[str, Track], tempo: TempoMap, sections: lis
     return out
 
 
-def _notes_sha(folder: Path) -> str:
-    return hashlib.sha256((folder / "notes.chart").read_bytes()).hexdigest()
+def _files(folder: Path) -> set[str]:
+    """The names in a song folder but report.json and the system's clutter."""
+    return {p.name for p in folder.iterdir() if p.name != "report.json" and not _clutter(p)}
 
 
-def edited(folder: Path) -> bool | None:
-    """Whether the notes.chart in a built song folder is no longer the one the build wrote (its report.json's
-    `notes_sha256`): somebody edited it. None when that cannot be told (a chart from before it was recorded)."""
+def as_built(folder: Path) -> bool | None:
+    """Whether a song folder is exactly as its build left it, by its report.json's `files`: True when every file
+    listed is there, unchanged, and nothing else is but the system's clutter; False when somebody changed, added or
+    removed one; None when that cannot be told (a chart from before `files` was recorded, or a file that cannot be
+    read). Only True allows deleting what is there."""
     try:
-        built = json.loads((folder / "report.json").read_text(encoding="utf-8"))["notes_sha256"]
-        return _notes_sha(folder) != built
-    except (OSError, ValueError, KeyError, TypeError):
+        built = json.loads((folder / "report.json").read_text(encoding="utf-8"))["files"]
+        return set(built) == _files(folder) and all(file_sha256(folder / n) == sha for n, sha in built.items())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
-def _keep_folder(keep: Path, name: str) -> Path:
+def keep_folder(keep: Path, name: str) -> Path:
     """<keep>/<yyyyMMdd-HHmmss>/<name>, its parent made, and never one that was there (-2, -3, ... after the time)."""
     keep.mkdir(parents=True, exist_ok=True)
     stamp, n = time.strftime("%Y%m%d-%H%M%S"), 1
@@ -1590,12 +1612,12 @@ def _keep_folder(keep: Path, name: str) -> Path:
 
 
 def _swap(staging: Path, target: Path, keep: Path) -> Path:
-    """Put a finished build in `target`'s place and move the folder that was there, whole, to `_keep_folder(keep)`:
+    """Put a finished build in `target`'s place and move the folder that was there, whole, to `keep_folder(keep)`:
     where it went. Two renames, so no folder is half made at any moment; when `keep` is on another file system, the
     old folder is copied there first and deleted last. When it fails, `target` is as it was, and a ToolError says so."""
     dest = None
     try:
-        dest = _keep_folder(keep, target.name)
+        dest = keep_folder(keep, target.name)
         shutil.copymode(target, staging)   # mkdtemp's folder is its owner's alone
         try:
             os.rename(target, dest)
@@ -1630,12 +1652,11 @@ def _swap(staging: Path, target: Path, keep: Path) -> Path:
 
 def _install(staging: Path, target: Path, keep: Path | None = None) -> Path | None:
     """Move a finished build from its staging folder into `target`, replacing what an earlier build left there
-    (check_inputs made sure it holds nothing else to lose; a background no earlier build wrote stays: `_ours`). With
-    `keep`, an earlier folder with another notes.chart or any file of the person's goes there first (`_swap`): where
-    it went, else None."""
+    (check_inputs made sure it holds nothing else to lose; a picture no earlier build wrote stays: `_ours`). With
+    `keep`, an earlier folder goes there first (`_swap`), unless it is `as_built` with the new build's notes.chart:
+    where it went, else None."""
     if keep is not None and target.is_dir() and any(target.iterdir()):
-        notes = target / "notes.chart"
-        if _foreign(target) or not notes.is_file() or _notes_sha(target) != _notes_sha(staging):
+        if not (as_built(target) and file_sha256(target / "notes.chart") == file_sha256(staging / "notes.chart")):
             return _swap(staging, target, keep)
     target.mkdir(parents=True, exist_ok=True)
     new = {p.name for p in staging.iterdir()}
@@ -2111,7 +2132,6 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
                           "length_difference": pkg.sync.length_difference,
                           "of": "the files summed" if len(pkg.files) > 1 else "song.ogg", "files": pkg.tracks}
         report["audio_files"] = list(pkg.files)
-        report["notes_sha256"] = _notes_sha(staging)
         report["ratings"] = {PART_INSTRUMENT[k]: v for k, v in ratings.items()}
         report["rating_features"] = features
         report["preview_start_ms"] = info.preview_start_ms
@@ -2155,6 +2175,7 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
                           "by_kind": _count(issues), "scan_chart": record.get("scan_chart"),
                           "issues": [asdict(i) for i in issues]}
         report["warnings"] = warnings
+        report["files"] = {name: file_sha256(staging / name) for name in sorted(_files(staging))}   # as_built's
         (staging / "report.json").write_text(json.dumps(_jsonable(report), indent=1, ensure_ascii=False) + "\n",
                                              encoding="utf-8")
         earlier = _install(staging, target, keep_earlier)
@@ -2162,7 +2183,7 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
         shutil.rmtree(staging, ignore_errors=True)
         raise
     failed = failed_folder(cfg.output)
-    if not errors and (keep_earlier is None or edited(failed) is False):
+    if not errors and (keep_earlier is None or as_built(failed)):
         _remove_build(failed)  # an earlier failed build is stale now
     return AssembleResult(target, chart, report, grid, lead, replace(pkg, folder=target), issues, earlier)
 

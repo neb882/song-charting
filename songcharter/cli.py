@@ -356,8 +356,8 @@ def main(argv: list[str] | None = None) -> int:
                         "song.ogg the rest): the music does not drop out on a missed note")
     c.add_argument("--keep-earlier", type=Path, metavar="DIR",
                    help="move what is in the output folder to DIR/<date and time>/<its name> when the new chart takes "
-                        "its place, unless its notes are the same, instead of replacing it (the page does this; "
-                        "without it, an output folder with files of your own is refused)")
+                        "its place, unless it is an untouched chart with the same notes, instead of replacing it (the "
+                        "page does this; without it, an output folder with files of your own is refused)")
     for flag, key in (("--title", "name"), ("--artist", "artist"), ("--album", "album"), ("--year", "year"),
                       ("--genre", "genre")):
         c.add_argument(flag, dest=f"meta_{key}", metavar="TEXT",

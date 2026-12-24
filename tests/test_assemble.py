@@ -2,6 +2,7 @@
 .chart running 30 ms late with its own Hard, and a trimmed-audio .mid for bass and drums), then the gate's checks,
 the config and the command line on their own. Only synthetic audio and charts are used."""
 import io
+import hashlib
 import json
 import math
 import shutil
@@ -523,7 +524,8 @@ def _contents(folder):
 
 def test_a_failed_gate_leaves_the_output_alone(built, tmp_path, monkeypatch, capsys):
     """A build the gate fails goes to <output>.failed (exit 1) and the earlier build in <output> stays as it was;
-    the next good build replaces <output>, an earlier build's extra file and the stale .failed included."""
+    the next good build replaces <output>, an earlier build's extra file and the stale .failed included. report.json's
+    `files` has every other file's hash, so as_built knows both folders."""
     root, result, _ = built
     out = (tmp_path / "Click Song").resolve()
     shutil.copytree(result.folder, out)
@@ -540,7 +542,12 @@ def test_a_failed_gate_leaves_the_output_alone(built, tmp_path, monkeypatch, cap
     report = json.loads((failed / "report.json").read_text(encoding="utf-8"))
     assert not report["gate"]["ok"] and report["folder"] == str(failed)
     monkeypatch.setattr(assemble_module, "verify_folder", real)
+    assert set(report["files"]) == {"notes.chart", "song.ini", "song.ogg"}
+    assert assemble_module.as_built(failed) is True and assemble_module.as_built(out) is True
     (out / "album.jpg").write_bytes(b"an earlier build's art")
+    record = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    record["art"]["album_art"] = {"added": True, "file": "album.jpg", "from": "given"}
+    (out / "report.json").write_text(json.dumps(record), encoding="utf-8")
     assert main(["assemble", str(root / "song.json"), "--out", str(out)]) == 0
     assert [p.name for p in tmp_path.iterdir()] == ["Click Song"]
     assert sorted(_contents(out)) == ["notes.chart", "report.json", "song.ini", "song.ogg"]
@@ -1078,6 +1085,40 @@ def test_a_persons_background_in_an_earlier_builds_folder_is_kept(tmp_path):
     (failed / "background.png").write_bytes(mine)
     assemble_module._remove_build(failed)
     assert [p.name for p in failed.iterdir()] == ["background.png"]
+
+
+def test_a_persons_album_art_in_an_earlier_builds_folder_is_kept(tmp_path):
+    """album.* is the person's where the earlier build's report.json says that it added none, or another one, or has
+    another size or SHA-256 for it: the output check refuses the folder and nothing deletes the picture. One the build
+    recorded is its own, and so is any where the report does not say (v0.1's), which every release replaces (breaks:
+    album.* always ours; a report without the record refused; the hash not compared)."""
+    mine = b"the person's own cover"
+
+    def earlier(name, art, files=None):
+        out = _earlier_build(tmp_path / name, report=json.dumps({"art": {
+            "album_art": art, "background": {"added": False, "file": None}}, **({"files": files} if files else {})}))
+        (out / "album.jpg").write_bytes(mine)
+        return out
+
+    wrote = {"added": True, "file": "album.jpg"}
+    for i, (art, files) in enumerate((
+            ({"added": False, "file": None}, None), ({"added": True, "file": "album.png"}, None),
+            ({**wrote, "bytes": 4}, None), ({**wrote, "bytes": len(mine)}, {"album.jpg": "0" * 64}))):
+        out = earlier(f"Mine {i}", art, files)
+        with pytest.raises(InputError, match=r"holds what a build does not write \(album.jpg\)"):
+            assemble_module.check_output(out)
+        assemble_module._remove_build(out)
+        assert _contents(out) == {"album.jpg": mine}
+    sha = hashlib.sha256(mine).hexdigest()
+    for i, (art, files) in enumerate(((wrote, None), ({**wrote, "bytes": len(mine)}, {"album.jpg": sha}),
+                                      (None, None), ({}, None))):
+        out = earlier(f"Ours {i}", art, files)
+        assemble_module.check_output(out)
+        assemble_module._remove_build(out)
+        assert not out.exists()
+    out = _earlier_build(tmp_path / "v0.1", report='{"gate": {"ok": true}}')
+    (out / "album.jpg").write_bytes(mine)
+    assemble_module.check_output(out)
 
 
 def test_cli_help_and_errors(tmp_path, capsys):

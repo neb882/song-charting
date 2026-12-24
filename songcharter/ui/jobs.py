@@ -24,9 +24,10 @@
     is clonehero.py's copy, C:\\Users\\<profile>\\Documents\\Clone Hero\\Songs\\.<name>.songcharter-<8 hex>.tmp\\
     background.jpg: 178 characters with a 20-character profile, 187 with OneDrive's Documents, under Windows' 259.
   * **The chart that was there** (`--keep-earlier=<home>/replaced`): a plain chart again goes into the first one's
-    folder, and the build moves an earlier chart whose notes differ (edited by hand, say), with every file in it, to
-    <home>/replaced/<stamp>/<its name> when the new one takes its place (assemble._swap), never before. A chart that
-    ends without a result after that (a cancel during the preview, a crash) puts it back (`_put_back`).
+    folder, and the build moves the earlier chart, whole, to <home>/replaced/<stamp>/<its name> when the new one
+    takes its place (assemble._swap), never before, unless nobody touched it (assemble.as_built) and its notes are
+    the same. A chart that ends without a result after that (a cancel during the preview, a crash) puts it back
+    (`_put_back`).
   * **Reading the child:** its stderr, with its stdout merged in (one ordered stream, and no pipe left unread), line
     by line (UTF-8, errors="replace"). Every line goes to <home>/logs/job-<yyyyMMdd-HHmmss>.log; each
     `@@songcharter <json>` line is an event, kept with "at" (the server's clock when it was read: the page's ticking
@@ -315,6 +316,14 @@ def partial_folders(out: Path) -> list[Path]:
 
 def _stamp() -> str:
     return time.strftime("%Y%m%d-%H%M%S")
+
+
+def _rmdir(folder: Path) -> None:
+    """Delete `folder` when it is empty."""
+    try:
+        folder.rmdir()
+    except OSError:
+        pass
 
 
 def pid_path(home: Path) -> Path:
@@ -614,13 +623,17 @@ class Jobs:
 
     def _put_back(self, job: Job) -> None:
         """A chart that ended without a result after its build took the earlier chart's place (its `earlier` event):
-        the earlier one back where it was, and the unfinished one away. When a rename fails, both stay as they are."""
+        the earlier one back where it was, and the unfinished one away, into replaced/ when somebody has touched it
+        since (assemble.as_built). When a rename fails, both stay as they are."""
         event = next((e for e in reversed(job.events) if e["event"] == "earlier"), None)
         if event is None:
             return
+        from ..assemble import as_built, keep_folder   # numpy loads with it
         was, kept = Path(event["was"]), Path(event["folder"])
-        aside = was.with_name(f".{job.out.name}.{secrets.token_hex(4)}.partial")
+        aside, untouched = was.with_name(f".{job.out.name}.{secrets.token_hex(4)}.partial"), as_built(was)
         try:
+            if not untouched:
+                aside = keep_folder(self.home / REPLACED, was.name)
             os.rename(was, aside)
             try:
                 os.rename(kept, was)
@@ -629,13 +642,14 @@ class Jobs:
                 raise
         except OSError as e:
             self.log(f"job {job.id}: the earlier chart stays in {kept}: it could not be put back ({e})")
+            if aside.parent != was.parent:
+                _rmdir(aside.parent)
             return
-        shutil.rmtree(aside, ignore_errors=True)
-        try:
-            kept.parent.rmdir()
-        except OSError:
-            pass
-        self.log(f"job {job.id}: the earlier chart is back in {was}")
+        if untouched:
+            shutil.rmtree(aside, ignore_errors=True)
+        _rmdir(kept.parent)
+        self.log(f"job {job.id}: the earlier chart is back in {was}"
+                 + ("" if untouched else f"; the new one, changed since it was built, is kept in {aside}"))
 
     def cancel(self, job_id: str | None = None) -> Job:
         """Kill the running job's whole tree (only when it is `job_id`'s, when one is given: a Cancel the page sent
@@ -1205,10 +1219,10 @@ def chart_folders(home: Path) -> list[Path]:
 
 
 def edited_by_hand(home: Path, upload: str) -> bool:
-    """Whether somebody edited a chart of this song file that a plain chart again would replace (version 1's:
-    assemble.edited, by the notes.chart hash its report.json records)."""
-    from ..assemble import edited   # numpy loads with it
-    return any(edited(f) for f in _charts_in(home / LIBRARY / upload))
+    """Whether somebody changed, added or removed a file in a chart of this song file that a plain chart again would
+    replace (version 1's), as assemble.as_built tells; a chart it cannot tell of (an older version's) does not count."""
+    from ..assemble import as_built   # numpy loads with it
+    return any(as_built(f) is False for f in _charts_in(home / LIBRARY / upload))
 
 
 def version_of(folder: Path) -> int:

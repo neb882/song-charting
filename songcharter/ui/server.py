@@ -61,8 +61,8 @@ Nothing is downloaded or installed; charting never waits for it.
     where each came from, the song's length as ffmpeg's header gives it (estimate.duration; null when it cannot say),
     the options screen's Quick or Best (M8-04, `App.choices`): {"gpu", "best", "quick"}, `gpu` when the doctor summary
     charts the guitar on the GPU, `quick` estimate.for_job's range with every option at its default (1 take),
-    `best` with 4 takes (null off the GPU); `edited`: whether the chart it would replace was edited by hand
-    (jobs.edited_by_hand).
+    `best` with 4 takes (null off the GPU); `edited`: whether somebody changed files in the folder of the chart it
+    would replace (jobs.edited_by_hand).
   * POST /api/upload/image (M4-11): a picture for the album art or the background, as the song is uploaded (the same
     guards, folder and pruning; upload.json's kind "image"). An extension not in art.EXTENSIONS: 415; over
     art.MAX_BYTES (20 MB): 413. It must decode as art.py's checks say (a JPEG, PNG or WebP within its pixel limit),
