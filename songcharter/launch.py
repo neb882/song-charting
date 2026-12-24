@@ -82,8 +82,8 @@ def environment(runtime: Mapping, base: Mapping[str, str] | None = None) -> dict
     PYTHONSAFEPATH=1 (a child Python, such as the UI's chart job, imports songcharter from the install, never from a
     songcharter/ folder in the current one), MPLCONFIGDIR in songcharter's cache (the preview's matplotlib keeps its font cache there, not
     in ~/.cache/matplotlib and ~/.config/matplotlib, which uninstall would leave), and, when models_complete and the
-    install is this version's (`finished`), HF_HUB_OFFLINE=1 (never SONGCHARTER_OFFLINE: the module docstring); each only where `base` has no value of its
-    own. PATH gets Node's folder first."""
+    install is this version's (`finished`), HF_HUB_OFFLINE=1 (never SONGCHARTER_OFFLINE: the module docstring);
+    each only where `base` has no value of its own. PATH gets Node's folder first."""
     from .cache import user_cache
     env = dict(os.environ if base is None else base)
     values = {"SONGCHARTER_HOME": runtime.get("home"), "SONGCHARTER_NODE": runtime.get("node"),

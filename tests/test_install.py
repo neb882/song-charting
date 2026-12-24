@@ -162,7 +162,7 @@ def test_no_uv_sync_without_a_lane(tmp_path):
     runs."""
     env = tmp_path / "env"
     stand_in(tmp_path / "bin", "uv", f"""touch "{tmp_path}/uv-ran"; mkdir -p "{env}/bin"
-echo home >"{env}/pyvenv.cfg"; printf '#!/bin/sh\\n' >"{env}/bin/python"; chmod +x "{env}/bin/python\"""")
+echo "home = /x" >"{env}/pyvenv.cfg"; printf '#!/bin/sh\\n' >"{env}/bin/python"; chmod +x "{env}/bin/python\"""")
     for chosen in ("", "cu999"):
         p = sourced(tmp_path, f'lane="{chosen}"; uv="{tmp_path}/bin/uv"; step=environments; app=/app; sync_env x /app "{env}"')
         assert p.returncode == 2 and not (tmp_path / "uv-ran").exists()

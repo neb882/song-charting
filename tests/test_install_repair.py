@@ -64,6 +64,8 @@ while [ $# -gt 0 ]; do
   case $1 in --managed-python) shift ;; --python) shift 2 ;; *) args+=("$1"); shift ;; esac
 done
 echo "${{args[*]}}" >>"{tmp}/uv.log"
+e=$UV_PROJECT_ENVIRONMENT   # sync_env's own rule, once more: this uv is real, and so is the Python an env links to
+if [ -e "$e" ] && ! grep -q "^home = /" "$e/pyvenv.cfg"; then echo "no environment: $e" >&2; exit 99; fi
 if [ "${{args[0]}}" = sync ]; then args+=(--python "{sys.executable}" --no-python-downloads); fi
 exec "{UV}" "${{args[@]}}"
 """, encoding="utf-8")
@@ -185,18 +187,22 @@ def test_a_damaged_file_in_uvs_cache_too_is_downloaded_again(project, server):
     assert "the environment: installing all of it again (still not whole: bigpkg)" in p.stdout.splitlines()
 
 
-@pytest.mark.parametrize("left", ["no pyvenv.cfg", "an empty pyvenv.cfg", "no python"])
+@pytest.mark.parametrize("left", ["no pyvenv.cfg", "an empty pyvenv.cfg", "a pyvenv.cfg of zeros", "no python"])
 def test_a_folder_that_is_no_environment_is_made_again(tmp_path, left):
     """uv takes a folder with a Python link and no pyvenv.cfg for the Python it links to, and replaces *its* packages
-    (seen); one with files and no Python it refuses for good. Neither reaches uv. (A stand-in uv: the real one would
-    do it to this Python.)"""
+    (seen); one with files and no Python it refuses for good. Neither reaches uv. (A stand-in uv and a stand-in Python:
+    the real ones would do it to this machine's.)"""
     env = tmp_path / "env"
     (env / "bin").mkdir(parents=True)
     (env / "lib").mkdir()
     if left != "no python":
-        (env / "bin" / "python").symlink_to(sys.executable)
+        python = tmp_path / "python3.13"
+        python.write_text("#!/bin/sh\n", encoding="utf-8")
+        python.chmod(0o755)
+        (env / "bin" / "python").symlink_to(python)
     if left != "no pyvenv.cfg":
-        (env / "pyvenv.cfg").write_text("" if left == "an empty pyvenv.cfg" else "home = /x\n", encoding="utf-8")
+        (env / "pyvenv.cfg").write_text({"an empty pyvenv.cfg": "", "a pyvenv.cfg of zeros": "\0" * 60}.get(
+            left, "home = /x\n"), encoding="utf-8")
     uv = tmp_path / "uv"
     uv.write_text(f"""#!/bin/sh
 [ -e "$UV_PROJECT_ENVIRONMENT" ] && echo there >"{tmp_path}/saw"
@@ -214,7 +220,7 @@ printf '#!/bin/sh\\n' >"$UV_PROJECT_ENVIRONMENT/bin/python" && chmod 755 "$UV_PR
 def test_files_that_are_gone_right_after_they_were_installed_end_the_install_in_words(tmp_path):
     """Never a loop, and never "installed" over it: a failing disk, or a program that deletes them."""
     env = tmp_path / "env"
-    for name, body in (("uv", f'''echo "$*" >>"{tmp_path}/uv.log"; mkdir -p "{env}/bin"; echo x >"{env}/pyvenv.cfg"
+    for name, body in (("uv", f'''echo "$*" >>"{tmp_path}/uv.log"; mkdir -p "{env}/bin"; echo "home = /x" >"{env}/pyvenv.cfg"
 cp "{tmp_path}/python" "{env}/bin/python"'''), ("python", "echo torch numpy")):
         (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
         (tmp_path / name).chmod(0o755)

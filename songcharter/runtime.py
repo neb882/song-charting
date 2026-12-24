@@ -773,9 +773,10 @@ def said_downloads(get: Callable[..., str], labels: dict[tuple[str, str], str], 
     HF_HUB_DISABLE_PROGRESS_BARS turns off): for each file it downloads, `fetch <label>: <N> MB` first, when the hub
     gives its size, and `fetch <label>: done, <N> MB` once it is there. A file already in the cache says nothing, unless
     it is not `pins`': then it is damaged (this PC's disk, a stop), and is deleted and downloaded again, but not when
-    `local` (only checking, or offline), which leaves it to the loader's own check. The size comes from the hub's dry run (`dry_run=True`: a metadata request, none for a file the cache has at the pinned
-    commit); its errors are the download's own. As `fetch` does: a file the hub no longer has (hub_refused) is Gone, and
-    one just downloaded that is not `pins`' is downloaded once more, then deleted and Gone."""
+    `local` (only checking, or offline), which leaves it to the loader's own check. The size comes from the hub's dry
+    run (`dry_run=True`: a metadata request, none for a file the cache has at the pinned commit); its errors are the
+    download's own. As `fetch` does: a file the hub no longer has (hub_refused) is Gone, and one just downloaded that is
+    not `pins`' is downloaded once more, then deleted and Gone."""
     def download(repo_id: str, filename: str, **kw) -> str:
         label, pin = labels.get((repo_id, filename), filename), (pins or {}).get((repo_id, filename))
         try:

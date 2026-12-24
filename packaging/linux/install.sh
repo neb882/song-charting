@@ -264,9 +264,9 @@ sync_env() {   # WHAT PROJECT ENVIRONMENT [OPTIONS...]: `uv sync --frozen` of on
     --extra "$lane" "$@")
   echo "$what: $env (lane $lane)"
   export UV_PROJECT_ENVIRONMENT="$env"
-  # a folder a stop left with no Python in it, or with no pyvenv.cfg: uv refuses the first for good, and takes the
-  # second for the Python it links to, whose own packages it would replace
-  if [ -e "$env" ] && { [ ! -s "$env/pyvenv.cfg" ] || [ ! -x "$env/bin/python" ]; }; then rm -rf "$env"; fi
+  # never uv on a folder a stop left with no Python in it, which uv refuses for good, or with no sound pyvenv.cfg: uv
+  # takes that for the Python it links to, and removes and adds packages there
+  if [ -e "$env" ] && ! { [ -x "$env/bin/python" ] && grep -qsE '^home *= */' "$env/pyvenv.cfg"; }; then rm -rf "$env"; fi
   "${sync[@]}" || fail "uv sync of $what exited $? (its error is above)"
   bad=$(damaged "$env") || fail "the check of $what stopped (its error is above)"
   if [ -n "$bad" ]; then
