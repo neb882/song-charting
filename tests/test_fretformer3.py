@@ -197,6 +197,32 @@ def test_a_lost_file_of_the_program_is_a_missing_file(stand, name):
     assert error.missing == [name] and "paste the install line again" in str(error) and not stand.calls()
 
 
+@pytest.mark.parametrize("name, left", [
+    ("src3/engine/manifest.json", ""), ("src3/engine/manifest.json", '{"generators": ['), ("src3/engine/catalog.json", "\0" * 9),
+    ("models3/f3-bass-1/manifest.json", "{"), ("models3/f3-bass-1/beat_diffusion_head_step.onnx", ""),
+    ("src3/engine/lib/chartTiming.mjs", "")])
+def test_a_file_cut_short_counts_as_missing(stand, name, left):
+    """As a power cut or a full disk leaves one: empty, or a list that does not read."""
+    stand.write(name, left)
+    error = stand.fails("missing")
+    assert error.missing == [name] and "1 of its files is missing or damaged" in str(error) and not stand.calls()
+    with pytest.raises(F.EngineError) as e:
+        F.find_install(stand.root, NODE)
+    assert e.value.missing == [name]
+
+
+def test_a_program_list_of_another_shape_is_no_bug(stand):
+    stand.write("src3/engine/manifest.json", "[]")
+    assert "paste the install line again" in str(stand.fails("failed"))
+
+
+def test_a_node_that_is_gone_is_found_out_with_the_files(stand, monkeypatch):
+    monkeypatch.setenv("SONGCHARTER_NODE", str(stand.root / "gone" / "node"))
+    with pytest.raises(F.EngineError) as e:
+        F.find_install(stand.root)
+    assert e.value.missing == ["node"]
+
+
 def test_a_model_lost_while_it_ran_is_a_missing_file(stand):
     lost = "models3/f3-bass-1/manifest.json"
     stand.behave(bass={"error": "Error: ENOENT: no such file", "lose": lost})
@@ -274,6 +300,21 @@ def test_whatever_ends_songcharter_early_stops_the_engine(stand):
 def test_a_full_disk_is_said(stand):
     stand.behave(error="Error: ENOSPC: no space left on device, write")
     assert "Free some space" in str(stand.fails("disk"))
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize("name", ["job.json", "events.log", "take.json.part", "beats.json.part"])
+def test_a_disk_full_for_our_own_files_is_said_too(stand, monkeypatch, name):
+    """Not only the engine writes: its job, its log, the kept files and the beats go onto the same disk."""
+    real = Path.open
+
+    def opened(self, *a, **k):
+        return real(Path("/dev/full") if self.name == name else self, *a, **k)
+    monkeypatch.setattr(Path, "open", opened)
+    monkeypatch.setattr(F, "open", lambda path, *a: opened(Path(path), *a), raising=False)
+    assert "The disk is full" in str(stand.fails("disk"))
+    monkeypatch.undo()
+    assert stand.make().parts                                  # with room again: a whole run
 
 
 def test_a_chart_that_stops_early_is_kept_with_a_warning(stand):

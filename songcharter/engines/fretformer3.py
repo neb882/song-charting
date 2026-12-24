@@ -8,8 +8,9 @@ imported; the one line of JavaScript of ours that runs beside it sets the thread
   * **Where it is.** Beside today's engine, in the same folder ($SONGCHARTER_AUTOCHART): the app's files in `src3/`, the
     models in `models3/`, and the one `node_modules` both use. `needed(parts)` is the one list of the files a run needs;
     `find_install` says which of them are missing, and `ready` also asks the install, as names alone do not show an old
-    program that an update left. autochart.py, its driver and its folders are not touched: their
-    hashes key the takes people have.
+    program that an update left. An empty file, or a list (.json) that does not read, counts as missing: a power cut or a
+    full disk leaves one, and pasting the install line again checks and replaces it. autochart.py, its driver and its
+    folders are not touched: their hashes key the takes people have.
   * **Input.** The gapless decode, work/decode.wav, which today's engine reads too, so times are seconds of our decode.
   * **Settings.** fretformer3_settings.json: the values the engine's app builds at its defaults, as the fair test of
     2026-12-24 ran them; only the seed changes. The engine's answer must name the same ones, or the run is refused: the
@@ -33,14 +34,17 @@ imported; the one line of JavaScript of ours that runs beside it sets the thread
     are refused.
   * **What can go wrong** ends as an error with one thing to do: `NoBeatFound` (an InputError), or `EngineError` (a
     ToolError) with its `reason`: "missing" (files of the engine), "stopped" (from outside, most likely for memory),
-    "timeout", "disk", "beats" (parts with different ones) and "failed". Nothing falls back to another engine by itself.
+    "timeout", "disk" (full, for the engine's files or for ours), "beats" (parts with different ones) and
+    "failed". Nothing falls back to another engine by itself.
     A part without notes (a song with no bass) is no error: it is in `Song.empty`, with a warning. `NoNotesFound` is for
     the caller that is left with no part at all. The words name the other engine as the page does; `for_terminal` says
     them for the command line.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
+import errno
 import hashlib
 import json
 import os
@@ -51,7 +55,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Iterator, Mapping, Sequence
 
 from .. import audio as A
 from ..errors import InputError, ToolError
@@ -214,26 +218,56 @@ def needed(parts: Sequence[str] = ("guitar", "bass")) -> tuple[str, ...]:
     return (*APP_FILES, NATIVE, *(f"{MODELS}/{folder}/{name}" for folder, names in folders for name in names))
 
 
+def _whole(path: Path) -> bool:
+    """Whether the file is there and not cut short, as far as a quick look shows: not empty, and a list that reads. (The
+    install checks every file's SHA-256; a gigabyte of them is too much before each chart.)"""
+    try:
+        if path.suffix == ".json":
+            json.loads(path.read_text(encoding="utf-8"))
+        return path.is_file() and path.stat().st_size > 0
+    except (OSError, ValueError):
+        return False
+
+
 def _missing(root: Path, parts: Sequence[str]) -> list[str]:
-    return [name for name in needed(parts) if not (root / name).is_file()]
+    return [name for name in needed(parts) if not _whole(root / name)]
 
 
 def _incomplete(missing: Sequence[str], part: str | None = None) -> EngineError:
     n = len(missing)
     error = EngineError("missing", f"The new engine is not complete on this computer: {n or 'some'} of its files "
-                                   f"{'is' if n == 1 else 'are'} missing. Close songcharter and paste the install line "
-                                   f"again, which downloads them. To chart a song now, choose {OLD_ENGINE}.", part)
+                                   f"{'is' if n == 1 else 'are'} missing or damaged. Close songcharter and paste the "
+                                   "install line again, which downloads them. To chart a song now, choose "
+                                   f"{OLD_ENGINE}.", part)
     error.missing = list(missing)
     return error
+
+
+def _disk_full(part: str, detail: str | None = None) -> EngineError:
+    return EngineError("disk", f"The disk is full, so the new engine could not finish the {part}. Free some space and "
+                               "chart the song again.", part, detail)
+
+
+@contextlib.contextmanager
+def _disk(part: str) -> Iterator[None]:
+    """Our own files of `part` (its job, its log, what is kept) go onto the disk that the engine's go onto: when it is
+    full, the same words."""
+    try:
+        yield
+    except OSError as e:
+        if e.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise _disk_full(part) from e
+        raise
 
 
 def find_install(root: Path | str | None = None, node: str | None = None,
                  parts: Sequence[str] = ("guitar", "bass")) -> Install:
     """The engine in `root` (default $SONGCHARTER_AUTOCHART, else eval/tools/autochart) with node ($SONGCHARTER_NODE,
-    else PATH). An EngineError "missing" (its `missing` lists the files) when `parts` cannot be made with it."""
+    else PATH). An EngineError "missing" (its `missing` lists the files, "node" for a node that is not
+    there) when `parts` cannot be made with it."""
     root = Path(root or os.environ.get("SONGCHARTER_AUTOCHART") or REPO_INSTALL)
     node = node or os.environ.get("SONGCHARTER_NODE") or shutil.which("node")
-    missing = ([] if node else ["node"]) + _missing(root, parts)
+    missing = ([] if node and shutil.which(node) else ["node"]) + _missing(root, parts)
     if missing:
         raise _incomplete(missing)
     return Install(node, root.resolve())
@@ -304,7 +338,7 @@ def job(install: Install, audio: Path, input_sha: str, part: str, seed: int, out
     asked = copy.deepcopy(ours["parts"][part])
     generation = asked["generation"]
     generation["controls"]["seed"] = generation["resolved"]["seed"] = engine_seed(seed)
-    manifest = json.loads((install.app / "engine" / "manifest.json").read_text(encoding="utf-8"))
+    manifest = _read_json(install.app / "engine" / "manifest.json")
     entry = next((g for g in manifest.get("generators") or [] if g.get("id") == asked["generatorId"]), None)
     if entry is None:
         raise EngineError("failed", f"The new engine on this computer has no model for the {part}. Close songcharter and "
@@ -414,8 +448,7 @@ def _failure(install: Install, part: str, folder: Path, code: int, late: bool, t
             lines = []
         said = next((x for x in lines if "Error" in x), lines[-1] if lines else "")
     if "ENOSPC" in said or "no space left" in said.lower():
-        return EngineError("disk", f"The disk is full, so the new engine could not finish the {part}. Free some space "
-                                   "and chart the song again.", part, _plain(said))
+        return _disk_full(part, _plain(said))
     if not result and (code < 0 or code in (134, 137)):   # a signal; 134: node's own abort when it has no memory
         return EngineError("stopped", f"The new engine was stopped while it made the {part}, most likely because the "
                                       "computer ran out of memory. Close other programs (a game, a browser) and chart "
@@ -579,7 +612,8 @@ def generate(install: Install, audio: Path | str, out: Path | str, parts: Sequen
     made: dict[str, Part] = {}
     for index, part in enumerate(parts, 1):
         kept = _kept(place(part), part_key(input_sha, part, seed, device, threads, install, installed))
-        made[part] = kept or make(index, part)
+        with _disk(part):
+            made[part] = kept or make(index, part)
 
     def differ() -> bool:
         maps = [tempo_lines(p.chart) for p in made.values()]
@@ -589,7 +623,8 @@ def generate(install: Install, audio: Path | str, out: Path | str, parts: Sequen
     if differ():   # kept from before the engine's cache was lost: again, on the beats it has now
         for index, part in enumerate(parts, 1):
             if made[part].cached:
-                made[part] = make(index, part)
+                with _disk(part):
+                    made[part] = make(index, part)
                 remade.append(part)
     if differ():
         for part in parts:   # nothing of it is kept, so charting again starts from nothing
@@ -598,7 +633,8 @@ def generate(install: Install, audio: Path | str, out: Path | str, parts: Sequen
         raise EngineError("beats", f"The new engine heard different beats for the {' and the '.join(parts)}, so they "
                                    "cannot go into one chart. Chart the song again.")
     path = out / "beats.json"
-    _write_beats(path, made[parts[0]])
+    with _disk(parts[0]):
+        _write_beats(path, made[parts[0]])
     empty = [p for p in parts if not made[p].onsets]
     return Song({p: made[p] for p in parts if p not in empty}, empty, path, sha256(path), seed, device, threads,
                 {"app_commit": settings()["appCommit"], **installed}, remade,

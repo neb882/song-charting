@@ -1853,8 +1853,8 @@ ced7d2a. The fair test of 2026-12-24 chose it for guitar and bass. autochart.py,
 - **When it gives nothing:** a part without notes is left out with today's warning; when no part has any, the drums go on
   alone if they were asked for, else the chart stops with a sentence of its own (`NoNotesFound`). A song without a beat stops with "Choose
   "The one from 0.5" and chart it again" (told by the number of beats: on silence this engine says only that its
-  transcription failed [here]). Files missing, stopped from outside, too long, a full disk and any other failure each
-  stop with one thing to do. Nothing falls back to today's engine by itself.
+  transcription failed [here]). Files missing or cut short (an empty file, a list that does not read), stopped from outside,
+  too long, a full disk and any other failure each stop with one thing to do. Nothing falls back to today's engine by itself.
 - **Kept:** each part's chart, timing.json and take.json, reused when the input, the part, the seed, the device, the threads,
   the install and the part's model are the same and the files are undamaged. "The install" is a SHA-256 over the program's
   code as it is on disk, its lists, the shared models' manifests, onnxruntime's version, our settings and our preload. The
