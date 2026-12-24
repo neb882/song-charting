@@ -3822,7 +3822,7 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     not, a panel asks which first (`jobs.again_engines`). The old one again moves only the guitar, so a chart of its own
     without one is offered New alone.
   - **When the new engine cannot,** its error names the old one where that is the way on, and the song's row and Done
-    screen then have "Chart it with the one from 0.5" beside Try again (`jobs.other_engine`). It keeps the song's version,
+    screen then have "Chart it with the one from 0.5" before Try again (`jobs.other_engine`). It keeps the song's version,
     unless a chart by the new engine is there: that one stays.
   - **Which engine made a chart** is said only where a song has a chart by each (Your charts, the Done screen with its
     preview, two songs of the list).

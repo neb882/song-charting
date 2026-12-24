@@ -126,8 +126,8 @@ page.
   "Carry on". Lyrics and pictures are for one song at a time.
 - **If a song did not finish:** press "Try again", on its row in the list or on its own screen. It keeps the title,
   the options and its place in the list, also after you closed songcharter and started it again. If the song had
-  lyrics, it asks for them again. If the new engine could not chart it (it found no beat in the song, say), a second
-  button charts it with the one from 0.5. Two songs in a row that do not finish pause the list: "Try again" or "Carry on"
+  lyrics, it asks for them again. If the new engine could not chart it (it found no beat in the song, say), the first
+  button there charts it with the one from 0.5. Two songs in a row that do not finish pause the list: "Try again" or "Carry on"
   starts it again. A song file that cannot be read (damaged, or copy-protected) is refused when you drop it: use
   another copy.
 - **Your charts:** every song you have charted stays listed under "Your charts" on the first screen (folded once the
