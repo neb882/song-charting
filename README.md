@@ -108,7 +108,6 @@ whether it is playable, any issues, and every note with its time.
 - `docs/PROGRESS.json`: where things stand and what is next.
 - `docs/CHANGES.md`: what changed in each version, for the player.
 - `docs/guide/windows-wsl.md`: the template of each release's guide, which `packaging/release/build.sh` fills in.
-- `CLAUDE.md`: the rules for working on the project.
 
 ## How timing stays exact
 

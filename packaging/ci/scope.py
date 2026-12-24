@@ -13,8 +13,8 @@ matter how the history between them runs.
 pull request, a re-run, no passed commit within the checkout's history, nothing that differs, and any failure on the way
 (git, the network, an answer that is not one). ci.yml also runs in full when this script writes nothing.
 
-**What counts as docs:** docs/ and CLAUDE.md, but not docs/guide/ and docs/CHANGES.md, which the release is built from
-and tests read. A file whose only reader is a person belongs here; packaging/ci/test_ci.py fails when a test, a hook or
+**What counts as docs:** docs/, but not docs/guide/ and docs/CHANGES.md, which the release is built from and tests
+read. A file whose only reader is a person belongs here; packaging/ci/test_ci.py fails when a test, a hook or
 the release build reads one. Standard library only.
 """
 from __future__ import annotations
@@ -31,9 +31,7 @@ TIMEOUT_S = 30
 
 
 def docs_only(path: str) -> bool:
-    if path.startswith("docs/guide/") or path == "docs/CHANGES.md":
-        return False
-    return path.startswith("docs/") or path == "CLAUDE.md"
+    return path.startswith("docs/") and not path.startswith("docs/guide/") and path != "docs/CHANGES.md"
 
 
 def git(*args: str) -> str:

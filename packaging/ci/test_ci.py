@@ -456,7 +456,7 @@ class Repo:
 
 
 FILES = {"code": "songcharter/cli.py", "design": "docs/DESIGN.md", "report": "docs/reports/M9-made-up.md",
-         "guide": "docs/guide/windows-wsl.md", "changes": "docs/CHANGES.md", "readme": "README.md", "claude": "CLAUDE.md",
+         "guide": "docs/guide/windows-wsl.md", "changes": "docs/CHANGES.md", "readme": "README.md",
          "umlaut": "docs/größe und mehr.md"}
 
 
@@ -474,7 +474,7 @@ def scope(*green: str, **env: str) -> tuple[bool, str]:
 
 def test_a_push_of_docs_after_a_green_commit_takes_the_short_path(made_up):
     green = made_up.commit(code="1", design="1", guide="1", changes="1", readme="1")
-    made_up.commit(design="2", report="new", claude="new", umlaut="new")
+    made_up.commit(design="2", report="new", umlaut="new")
     short, why = scope(green)
     assert short and green[:7] in why and "docs/größe und mehr.md" in why
     made_up.commit(design="3")   # a second docs push: from the first one's green run, or from the code's
@@ -574,7 +574,7 @@ def test_no_test_hook_or_build_reads_what_counts_as_docs():
             if path in (Path(__file__).resolve(), HERE / "scope.py"):   # the rule itself, and its tests
                 continue
             text = path.read_text(encoding="utf-8")
-            found = re.findall(r"""(?:["']|HEAD:)((?:docs/[\w./-]+|CLAUDE\.md))\b""", text)
+            found = re.findall(r"""(?:["']|HEAD:)(docs/[\w./-]+)\b""", text)
             for chain in re.findall(r"""["']docs["']((?:\s*/\s*["'][^"']+["'])+)""", text):
                 found.append("/".join(["docs", *re.findall(r"""["']([^"']+)["']""", chain)]))
             for name in found:
