@@ -3535,10 +3535,11 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     whose rest plays. MP3, FLAC, OGG and M4A files with a few damaged spots still gave 5 s or more of the 10, and
     pass. A file damaged further in fails in the decode stage, whose errors carry `kind: "song"`; that song does not
     count towards the pause, so two bad files no longer stop the three good ones behind them for the night. What
-    ffmpeg says of the PC itself (a disk error, no memory left, no permission, too many open files:
-    `audio.pc_failed`) is not the song's: the drop takes the file, and in the decode stage it keeps its own kind, and
-    counts. Some files with a damaged header read as "no memory left" too (8 of about 1,200 made for it, ffmpeg 9): they are
-    taken at the drop and fail in the chart.
+    ffmpeg says of the PC itself (a disk error, no memory left, no permission, too many open files: `audio.pc_failed`)
+    is not the song's: the drop takes the file, and in the decode stage it keeps its own kind, and counts. Some files
+    with a damaged header read so too (of about 1,200 made for it, in two runs: 3 to 8 "no memory left", and with
+    ffmpeg 6.1.1 up to 14 "a disk error", all FLAC or AIFF): they are taken at the drop and fail in the chart. One
+    under 4 KB is never the PC's.
   - **A disk that fails, and a bug** [code, tests]: a song that cannot start because the disk is full (507) or cannot be
     written (500) says so in plain words, with what to do, instead of "internal error". A bug while the next song starts
     pauses the list with "songcharter had a problem starting the next song", so Carry on is there to press; before, the

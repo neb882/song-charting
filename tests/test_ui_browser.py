@@ -1097,7 +1097,8 @@ def test_try_again_on_the_done_screen(page):
     page.end("Glass Harbour")
     b.click("#retry-row .retry")
     b.wait("document.getElementById('done-title').innerText === 'Ready'")
-    assert not b.shown("#retry-row") and len(page.app.queue.entries) == 1 and page.entry("Glass Harbour")["state"] == "ready"
+    assert not b.shown("#retry-row") and len(page.app.queue.entries) == 1
+    page.ended("Glass Harbour")   # its process exits a little after its result
 
 
 def test_try_again_in_the_list(page):
@@ -1147,6 +1148,7 @@ def test_try_again_in_the_list(page):
     assert page.app.jobs.current.options.lyrics == "zorp quiv" and not b.shown("#again-drop")
     page.end("Moth Parade")
     b.wait("document.getElementById('done-title').innerText === 'Ready'")
+    page.ended("Moth Parade")
     assert [e["state"] for e in page.app.queue.snapshot()["entries"]] == ["ready"] * 3
 
 
