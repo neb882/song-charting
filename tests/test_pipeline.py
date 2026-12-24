@@ -3,7 +3,12 @@ song (click drums, a bass line, a guitar line, a sung part) in a tagged FLAC, a 
 was mixed from (cached by a hash of the mix), and engines that write what each engine writes (a chart on a constant
 120 BPM map, a song.ini for drums, segments.json) at the song's own note times and record the arrays they get. The
 decode, the tags, the work folder, the assemble config, assemble and the gate run for real. No model runs here, and
-none is downloaded."""
+none is downloaded.
+
+Nearly every test charts the same 64-s song, whose sections and solos need the length, and most of the time went into
+encoding the same stems and decoding the same files again. So the codec's results are kept (`kept_codec`): the same
+samples give the same .ogg (BITEXACT), and the same file the same samples. The end-to-end chart (`charted`, which the
+gate's and the split audio's tests read) and the second song's test (`real_codec`) run the codec for real."""
 import gc
 import hashlib
 import json
@@ -13,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import weakref
+from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
@@ -103,6 +109,63 @@ def write_song(path: Path, tags=TAGS, gain: float = 1.0) -> dict[str, np.ndarray
                     "-c:a", "flac", "-sample_fmt", "s32", str(path)], check=True)
     wav.unlink()
     return parts
+
+
+# ------------------------------------------------------------------------------------------------ the codec, kept
+
+class Kept:
+    """songcharter.audio's encode_ogg and decode, each result kept: the .ogg's bytes by the samples, their shape and
+    the options; the samples by the file's bytes and the options (the newest DECODES, 23 MB each). A failure is never
+    kept, and every caller gets samples of its own, as from the real decode."""
+
+    DECODES = 10
+
+    def __init__(self):
+        self.encode, self.decode = A.encode_ogg, A.decode
+        self.files: dict[tuple, bytes] = {}
+        self.samples: OrderedDict[tuple, np.ndarray] = OrderedDict()
+        self.ran = {"encode": 0, "decode": 0}
+
+    def encode_ogg(self, audio, path, sample_rate=SR, quality=7.0):
+        key = (hashlib.sha256(np.ascontiguousarray(audio)).digest(), audio.shape, audio.dtype.str, sample_rate, quality,
+               A.ffmpeg_exe())
+        if key not in self.files:
+            self.ran["encode"] += 1
+            self.encode(audio, path, sample_rate, quality)
+            self.files[key] = Path(path).read_bytes()
+        else:
+            Path(path).write_bytes(self.files[key])
+
+    def decode_file(self, path, sample_rate=SR, channels=2):
+        if not Path(path).is_file():
+            return self.decode(path, sample_rate, channels)   # its own error
+        key = (hashlib.sha256(Path(path).read_bytes()).digest(), sample_rate, channels, A.ffmpeg_exe())
+        if key not in self.samples:
+            self.ran["decode"] += 1
+            self.samples[key] = self.decode(path, sample_rate, channels)
+            while len(self.samples) > self.DECODES:
+                self.samples.popitem(last=False)
+        self.samples.move_to_end(key)
+        return self.samples[key].copy()
+
+
+@pytest.fixture(scope="module")
+def codec():
+    return Kept()
+
+
+@pytest.fixture(autouse=True)
+def kept_codec(request, codec, monkeypatch):
+    """The kept codec for every test but one that asks for `real_codec`. (A module's fixture is made before this one, so
+    `charted` has the real codec.)"""
+    if "real_codec" not in request.fixturenames:
+        monkeypatch.setattr(A, "encode_ogg", codec.encode_ogg)
+        monkeypatch.setattr(A, "decode", codec.decode_file)
+
+
+@pytest.fixture
+def real_codec():
+    """For a test that must run the codec itself: `kept_codec` leaves it alone."""
 
 
 # ------------------------------------------------------------------------------------------------ stand-ins
@@ -324,6 +387,37 @@ def test_the_song_folder_passes_the_gate(charted):
     ini = (result.folder / "song.ini").read_text(encoding="utf-8").splitlines()
     for key in ("diff_guitar", "diff_bass", "diff_drums", "diff_drums_real"):
         assert any(line.startswith(f"{key} = ") and line.split(" = ")[1].isdigit() for line in ini), key
+
+
+def test_the_kept_codec_gives_what_the_real_one_gives(charted, codec, tmp_path):
+    """The tests below stand on this: the chart made with the real codec, its files encoded and decoded again through
+    the kept one, the first time and the second, byte for byte; a caller's changes to its samples stay its own; other
+    samples, or the same ones with another option, are another result; a failure is the real one's, and not kept."""
+    _, result, _, _ = charted
+    assert A.decode == codec.decode_file and A.encode_ogg == codec.encode_ogg and codec.decode != A.decode
+    song = result.folder / "guitar.ogg"
+    real = codec.decode(song)
+    for _ in range(2):
+        got = A.decode(song)
+        assert np.array_equal(got, real) and got.dtype == real.dtype and got.flags.c_contiguous and got.flags.writeable
+        got[:] = 0.0
+    own = 0.5 * real[:, 20 * SR:21 * SR]
+    codec.encode(own, tmp_path / "real.ogg")
+    want = (tmp_path / "real.ogg").read_bytes()
+    before = dict(codec.ran)
+    for name in ("a.ogg", "b.ogg"):
+        A.encode_ogg(own, tmp_path / name)
+        assert (tmp_path / name).read_bytes() == want, name
+    assert codec.ran["encode"] == before["encode"] + 1
+    A.encode_ogg(own, tmp_path / "small.ogg", quality=2.0)
+    A.encode_ogg(-own, tmp_path / "other.ogg")
+    assert len({want, (tmp_path / "small.ogg").read_bytes(), (tmp_path / "other.ogg").read_bytes()}) == 3
+    assert A.decode(tmp_path / "a.ogg", channels=1).shape[0] == 1 and A.decode(tmp_path / "a.ogg").shape[0] == 2
+    (tmp_path / "words.ogg").write_text("not audio", encoding="utf-8")
+    for bad in ("words.ogg", "none.ogg"):
+        for _ in range(2):
+            with pytest.raises(InputError, match="ffmpeg could not read"):
+                A.decode(tmp_path / bad)
 
 
 def test_metadata_comes_from_the_tags_and_the_caller(charted):
@@ -635,7 +729,8 @@ def test_auto_runs_on_the_cpu_when_cuda_does_not_run(charted, tmp_path, monkeypa
     assert report["device"] == {"asked": "auto", "chosen": "cpu", "reason": f"CUDA did not run on the GPU: {why}"}
 
 
-def test_a_second_song_in_the_same_folders_is_decoded_and_separated_anew(charted, tmp_path, monkeypatch, capsys):
+def test_a_second_song_in_the_same_folders_is_decoded_and_separated_anew(charted, tmp_path, monkeypatch, capsys,
+                                                                         real_codec):
     """Another song charted into the same output and the same --work folder: its decode is written over the
     first song's (decode.wav is autochart's input and assemble's audio) and its stems are its own."""
     root, _, _, _ = charted
