@@ -2,7 +2,7 @@
  "golden": 1,
  "about": "python -m eval.golden run (eval/golden.py). Everything but `run` is the same for two runs of one commit.",
  "code": {
-  "commit": "072ed208c95a86b4a5d1ac71c839d0975a8395d3",
+  "commit": "f1b5934b68621ea33058a3099952576cd96a33a1",
   "dirty": []
  },
  "options": {
@@ -11,7 +11,7 @@
   "device": "cpu",
   "preview": false,
   "rerun": [
-   "guitar"
+   "sections"
   ],
   "songs": [
    "kimochi_warui",
@@ -19,14 +19,13 @@
    "take_me_out",
    "all_the_small_things",
    "lucretia",
-   "creep",
-   "test_song"
+   "creep"
   ]
  },
  "tools": {
   "scan_chart": "8.0.1",
-  "scan_notes_sha256": "d74e0c006dc20a1873fa1c99c3c7ccaf485866446f6298325c8ac7f20093b207",
-  "score_sha256": "168400ea05723f84eaf33e968a9af4e12fc2fb83cb5b2d93827e7e3b8caceeba"
+  "scan_notes_sha256": "4279f45386a7eaba42530e73d2b3ebcb6c924345712df2ceb789daa2033970b5",
+  "score_sha256": "731d3412014ce815552a0fe3a402482570066a65ceb6ca717b29d711beb89320"
  },
  "songs": {
   "kimochi_warui": {
@@ -34,6 +33,11 @@
    "exit": 0,
    "gate_ok": true,
    "folder": "kimochi_warui",
+   "gate_kinds": {
+    "warning:fillNoCrash": 1,
+    "warning:noFillBeforeStarPower": 8,
+    "warning:share": 2
+   },
    "delay": 0,
    "chart_offset": 0,
    "playable": true,
@@ -44,66 +48,66 @@
      "expert": {
       "onsets": 1004,
       "notes": 1393,
-      "hash": "jiO69Gccllwo4hNileHKLRLfAlcU-dYrGnd8F2PyQhg="
+      "hash": "rpwBmxtJfBLRIqdd3bPiv9DbGhjyGd-5JPeK4RBXoKU="
      },
      "hard": {
-      "onsets": 771,
-      "notes": 1101,
-      "hash": "IeKHp11iilVOAD81YsKvVvq_G3ln5tMa2amLXC1krdQ="
+      "onsets": 770,
+      "notes": 1103,
+      "hash": "ljH81p19Z2icUy5JSFxA8iTJOCPIUaAFDn2KIgg3pGk="
      },
      "medium": {
       "onsets": 441,
       "notes": 631,
-      "hash": "ev0gcTDPAuXq2FRLHpjY9_B8tq2MtuXsZjkEqs3VI6I="
+      "hash": "VIMd0yJGclnrY-FQLQ0drzEm8FZ-CyRZkiTP9aHgRyE="
      },
      "easy": {
-      "onsets": 336,
-      "notes": 336,
-      "hash": "oMwWj2hilWPZoqY-MwseFFsWxafkYamdDmyN8NWAjYg="
+      "onsets": 335,
+      "notes": 335,
+      "hash": "keKuYBHekNn2Jmr-EDwxHDZVlmei7l_rYOdCOG4HKjI="
      }
     },
     "bass": {
      "expert": {
       "onsets": 184,
-      "notes": 185,
-      "hash": "lJVaDdM4Jpfy_6ltPe2FX0PL-ipt4bdVYfVo36qmP0g="
+      "notes": 184,
+      "hash": "PCgAdL9H6kk6XnBTYjY5o142T_VL6KgbolyiYccyrdk="
      },
      "hard": {
       "onsets": 157,
-      "notes": 158,
-      "hash": "hLgH7JW1AYECR4xVnLAncgTXMc0UaeRk-ZhniEQxF0w="
+      "notes": 157,
+      "hash": "ayJbxZaKvp3ShL3bEzKhEoRMpo2-IvL5-JQNspKeH0U="
      },
      "medium": {
       "onsets": 121,
-      "notes": 122,
-      "hash": "eqI0uSmVIRxDwQAR8TWP0NM116j8AEKwSpyMcwX-3Tk="
+      "notes": 121,
+      "hash": "Zazr2NIvERri5didKrcgLRH8z7is9n-y5bWKn22FTwY="
      },
      "easy": {
-      "onsets": 110,
-      "notes": 110,
-      "hash": "KUvr7v2soBtgmSugSjch_LgaQJnGLn_5hsRQ9ljOWMI="
+      "onsets": 104,
+      "notes": 104,
+      "hash": "rDij2puXXsTczthZ-2GISOeiYPXoObny466PxRxau8Y="
      }
     },
     "drums": {
      "expert": {
       "onsets": 782,
       "notes": 1315,
-      "hash": "eJRf-LVQFEAajjBqHEdTDtsVhp1_GbCRRnmKOe0__eA="
+      "hash": "KoYAwg-RCrni40-bJyyZTA_iKtzB9ywavoxoJ56reso="
      },
      "hard": {
-      "onsets": 689,
-      "notes": 1175,
-      "hash": "UNSFxnxM1JoUKLpU4Y3hK0dI6TLw6B1P6f5jXRmX_0E="
+      "onsets": 697,
+      "notes": 1176,
+      "hash": "RCez0B23oMfsCcAz-5Wc18z6XhJbW0VO2z09zOnz4cA="
      },
      "medium": {
-      "onsets": 448,
-      "notes": 823,
-      "hash": "2khsXzXxloSHLEth6xB2ZeyeP0cleKVAhksJt5-hjI4="
+      "onsets": 449,
+      "notes": 822,
+      "hash": "SHxXju5XK7gK-qR4F0IOH0qW-3EuuyE5f4gEcz838hY="
      },
      "easy": {
-      "onsets": 380,
-      "notes": 476,
-      "hash": "TX24m-DAzMUxv5FDG7ty8faIFvHl5HZJMJLQWnEU_3U="
+      "onsets": 381,
+      "notes": 480,
+      "hash": "jUVpziIFbKgCTlQlMGSjmD6bnaPPhEc74ybYq8mlmdk="
      }
     }
    },
@@ -125,6 +129,22 @@
        "matched": 127,
        "n_ref": 151,
        "n_cand": 184
+      },
+      "metronome_50": {
+       "f1": 0.2972,
+       "precision": 0.1746,
+       "recall": 1.0,
+       "matched": 151,
+       "n_ref": 151,
+       "n_cand": 865
+      },
+      "metronome_100": {
+       "f1": 0.2972,
+       "precision": 0.1746,
+       "recall": 1.0,
+       "matched": 151,
+       "n_ref": 151,
+       "n_cand": 865
       }
      }
     },
@@ -145,6 +165,22 @@
        "matched": 773,
        "n_ref": 801,
        "n_cand": 782
+      },
+      "metronome_50": {
+       "f1": 0.8891,
+       "precision": 0.8094,
+       "recall": 0.9863,
+       "matched": 790,
+       "n_ref": 801,
+       "n_cand": 976
+      },
+      "metronome_100": {
+       "f1": 0.8891,
+       "precision": 0.8094,
+       "recall": 0.9863,
+       "matched": 790,
+       "n_ref": 801,
+       "n_cand": 976
       }
      }
     },
@@ -165,6 +201,22 @@
        "matched": 732,
        "n_ref": 767,
        "n_cand": 1004
+      },
+      "metronome_50": {
+       "f1": 0.8639,
+       "precision": 0.762,
+       "recall": 0.9974,
+       "matched": 765,
+       "n_ref": 767,
+       "n_cand": 1004
+      },
+      "metronome_100": {
+       "f1": 0.8639,
+       "precision": 0.762,
+       "recall": 0.9974,
+       "matched": 765,
+       "n_ref": 767,
+       "n_cand": 1004
       }
      }
     }
@@ -177,13 +229,16 @@
     "n_ref": 504,
     "n_cand": 504
    },
-   "lag_ms": 3290.249
+   "lag_ms": 4411.791
   },
   "drunk_drivers": {
    "has_ref": true,
    "exit": 0,
    "gate_ok": true,
    "folder": "drunk_drivers",
+   "gate_kinds": {
+    "warning:fillNoCrash": 1
+   },
    "delay": 0,
    "chart_offset": 0,
    "playable": true,
@@ -193,18 +248,18 @@
     "guitar": {
      "expert": {
       "onsets": 598,
-      "notes": 877,
-      "hash": "WH7nRCMaN4vD2r2HwRDxcpmn5-kGiObzZRIvT9-Dd4c="
+      "notes": 865,
+      "hash": "HnP-mWBMG4jXc83uzSD6hzlNH5NxAUlkzb2syE3ZrmA="
      },
      "hard": {
       "onsets": 475,
-      "notes": 735,
-      "hash": "aKhP4jVD5jnylTA7P_5AQC-98gWvXK2vJyGCI5TpGS0="
+      "notes": 724,
+      "hash": "2m099x43eVChtPnzl0YHZjMFzguOFbuX07BCzQSd78c="
      },
      "medium": {
       "onsets": 321,
-      "notes": 502,
-      "hash": "lqgBCXBTD0JpM_-dUok-qjVBm-qPtWv3WYdHiriucT0="
+      "notes": 493,
+      "hash": "Hkwbglp_dlkp4VEcoGaoVOu1vrGOGULmSpiVjR8ahbI="
      },
      "easy": {
       "onsets": 196,
@@ -215,23 +270,23 @@
     "bass": {
      "expert": {
       "onsets": 574,
-      "notes": 591,
-      "hash": "Yu3C1ygqloefcrmAlBcujKmImbiAFzb9NXW0iU1XGYw="
+      "notes": 574,
+      "hash": "3xIGxLwxrHeZVfetqXn9EcSf9J7n0UJPxuHLAxS9EQ4="
      },
      "hard": {
       "onsets": 476,
-      "notes": 488,
-      "hash": "emiQ0wdS3lCYQBDNrSF1EU9wbPTV60nM9IZs9QpXPe8="
+      "notes": 476,
+      "hash": "56qhfEK03TvAxK-v83h7lgE0IfC8uIldWKS6Cw0X5Qw="
      },
      "medium": {
       "onsets": 288,
-      "notes": 298,
-      "hash": "O0S2pmgddZKPZ0LYkh4HNcab8jhctqf66d_EyzUersQ="
+      "notes": 288,
+      "hash": "DaXYkgmnGaBepNVybH0AXGojydaFiSz4jKYrgh82oHM="
      },
      "easy": {
       "onsets": 231,
       "notes": 231,
-      "hash": "N4JXRYZFKtDp74OZN2RNWjVIVkdmIRRCbVWSq5T0EXQ="
+      "hash": "tORj-myMIWE9Fa1DoJlJPNdCnT0hf_b-HVknHidndXU="
      }
     },
     "drums": {
@@ -275,6 +330,22 @@
        "matched": 472,
        "n_ref": 595,
        "n_cand": 598
+      },
+      "metronome_50": {
+       "f1": 0.7734,
+       "precision": 0.658,
+       "recall": 0.9378,
+       "matched": 558,
+       "n_ref": 595,
+       "n_cand": 848
+      },
+      "metronome_100": {
+       "f1": 0.7748,
+       "precision": 0.6592,
+       "recall": 0.9395,
+       "matched": 559,
+       "n_ref": 595,
+       "n_cand": 848
       }
      }
     }
@@ -294,6 +365,7 @@
    "exit": 0,
    "gate_ok": true,
    "folder": "take_me_out",
+   "gate_kinds": {},
    "delay": 0,
    "chart_offset": 0,
    "playable": true,
@@ -385,6 +457,22 @@
        "matched": 211,
        "n_ref": 272,
        "n_cand": 278
+      },
+      "metronome_50": {
+       "f1": 0.4818,
+       "precision": 0.3174,
+       "recall": 1.0,
+       "matched": 272,
+       "n_ref": 272,
+       "n_cand": 857
+      },
+      "metronome_100": {
+       "f1": 0.4818,
+       "precision": 0.3174,
+       "recall": 1.0,
+       "matched": 272,
+       "n_ref": 272,
+       "n_cand": 857
       }
      },
      "expert": {
@@ -403,6 +491,22 @@
        "matched": 611,
        "n_ref": 666,
        "n_cand": 645
+      },
+      "metronome_50": {
+       "f1": 0.769,
+       "precision": 0.683,
+       "recall": 0.8799,
+       "matched": 586,
+       "n_ref": 666,
+       "n_cand": 858
+      },
+      "metronome_100": {
+       "f1": 0.769,
+       "precision": 0.683,
+       "recall": 0.8799,
+       "matched": 586,
+       "n_ref": 666,
+       "n_cand": 858
       }
      },
      "hard": {
@@ -421,6 +525,22 @@
        "matched": 486,
        "n_ref": 580,
        "n_cand": 540
+      },
+      "metronome_50": {
+       "f1": 0.751,
+       "precision": 0.6294,
+       "recall": 0.931,
+       "matched": 540,
+       "n_ref": 580,
+       "n_cand": 858
+      },
+      "metronome_100": {
+       "f1": 0.751,
+       "precision": 0.6294,
+       "recall": 0.931,
+       "matched": 540,
+       "n_ref": 580,
+       "n_cand": 858
       }
      },
      "medium": {
@@ -439,6 +559,22 @@
        "matched": 342,
        "n_ref": 426,
        "n_cand": 398
+      },
+      "metronome_50": {
+       "f1": 0.5908,
+       "precision": 0.4422,
+       "recall": 0.8897,
+       "matched": 379,
+       "n_ref": 426,
+       "n_cand": 857
+      },
+      "metronome_100": {
+       "f1": 0.5908,
+       "precision": 0.4422,
+       "recall": 0.8897,
+       "matched": 379,
+       "n_ref": 426,
+       "n_cand": 857
       }
      }
     },
@@ -459,6 +595,22 @@
        "matched": 317,
        "n_ref": 470,
        "n_cand": 459
+      },
+      "metronome_50": {
+       "f1": 0.7084,
+       "precision": 0.5484,
+       "recall": 1.0,
+       "matched": 470,
+       "n_ref": 470,
+       "n_cand": 857
+      },
+      "metronome_100": {
+       "f1": 0.7084,
+       "precision": 0.5484,
+       "recall": 1.0,
+       "matched": 470,
+       "n_ref": 470,
+       "n_cand": 857
       }
      },
      "expert": {
@@ -477,6 +629,22 @@
        "matched": 925,
        "n_ref": 1013,
        "n_cand": 937
+      },
+      "metronome_50": {
+       "f1": 0.8423,
+       "precision": 0.9184,
+       "recall": 0.7779,
+       "matched": 788,
+       "n_ref": 1013,
+       "n_cand": 858
+      },
+      "metronome_100": {
+       "f1": 0.8423,
+       "precision": 0.9184,
+       "recall": 0.7779,
+       "matched": 788,
+       "n_ref": 1013,
+       "n_cand": 858
       }
      },
      "hard": {
@@ -495,6 +663,22 @@
        "matched": 760,
        "n_ref": 791,
        "n_cand": 767
+      },
+      "metronome_50": {
+       "f1": 0.9545,
+       "precision": 0.9172,
+       "recall": 0.9949,
+       "matched": 787,
+       "n_ref": 791,
+       "n_cand": 858
+      },
+      "metronome_100": {
+       "f1": 0.9545,
+       "precision": 0.9172,
+       "recall": 0.9949,
+       "matched": 787,
+       "n_ref": 791,
+       "n_cand": 858
       }
      },
      "medium": {
@@ -513,6 +697,22 @@
        "matched": 522,
        "n_ref": 582,
        "n_cand": 630
+      },
+      "metronome_50": {
+       "f1": 0.8089,
+       "precision": 0.6791,
+       "recall": 1.0,
+       "matched": 582,
+       "n_ref": 582,
+       "n_cand": 857
+      },
+      "metronome_100": {
+       "f1": 0.8089,
+       "precision": 0.6791,
+       "recall": 1.0,
+       "matched": 582,
+       "n_ref": 582,
+       "n_cand": 857
       }
      }
     },
@@ -533,6 +733,22 @@
        "matched": 161,
        "n_ref": 306,
        "n_cand": 302
+      },
+      "metronome_50": {
+       "f1": 0.4712,
+       "precision": 0.3197,
+       "recall": 0.8954,
+       "matched": 274,
+       "n_ref": 306,
+       "n_cand": 857
+      },
+      "metronome_100": {
+       "f1": 0.4712,
+       "precision": 0.3197,
+       "recall": 0.8954,
+       "matched": 274,
+       "n_ref": 306,
+       "n_cand": 857
       }
      },
      "expert": {
@@ -551,6 +767,22 @@
        "matched": 808,
        "n_ref": 896,
        "n_cand": 868
+      },
+      "metronome_50": {
+       "f1": 0.7742,
+       "precision": 0.7914,
+       "recall": 0.7578,
+       "matched": 679,
+       "n_ref": 896,
+       "n_cand": 858
+      },
+      "metronome_100": {
+       "f1": 0.7742,
+       "precision": 0.7914,
+       "recall": 0.7578,
+       "matched": 679,
+       "n_ref": 896,
+       "n_cand": 858
       }
      },
      "hard": {
@@ -569,6 +801,22 @@
        "matched": 533,
        "n_ref": 677,
        "n_cand": 614
+      },
+      "metronome_50": {
+       "f1": 0.7726,
+       "precision": 0.6911,
+       "recall": 0.8759,
+       "matched": 593,
+       "n_ref": 677,
+       "n_cand": 858
+      },
+      "metronome_100": {
+       "f1": 0.7726,
+       "precision": 0.6911,
+       "recall": 0.8759,
+       "matched": 593,
+       "n_ref": 677,
+       "n_cand": 858
       }
      },
      "medium": {
@@ -587,6 +835,22 @@
        "matched": 297,
        "n_ref": 465,
        "n_cand": 352
+      },
+      "metronome_50": {
+       "f1": 0.6369,
+       "precision": 0.4912,
+       "recall": 0.9054,
+       "matched": 421,
+       "n_ref": 465,
+       "n_cand": 857
+      },
+      "metronome_100": {
+       "f1": 0.6369,
+       "precision": 0.4912,
+       "recall": 0.9054,
+       "matched": 421,
+       "n_ref": 465,
+       "n_cand": 857
       }
      }
     }
@@ -606,6 +870,10 @@
    "exit": 0,
    "gate_ok": true,
    "folder": "all_the_small_things",
+   "gate_kinds": {
+    "warning:fillNoCrash": 1,
+    "warning:share": 2
+   },
    "delay": 0,
    "chart_offset": 0,
    "playable": true,
@@ -615,8 +883,8 @@
     "guitar": {
      "expert": {
       "onsets": 720,
-      "notes": 1287,
-      "hash": "R3XC92AONpPdOmT9C87NX4Iiqf9g-KJk7y6prM4LNVM="
+      "notes": 1285,
+      "hash": "aWZLhWX-JlM8iSOh6CLUE2i-tSM_R5O6Dc3Dt_RNeU4="
      },
      "hard": {
       "onsets": 600,
@@ -637,23 +905,23 @@
     "bass": {
      "expert": {
       "onsets": 1068,
-      "notes": 1075,
-      "hash": "QKhkShI-4w8mVdjUFNqbyY41xIo-cIUyXjelkDA102c="
+      "notes": 1068,
+      "hash": "xXaA-sLJjchINDIRrjkGZ-wkApKv795sDZuXov3o3mw="
      },
      "hard": {
       "onsets": 720,
-      "notes": 725,
-      "hash": "P1T0I8f3xity8OkmgAwb0ikew3th7xNg1B2Munjv9v8="
+      "notes": 720,
+      "hash": "l6hq7lhpgiXnaBxSSOVEjmYHn8MyU-6ZijJrn7YmFPI="
      },
      "medium": {
       "onsets": 364,
-      "notes": 367,
-      "hash": "vCLmAOP4DbJlvEXV0hCCz3HOwI_nuy7p_WFs6jAFQ8c="
+      "notes": 364,
+      "hash": "ezynwgpMPC0Uu609cvAabMIp-B_HkpR3ABdBN0s9PlY="
      },
      "easy": {
       "onsets": 182,
       "notes": 182,
-      "hash": "ENzK9SvH6z31EpVhoHQ-ceYUaESSKDyb1A3SUrEPW3U="
+      "hash": "BR6aFpXum6b4egZkPG3uGMcfBWO-M4wwWzE3fF-tA8E="
      }
     },
     "drums": {
@@ -697,6 +965,22 @@
        "matched": 167,
        "n_ref": 338,
        "n_cand": 182
+      },
+      "metronome_50": {
+       "f1": 0.6047,
+       "precision": 0.4333,
+       "recall": 1.0,
+       "matched": 338,
+       "n_ref": 338,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.6047,
+       "precision": 0.4333,
+       "recall": 1.0,
+       "matched": 338,
+       "n_ref": 338,
+       "n_cand": 780
       }
      },
      "expert": {
@@ -715,6 +999,22 @@
        "matched": 651,
        "n_ref": 670,
        "n_cand": 1068
+      },
+      "metronome_50": {
+       "f1": 0.9241,
+       "precision": 0.859,
+       "recall": 1.0,
+       "matched": 670,
+       "n_ref": 670,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.9241,
+       "precision": 0.859,
+       "recall": 1.0,
+       "matched": 670,
+       "n_ref": 670,
+       "n_cand": 780
       }
      },
      "hard": {
@@ -733,6 +1033,22 @@
        "matched": 608,
        "n_ref": 636,
        "n_cand": 720
+      },
+      "metronome_50": {
+       "f1": 0.8983,
+       "precision": 0.8154,
+       "recall": 1.0,
+       "matched": 636,
+       "n_ref": 636,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.8983,
+       "precision": 0.8154,
+       "recall": 1.0,
+       "matched": 636,
+       "n_ref": 636,
+       "n_cand": 780
       }
      },
      "medium": {
@@ -751,6 +1067,22 @@
        "matched": 327,
        "n_ref": 338,
        "n_cand": 364
+      },
+      "metronome_50": {
+       "f1": 0.6047,
+       "precision": 0.4333,
+       "recall": 1.0,
+       "matched": 338,
+       "n_ref": 338,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.6047,
+       "precision": 0.4333,
+       "recall": 1.0,
+       "matched": 338,
+       "n_ref": 338,
+       "n_cand": 780
       }
      }
     },
@@ -771,6 +1103,22 @@
        "matched": 357,
        "n_ref": 399,
        "n_cand": 372
+      },
+      "metronome_50": {
+       "f1": 0.6768,
+       "precision": 0.5115,
+       "recall": 1.0,
+       "matched": 399,
+       "n_ref": 399,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.6768,
+       "precision": 0.5115,
+       "recall": 1.0,
+       "matched": 399,
+       "n_ref": 399,
+       "n_cand": 780
       }
      },
      "expert": {
@@ -789,6 +1137,22 @@
        "matched": 709,
        "n_ref": 757,
        "n_cand": 717
+      },
+      "metronome_50": {
+       "f1": 0.89,
+       "precision": 0.8769,
+       "recall": 0.9036,
+       "matched": 684,
+       "n_ref": 757,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.89,
+       "precision": 0.8769,
+       "recall": 0.9036,
+       "matched": 684,
+       "n_ref": 757,
+       "n_cand": 780
       }
      },
      "hard": {
@@ -807,6 +1171,22 @@
        "matched": 600,
        "n_ref": 669,
        "n_cand": 609
+      },
+      "metronome_50": {
+       "f1": 0.9234,
+       "precision": 0.8577,
+       "recall": 1.0,
+       "matched": 669,
+       "n_ref": 669,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.9234,
+       "precision": 0.8577,
+       "recall": 1.0,
+       "matched": 669,
+       "n_ref": 669,
+       "n_cand": 780
       }
      },
      "medium": {
@@ -825,6 +1205,22 @@
        "matched": 391,
        "n_ref": 406,
        "n_cand": 437
+      },
+      "metronome_50": {
+       "f1": 0.6847,
+       "precision": 0.5205,
+       "recall": 1.0,
+       "matched": 406,
+       "n_ref": 406,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.6847,
+       "precision": 0.5205,
+       "recall": 1.0,
+       "matched": 406,
+       "n_ref": 406,
+       "n_cand": 780
       }
      }
     },
@@ -845,6 +1241,22 @@
        "matched": 164,
        "n_ref": 331,
        "n_cand": 176
+      },
+      "metronome_50": {
+       "f1": 0.5959,
+       "precision": 0.4244,
+       "recall": 1.0,
+       "matched": 331,
+       "n_ref": 331,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.5959,
+       "precision": 0.4244,
+       "recall": 1.0,
+       "matched": 331,
+       "n_ref": 331,
+       "n_cand": 780
       }
      },
      "expert": {
@@ -863,6 +1275,22 @@
        "matched": 680,
        "n_ref": 680,
        "n_cand": 720
+      },
+      "metronome_50": {
+       "f1": 0.9315,
+       "precision": 0.8718,
+       "recall": 1.0,
+       "matched": 680,
+       "n_ref": 680,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.9315,
+       "precision": 0.8718,
+       "recall": 1.0,
+       "matched": 680,
+       "n_ref": 680,
+       "n_cand": 780
       }
      },
      "hard": {
@@ -881,6 +1309,22 @@
        "matched": 598,
        "n_ref": 680,
        "n_cand": 600
+      },
+      "metronome_50": {
+       "f1": 0.9315,
+       "precision": 0.8718,
+       "recall": 1.0,
+       "matched": 680,
+       "n_ref": 680,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.9315,
+       "precision": 0.8718,
+       "recall": 1.0,
+       "matched": 680,
+       "n_ref": 680,
+       "n_cand": 780
       }
      },
      "medium": {
@@ -899,6 +1343,22 @@
        "matched": 332,
        "n_ref": 337,
        "n_cand": 347
+      },
+      "metronome_50": {
+       "f1": 0.6034,
+       "precision": 0.4321,
+       "recall": 1.0,
+       "matched": 337,
+       "n_ref": 337,
+       "n_cand": 780
+      },
+      "metronome_100": {
+       "f1": 0.6034,
+       "precision": 0.4321,
+       "recall": 1.0,
+       "matched": 337,
+       "n_ref": 337,
+       "n_cand": 780
       }
      }
     }
@@ -918,6 +1378,9 @@
    "exit": 0,
    "gate_ok": true,
    "folder": "lucretia",
+   "gate_kinds": {
+    "warning:share": 2
+   },
    "delay": 0,
    "chart_offset": 0,
    "playable": true,
@@ -927,45 +1390,45 @@
     "guitar": {
      "expert": {
       "onsets": 1284,
-      "notes": 1526,
-      "hash": "66Xfzppi9cSyBSSsH0GoYXg-qdM08-_9Nc3GSd6rtGs="
+      "notes": 1387,
+      "hash": "AlNOeq0_LSwcX9Q3dRN5QhyhrjbnY-qMh3SGBjq_AkU="
      },
      "hard": {
       "onsets": 669,
-      "notes": 797,
-      "hash": "FSNSWjjAZSXlXEuMT5v8MRbZTVhBqnb5gjD1M-pC8mg="
+      "notes": 734,
+      "hash": "xGyK5GmxsljzxWeOT9uNK8EERud511dbjZz220RCHwI="
      },
      "medium": {
       "onsets": 584,
-      "notes": 692,
-      "hash": "C9MGO23VbVGrH9YOauOuezguLtOjNmEwRY6QXzWod30="
+      "notes": 639,
+      "hash": "71dzlz2bFzV-TVioSOYrOmR09V1zevoC1HvqF78ztbo="
      },
      "easy": {
       "onsets": 341,
       "notes": 341,
-      "hash": "GEQJt35yFKKPxDrqHSS1iRyCvSaEhvQrXNAKP0AlNO0="
+      "hash": "aTQTETd1bYQQNauM9QgHIGI8qk5KDpJ37KzAj9ZGMIY="
      }
     },
     "bass": {
      "expert": {
       "onsets": 1161,
-      "notes": 1213,
-      "hash": "o7RSa2AbvDLsHWvzXVRf8mJyRgYldguYkeaty85aWbs="
+      "notes": 1161,
+      "hash": "Z7RR23-V9nNbBjWt5buvfocqR5ed07_lBXddEruftXM="
      },
      "hard": {
       "onsets": 603,
-      "notes": 630,
-      "hash": "G4zWqilpRfiMCtyX3wfdEv82E6LBw-MIkmib4LnkWAs="
+      "notes": 603,
+      "hash": "gXkLVBdWee-ZkEgqLE63AX3SKkVpwd_p4q63TRytOUI="
      },
      "medium": {
       "onsets": 601,
-      "notes": 628,
-      "hash": "j1pjd-cFZqwXa6lKtV9UPblYy39pVhk5R4kKCnkWilY="
+      "notes": 601,
+      "hash": "X2uE-3vF3ylkx5v_uwZKD3NOm-bYW6h__WIa33Mt-iA="
      },
      "easy": {
       "onsets": 305,
       "notes": 305,
-      "hash": "g9SKFsCB4ntQKNXH8dI2yIOpkyPL_qYvZVtpcUjaPuI="
+      "hash": "e8KWSP3Fr0TsQDs_JVaWdMLa0w4IJZHXdsgtbfcKWRA="
      }
     },
     "drums": {
@@ -1009,6 +1472,22 @@
        "matched": 225,
        "n_ref": 310,
        "n_cand": 305
+      },
+      "metronome_50": {
+       "f1": 0.3614,
+       "precision": 0.2557,
+       "recall": 0.6161,
+       "matched": 191,
+       "n_ref": 310,
+       "n_cand": 747
+      },
+      "metronome_100": {
+       "f1": 0.3633,
+       "precision": 0.257,
+       "recall": 0.6194,
+       "matched": 192,
+       "n_ref": 310,
+       "n_cand": 747
       }
      },
      "expert": {
@@ -1027,6 +1506,22 @@
        "matched": 1085,
        "n_ref": 1168,
        "n_cand": 1161
+      },
+      "metronome_50": {
+       "f1": 0.8734,
+       "precision": 0.7783,
+       "recall": 0.9949,
+       "matched": 1162,
+       "n_ref": 1168,
+       "n_cand": 1493
+      },
+      "metronome_100": {
+       "f1": 0.8771,
+       "precision": 0.7816,
+       "recall": 0.9991,
+       "matched": 1167,
+       "n_ref": 1168,
+       "n_cand": 1493
       }
      },
      "hard": {
@@ -1045,6 +1540,22 @@
        "matched": 531,
        "n_ref": 888,
        "n_cand": 603
+      },
+      "metronome_50": {
+       "f1": 0.7434,
+       "precision": 0.5928,
+       "recall": 0.9966,
+       "matched": 885,
+       "n_ref": 888,
+       "n_cand": 1493
+      },
+      "metronome_100": {
+       "f1": 0.7459,
+       "precision": 0.5948,
+       "recall": 1.0,
+       "matched": 888,
+       "n_ref": 888,
+       "n_cand": 1493
       }
      },
      "medium": {
@@ -1063,6 +1574,22 @@
        "matched": 459,
        "n_ref": 580,
        "n_cand": 601
+      },
+      "metronome_50": {
+       "f1": 0.5576,
+       "precision": 0.3871,
+       "recall": 0.9966,
+       "matched": 578,
+       "n_ref": 580,
+       "n_cand": 1493
+      },
+      "metronome_100": {
+       "f1": 0.5596,
+       "precision": 0.3885,
+       "recall": 1.0,
+       "matched": 580,
+       "n_ref": 580,
+       "n_cand": 1493
       }
      }
     },
@@ -1083,6 +1610,22 @@
        "matched": 355,
        "n_ref": 509,
        "n_cand": 446
+      },
+      "metronome_50": {
+       "f1": 0.5541,
+       "precision": 0.4659,
+       "recall": 0.6837,
+       "matched": 348,
+       "n_ref": 509,
+       "n_cand": 747
+      },
+      "metronome_100": {
+       "f1": 0.5541,
+       "precision": 0.4659,
+       "recall": 0.6837,
+       "matched": 348,
+       "n_ref": 509,
+       "n_cand": 747
       }
      },
      "expert": {
@@ -1101,6 +1644,22 @@
        "matched": 1043,
        "n_ref": 1071,
        "n_cand": 1045
+      },
+      "metronome_50": {
+       "f1": 0.8284,
+       "precision": 0.7113,
+       "recall": 0.9916,
+       "matched": 1062,
+       "n_ref": 1071,
+       "n_cand": 1493
+      },
+      "metronome_100": {
+       "f1": 0.8315,
+       "precision": 0.714,
+       "recall": 0.9953,
+       "matched": 1066,
+       "n_ref": 1071,
+       "n_cand": 1493
       }
      },
      "hard": {
@@ -1119,6 +1678,22 @@
        "matched": 760,
        "n_ref": 907,
        "n_cand": 809
+      },
+      "metronome_50": {
+       "f1": 0.7542,
+       "precision": 0.6062,
+       "recall": 0.9978,
+       "matched": 905,
+       "n_ref": 907,
+       "n_cand": 1493
+      },
+      "metronome_100": {
+       "f1": 0.755,
+       "precision": 0.6068,
+       "recall": 0.9989,
+       "matched": 906,
+       "n_ref": 907,
+       "n_cand": 1493
       }
      },
      "medium": {
@@ -1137,6 +1712,22 @@
        "matched": 597,
        "n_ref": 648,
        "n_cand": 639
+      },
+      "metronome_50": {
+       "f1": 0.6044,
+       "precision": 0.4334,
+       "recall": 0.9985,
+       "matched": 647,
+       "n_ref": 648,
+       "n_cand": 1493
+      },
+      "metronome_100": {
+       "f1": 0.6053,
+       "precision": 0.434,
+       "recall": 1.0,
+       "matched": 648,
+       "n_ref": 648,
+       "n_cand": 1493
       }
      }
     },
@@ -1157,6 +1748,22 @@
        "matched": 212,
        "n_ref": 315,
        "n_cand": 341
+      },
+      "metronome_50": {
+       "f1": 0.3363,
+       "precision": 0.2036,
+       "recall": 0.9651,
+       "matched": 304,
+       "n_ref": 315,
+       "n_cand": 1493
+      },
+      "metronome_100": {
+       "f1": 0.3485,
+       "precision": 0.211,
+       "recall": 1.0,
+       "matched": 315,
+       "n_ref": 315,
+       "n_cand": 1493
       }
      },
      "expert": {
@@ -1175,6 +1782,22 @@
        "matched": 1208,
        "n_ref": 1377,
        "n_cand": 1284
+      },
+      "metronome_50": {
+       "f1": 0.8202,
+       "precision": 0.7883,
+       "recall": 0.8548,
+       "matched": 1177,
+       "n_ref": 1377,
+       "n_cand": 1493
+      },
+      "metronome_100": {
+       "f1": 0.8732,
+       "precision": 0.8392,
+       "recall": 0.9099,
+       "matched": 1253,
+       "n_ref": 1377,
+       "n_cand": 1493
       }
      },
      "hard": {
@@ -1193,6 +1816,22 @@
        "matched": 554,
        "n_ref": 869,
        "n_cand": 669
+      },
+      "metronome_50": {
+       "f1": 0.6918,
+       "precision": 0.5472,
+       "recall": 0.9402,
+       "matched": 817,
+       "n_ref": 869,
+       "n_cand": 1493
+      },
+      "metronome_100": {
+       "f1": 0.7358,
+       "precision": 0.582,
+       "recall": 1.0,
+       "matched": 869,
+       "n_ref": 869,
+       "n_cand": 1493
       }
      },
      "medium": {
@@ -1211,6 +1850,22 @@
        "matched": 342,
        "n_ref": 489,
        "n_cand": 584
+      },
+      "metronome_50": {
+       "f1": 0.4743,
+       "precision": 0.3148,
+       "recall": 0.9611,
+       "matched": 470,
+       "n_ref": 489,
+       "n_cand": 1493
+      },
+      "metronome_100": {
+       "f1": 0.4934,
+       "precision": 0.3275,
+       "recall": 1.0,
+       "matched": 489,
+       "n_ref": 489,
+       "n_cand": 1493
       }
      }
     }
@@ -1230,6 +1885,9 @@
    "exit": 0,
    "gate_ok": true,
    "folder": "creep",
+   "gate_kinds": {
+    "warning:fillNoCrash": 1
+   },
    "delay": 0,
    "chart_offset": 0,
    "playable": true,
@@ -1261,23 +1919,23 @@
     "bass": {
      "expert": {
       "onsets": 659,
-      "notes": 708,
-      "hash": "DwQGGOkweDK8wRfB4GROIelcD3OLuZqbMTltQUflQBM="
+      "notes": 659,
+      "hash": "KWRj_vaAxJTH_n5ahZNGFswtyFCpErAbCweemZsye8k="
      },
      "hard": {
       "onsets": 545,
-      "notes": 590,
-      "hash": "L14NQL-nxqBHG1xGKgUWuY7MB4cSZ3HDk36HsQ50cfI="
+      "notes": 545,
+      "hash": "AttsOpmW1zOgcSElUfKaT_Fc6lqNcUgkmqH_Yqdzaio="
      },
      "medium": {
       "onsets": 374,
-      "notes": 404,
-      "hash": "JXwOYIVExxMYvldcht74DslvoEGj_5nJ1ghVviOThGc="
+      "notes": 374,
+      "hash": "dL1yUrI1nOvm2MelwfCSM-UY9CMlZa7d23Sa-rTcUOI="
      },
      "easy": {
       "onsets": 250,
       "notes": 250,
-      "hash": "6E5LfUsB-hAndfE3uotUA0I_mxqVADrygODqsnozfRc="
+      "hash": "G16RV5AErKW71IR2KOWgZuf4P6vnXiP8Tst1iGk6f9M="
      }
     },
     "drums": {
@@ -1321,6 +1979,22 @@
        "matched": 159,
        "n_ref": 243,
        "n_cand": 250
+      },
+      "metronome_50": {
+       "f1": 0.5068,
+       "precision": 0.3404,
+       "recall": 0.9918,
+       "matched": 241,
+       "n_ref": 243,
+       "n_cand": 708
+      },
+      "metronome_100": {
+       "f1": 0.5068,
+       "precision": 0.3404,
+       "recall": 0.9918,
+       "matched": 241,
+       "n_ref": 243,
+       "n_cand": 708
       }
      },
      "expert": {
@@ -1339,6 +2013,22 @@
        "matched": 360,
        "n_ref": 383,
        "n_cand": 659
+      },
+      "metronome_50": {
+       "f1": 0.5738,
+       "precision": 0.4421,
+       "recall": 0.8172,
+       "matched": 313,
+       "n_ref": 383,
+       "n_cand": 708
+      },
+      "metronome_100": {
+       "f1": 0.5738,
+       "precision": 0.4421,
+       "recall": 0.8172,
+       "matched": 313,
+       "n_ref": 383,
+       "n_cand": 708
       }
      },
      "hard": {
@@ -1357,6 +2047,22 @@
        "matched": 320,
        "n_ref": 374,
        "n_cand": 545
+      },
+      "metronome_50": {
+       "f1": 0.5786,
+       "precision": 0.4421,
+       "recall": 0.8369,
+       "matched": 313,
+       "n_ref": 374,
+       "n_cand": 708
+      },
+      "metronome_100": {
+       "f1": 0.5786,
+       "precision": 0.4421,
+       "recall": 0.8369,
+       "matched": 313,
+       "n_ref": 374,
+       "n_cand": 708
       }
      },
      "medium": {
@@ -1375,6 +2081,22 @@
        "matched": 225,
        "n_ref": 304,
        "n_cand": 374
+      },
+      "metronome_50": {
+       "f1": 0.5968,
+       "precision": 0.4266,
+       "recall": 0.9934,
+       "matched": 302,
+       "n_ref": 304,
+       "n_cand": 708
+      },
+      "metronome_100": {
+       "f1": 0.5968,
+       "precision": 0.4266,
+       "recall": 0.9934,
+       "matched": 302,
+       "n_ref": 304,
+       "n_cand": 708
       }
      }
     },
@@ -1395,6 +2117,22 @@
        "matched": 355,
        "n_ref": 517,
        "n_cand": 405
+      },
+      "metronome_50": {
+       "f1": 0.8429,
+       "precision": 0.7305,
+       "recall": 0.9961,
+       "matched": 515,
+       "n_ref": 517,
+       "n_cand": 705
+      },
+      "metronome_100": {
+       "f1": 0.8429,
+       "precision": 0.7305,
+       "recall": 0.9961,
+       "matched": 515,
+       "n_ref": 517,
+       "n_cand": 705
       }
      },
      "expert": {
@@ -1413,6 +2151,22 @@
        "matched": 718,
        "n_ref": 772,
        "n_cand": 720
+      },
+      "metronome_50": {
+       "f1": 0.9289,
+       "precision": 0.973,
+       "recall": 0.8886,
+       "matched": 686,
+       "n_ref": 772,
+       "n_cand": 705
+      },
+      "metronome_100": {
+       "f1": 0.9289,
+       "precision": 0.973,
+       "recall": 0.8886,
+       "matched": 686,
+       "n_ref": 772,
+       "n_cand": 705
       }
      },
      "hard": {
@@ -1431,6 +2185,22 @@
        "matched": 599,
        "n_ref": 695,
        "n_cand": 600
+      },
+      "metronome_50": {
+       "f1": 0.9729,
+       "precision": 0.966,
+       "recall": 0.9799,
+       "matched": 681,
+       "n_ref": 695,
+       "n_cand": 705
+      },
+      "metronome_100": {
+       "f1": 0.9729,
+       "precision": 0.966,
+       "recall": 0.9799,
+       "matched": 681,
+       "n_ref": 695,
+       "n_cand": 705
       }
      },
      "medium": {
@@ -1449,6 +2219,22 @@
        "matched": 481,
        "n_ref": 677,
        "n_cand": 484
+      },
+      "metronome_50": {
+       "f1": 0.9768,
+       "precision": 0.9574,
+       "recall": 0.997,
+       "matched": 675,
+       "n_ref": 677,
+       "n_cand": 705
+      },
+      "metronome_100": {
+       "f1": 0.9768,
+       "precision": 0.9574,
+       "recall": 0.997,
+       "matched": 675,
+       "n_ref": 677,
+       "n_cand": 705
       }
      }
     },
@@ -1469,6 +2255,22 @@
        "matched": 163,
        "n_ref": 254,
        "n_cand": 209
+      },
+      "metronome_50": {
+       "f1": 0.5276,
+       "precision": 0.3589,
+       "recall": 0.9961,
+       "matched": 253,
+       "n_ref": 254,
+       "n_cand": 705
+      },
+      "metronome_100": {
+       "f1": 0.5276,
+       "precision": 0.3589,
+       "recall": 0.9961,
+       "matched": 253,
+       "n_ref": 254,
+       "n_cand": 705
       }
      },
      "expert": {
@@ -1487,6 +2289,22 @@
        "matched": 679,
        "n_ref": 881,
        "n_cand": 690
+      },
+      "metronome_50": {
+       "f1": 0.6759,
+       "precision": 0.7603,
+       "recall": 0.6084,
+       "matched": 536,
+       "n_ref": 881,
+       "n_cand": 705
+      },
+      "metronome_100": {
+       "f1": 0.6759,
+       "precision": 0.7603,
+       "recall": 0.6084,
+       "matched": 536,
+       "n_ref": 881,
+       "n_cand": 705
       }
      },
      "hard": {
@@ -1505,6 +2323,22 @@
        "matched": 513,
        "n_ref": 714,
        "n_cand": 518
+      },
+      "metronome_50": {
+       "f1": 0.7583,
+       "precision": 0.7631,
+       "recall": 0.7535,
+       "matched": 538,
+       "n_ref": 714,
+       "n_cand": 705
+      },
+      "metronome_100": {
+       "f1": 0.7583,
+       "precision": 0.7631,
+       "recall": 0.7535,
+       "matched": 538,
+       "n_ref": 714,
+       "n_cand": 705
       }
      },
      "medium": {
@@ -1523,6 +2357,22 @@
        "matched": 331,
        "n_ref": 436,
        "n_cand": 394
+      },
+      "metronome_50": {
+       "f1": 0.752,
+       "precision": 0.6085,
+       "recall": 0.9839,
+       "matched": 429,
+       "n_ref": 436,
+       "n_cand": 705
+      },
+      "metronome_100": {
+       "f1": 0.752,
+       "precision": 0.6085,
+       "recall": 0.9839,
+       "matched": 429,
+       "n_ref": 436,
+       "n_cand": 705
       }
      }
     }
@@ -1536,239 +2386,160 @@
     "n_cand": 362
    },
    "lag_ms": 2523.22
-  },
-  "test_song": {
-   "has_ref": false,
-   "exit": 0,
-   "gate_ok": true,
-   "folder": "test_song",
-   "delay": 0,
-   "chart_offset": 0,
-   "playable": true,
-   "chart_issues": 0,
-   "parse_error": null,
-   "parts": {
-    "guitar": {
-     "expert": {
-      "onsets": 1113,
-      "notes": 1832,
-      "hash": "XWu9d9szZo278yEkUX7yhRoaHfPJLYpPatYghQhhHSw="
-     },
-     "hard": {
-      "onsets": 874,
-      "notes": 1314,
-      "hash": "2ueP006jt25aerhQMNJpUwEaz0j-bZZ6xseW6ZafpkM="
-     },
-     "medium": {
-      "onsets": 512,
-      "notes": 788,
-      "hash": "qMvHMtuUoqb7NsCix0BB1Qkv0ckDhSiTxfrgP4GWbI8="
-     },
-     "easy": {
-      "onsets": 346,
-      "notes": 346,
-      "hash": "l12NS8MfBMLRf59JLJIZ4Yi2vH6lysN7ivvOjaoVV-s="
-     }
-    },
-    "bass": {
-     "expert": {
-      "onsets": 789,
-      "notes": 801,
-      "hash": "Re79mWKA3EMkLhrm3aaijuUzkpdv_MX83Sn0xHZ06ec="
-     },
-     "hard": {
-      "onsets": 613,
-      "notes": 621,
-      "hash": "aMr33S1yxCpYQ6e9VJY3iURVpfA3d-Vxnk9QEPis9vo="
-     },
-     "medium": {
-      "onsets": 437,
-      "notes": 443,
-      "hash": "trZm0YxQLeG6LXri7bwf1SBEQV2bQWv2QsLiOXDJY2A="
-     },
-     "easy": {
-      "onsets": 228,
-      "notes": 228,
-      "hash": "cUrooG7mQ5eQy_-PPURNXu1bVezQX6rhhBf5N9e4ta0="
-     }
-    },
-    "drums": {
-     "expert": {
-      "onsets": 1176,
-      "notes": 1590,
-      "hash": "PFXzRfwpoKO3aEZQQCcXeNJKh9RUZ90xjK109epGBRw="
-     },
-     "hard": {
-      "onsets": 961,
-      "notes": 1340,
-      "hash": "dpxwEofmzx05-0ivBfdl6_OLJos0X9GzfpYvlMB0c7Y="
-     },
-     "medium": {
-      "onsets": 715,
-      "notes": 1055,
-      "hash": "c4ZpeH1BpDto8S3HL1o_0TCgMJ6uLeKw6r3Gl9-cePg="
-     },
-     "easy": {
-      "onsets": 601,
-      "notes": 728,
-      "hash": "mOHU1YXnAXFSSwiWYpqDa65bhgt7D2npTaqiCKUBcHs="
-     }
-    }
-   }
   }
  },
  "run": {
   "code": {
-   "path": "/dev/shm/m4-04/golden-old",
-   "branch": null
+   "path": "<path>/wave-1b",
+   "branch": "wave-1b"
   },
   "golden": {
-   "path": "/tmp/claude-0/-home-user/5307d417-c453-5e74-8f13-b43b2df06ab1/scratchpad/wt/m4-04",
-   "commit": "39df8d1596389659a445d7c3cefbcf547178bb14",
-   "branch": "m4-04-ui-server",
+   "path": "<path>/wave-1b",
+   "commit": "f1b5934b68621ea33058a3099952576cd96a33a1",
+   "branch": "wave-1b",
    "dirty": []
   },
-  "out": "/dev/shm/m4-04/golden/old",
-  "work": "/tmp/claude-0/-home-user/5307d417-c453-5e74-8f13-b43b2df06ab1/scratchpad/golden/work",
-  "refs": "/tmp/claude-0/-home-user/5307d417-c453-5e74-8f13-b43b2df06ab1/scratchpad/eval/refs",
+  "out": "<path>/wave1b",
+  "work": "<path>/work",
+  "refs": "<path>/refs",
   "stems": null,
-  "threads": 2,
-  "python": "/tmp/claude-0/-home-user/5307d417-c453-5e74-8f13-b43b2df06ab1/scratchpad/venv/bin/python",
-  "started": "2026-11-03T22:43:34",
-  "finished": "2026-11-04T00:27:46",
-  "seconds": 6252.1,
+  "threads": 3,
+  "python": "<path>/python",
+  "started": "2026-12-24T06:20:23",
+  "finished": "2026-12-24T06:32:22",
+  "seconds": 718.7,
   "songs": {
    "kimochi_warui": {
     "cold": null,
-    "build_seconds": 1338.7,
+    "build_seconds": 136.8,
     "stages": [
      {
       "stage": "decode",
-      "seconds": 2.34,
+      "seconds": 2.23,
       "cached": true
      },
      {
       "stage": "separate",
-      "seconds": 6.67,
+      "seconds": 1.54,
       "cached": true
      },
      {
       "stage": "drums",
-      "seconds": 4.56,
+      "seconds": 5.07,
       "cached": true
      },
      {
       "stage": "bass",
-      "seconds": 0.8,
+      "seconds": 0.94,
       "cached": true
      },
      {
       "stage": "sections",
-      "seconds": 6.58,
-      "cached": true,
+      "seconds": 51.43,
+      "cached": false,
       "backend": "allin1"
      },
      {
       "stage": "guitar",
-      "seconds": 1285.17,
-      "cached": false
+      "seconds": 0.49,
+      "cached": true
      },
      {
       "stage": "assemble",
-      "seconds": 28.68,
+      "seconds": 70.84,
       "cached": false
      }
     ],
     "ran": [
-     "guitar"
+     "sections"
     ],
     "unasked": [],
-    "kept_from": "77b2afda5051cd955649d46db0b8da6abf02b2d2",
-    "kept_at": "2026-11-03T12:58:32",
+    "kept_from": "49c751a4333067511ba81fbf48723b3e75a7168b",
+    "kept_at": "2026-12-24T02:15:52",
     "stale": {
      "drums": "unchanged",
      "bass": "unchanged",
-     "sections": "unchanged"
+     "guitar": "unchanged"
     },
     "sections_backend": "allin1",
     "scan_seconds": 0.9,
-    "score_seconds": 7.5,
-    "seconds": 1347.2
+    "score_seconds": 18.0,
+    "seconds": 155.8
    },
    "drunk_drivers": {
     "cold": null,
-    "build_seconds": 819.2,
+    "build_seconds": 101.6,
     "stages": [
      {
       "stage": "decode",
-      "seconds": 1.04,
+      "seconds": 1.82,
       "cached": true
      },
      {
       "stage": "separate",
-      "seconds": 4.72,
+      "seconds": 1.08,
       "cached": true
      },
      {
       "stage": "drums",
-      "seconds": 3.51,
+      "seconds": 3.7,
       "cached": true
      },
      {
       "stage": "bass",
-      "seconds": 0.65,
+      "seconds": 0.67,
       "cached": true
      },
      {
       "stage": "sections",
-      "seconds": 7.26,
-      "cached": true,
+      "seconds": 40.63,
+      "cached": false,
       "backend": "allin1"
      },
      {
       "stage": "guitar",
-      "seconds": 777.64,
-      "cached": false
+      "seconds": 0.25,
+      "cached": true
      },
      {
       "stage": "assemble",
-      "seconds": 20.53,
+      "seconds": 49.53,
       "cached": false
      }
     ],
     "ran": [
-     "guitar"
+     "sections"
     ],
     "unasked": [],
-    "kept_from": "77b2afda5051cd955649d46db0b8da6abf02b2d2",
-    "kept_at": "2026-11-03T13:07:27",
+    "kept_from": "49c751a4333067511ba81fbf48723b3e75a7168b",
+    "kept_at": "2026-12-24T02:30:21",
     "stale": {
      "drums": "unchanged",
      "bass": "unchanged",
-     "sections": "unchanged"
+     "guitar": "unchanged"
     },
     "sections_backend": "allin1",
-    "scan_seconds": 0.5,
-    "score_seconds": 5.7,
-    "seconds": 825.6
+    "scan_seconds": 0.7,
+    "score_seconds": 12.0,
+    "seconds": 114.4
    },
    "take_me_out": {
     "cold": null,
-    "build_seconds": 653.2,
+    "build_seconds": 99.2,
     "stages": [
      {
       "stage": "decode",
-      "seconds": 1.11,
+      "seconds": 1.58,
       "cached": true
      },
      {
       "stage": "separate",
-      "seconds": 6.08,
+      "seconds": 0.97,
       "cached": true
      },
      {
       "stage": "drums",
-      "seconds": 4.87,
+      "seconds": 3.33,
       "cached": true
      },
      {
@@ -1778,168 +2549,111 @@
      },
      {
       "stage": "sections",
-      "seconds": 7.18,
-      "cached": true,
+      "seconds": 37.25,
+      "cached": false,
       "backend": "allin1"
      },
      {
       "stage": "guitar",
-      "seconds": 608.73,
-      "cached": false
+      "seconds": 0.57,
+      "cached": true
      },
      {
       "stage": "assemble",
-      "seconds": 21.85,
+      "seconds": 51.47,
       "cached": false
      }
     ],
     "ran": [
-     "guitar"
+     "sections"
     ],
     "unasked": [],
-    "kept_from": "77b2afda5051cd955649d46db0b8da6abf02b2d2",
-    "kept_at": "2026-11-03T13:18:16",
+    "kept_from": "49c751a4333067511ba81fbf48723b3e75a7168b",
+    "kept_at": "2026-12-24T02:41:32",
     "stale": {
      "drums": "unchanged",
      "bass": "unchanged",
-     "sections": "unchanged"
-    },
-    "sections_backend": "allin1",
-    "scan_seconds": 0.6,
-    "score_seconds": 7.7,
-    "seconds": 661.5
-   },
-   "all_the_small_things": {
-    "cold": null,
-    "build_seconds": 580.7,
-    "stages": [
-     {
-      "stage": "decode",
-      "seconds": 0.71,
-      "cached": true
-     },
-     {
-      "stage": "separate",
-      "seconds": 4.12,
-      "cached": true
-     },
-     {
-      "stage": "drums",
-      "seconds": 3.42,
-      "cached": true
-     },
-     {
-      "stage": "bass",
-      "seconds": 0.47,
-      "cached": true
-     },
-     {
-      "stage": "sections",
-      "seconds": 7.08,
-      "cached": true,
-      "backend": "allin1"
-     },
-     {
-      "stage": "guitar",
-      "seconds": 546.64,
-      "cached": false
-     },
-     {
-      "stage": "assemble",
-      "seconds": 15.63,
-      "cached": false
-     }
-    ],
-    "ran": [
-     "guitar"
-    ],
-    "unasked": [],
-    "kept_from": "77b2afda5051cd955649d46db0b8da6abf02b2d2",
-    "kept_at": "2026-11-03T12:43:15",
-    "stale": {
-     "drums": "unchanged",
-     "bass": "unchanged",
-     "sections": "unchanged"
+     "guitar": "unchanged"
     },
     "sections_backend": "allin1",
     "scan_seconds": 0.8,
-    "score_seconds": 5.6,
-    "seconds": 587.1
+    "score_seconds": 13.5,
+    "seconds": 113.4
    },
-   "lucretia": {
+   "all_the_small_things": {
     "cold": null,
-    "build_seconds": 1138.1,
+    "build_seconds": 78.8,
     "stages": [
      {
       "stage": "decode",
-      "seconds": 1.26,
+      "seconds": 0.97,
       "cached": true
      },
      {
       "stage": "separate",
-      "seconds": 2.7,
+      "seconds": 0.72,
       "cached": true
      },
      {
       "stage": "drums",
-      "seconds": 4.25,
+      "seconds": 2.92,
       "cached": true
      },
      {
       "stage": "bass",
-      "seconds": 0.66,
+      "seconds": 0.4,
       "cached": true
      },
      {
       "stage": "sections",
-      "seconds": 7.76,
-      "cached": true,
+      "seconds": 30.78,
+      "cached": false,
       "backend": "allin1"
      },
      {
       "stage": "guitar",
-      "seconds": 1096.2,
-      "cached": false
+      "seconds": 0.3,
+      "cached": true
      },
      {
       "stage": "assemble",
-      "seconds": 22.64,
+      "seconds": 39.54,
       "cached": false
      }
     ],
     "ran": [
-     "guitar"
+     "sections"
     ],
     "unasked": [],
-    "kept_from": "77b2afda5051cd955649d46db0b8da6abf02b2d2",
-    "kept_at": "2026-11-03T13:33:27",
+    "kept_from": "49c751a4333067511ba81fbf48723b3e75a7168b",
+    "kept_at": "2026-12-24T02:57:12",
     "stale": {
      "drums": "unchanged",
      "bass": "unchanged",
-     "sections": "unchanged"
+     "guitar": "unchanged"
     },
     "sections_backend": "allin1",
     "scan_seconds": 0.7,
-    "score_seconds": 6.0,
-    "seconds": 1144.8
+    "score_seconds": 12.3,
+    "seconds": 91.8
    },
-   "creep": {
+   "lucretia": {
     "cold": null,
-    "build_seconds": 539.1,
+    "build_seconds": 111.0,
     "stages": [
      {
       "stage": "decode",
-      "seconds": 0.94,
+      "seconds": 1.71,
       "cached": true
      },
      {
       "stage": "separate",
-      "seconds": 5.24,
+      "seconds": 1.08,
       "cached": true
      },
      {
       "stage": "drums",
-      "seconds": 3.01,
+      "seconds": 4.11,
       "cached": true
      },
      {
@@ -1949,93 +2663,100 @@
      },
      {
       "stage": "sections",
-      "seconds": 5.66,
-      "cached": true,
+      "seconds": 45.07,
+      "cached": false,
       "backend": "allin1"
      },
      {
       "stage": "guitar",
-      "seconds": 497.38,
-      "cached": false
+      "seconds": 0.54,
+      "cached": true
      },
      {
       "stage": "assemble",
-      "seconds": 23.8,
+      "seconds": 54.31,
       "cached": false
      }
     ],
     "ran": [
-     "guitar"
+     "sections"
     ],
     "unasked": [],
-    "kept_from": "77b2afda5051cd955649d46db0b8da6abf02b2d2",
-    "kept_at": "2026-11-03T13:42:53",
+    "kept_from": "49c751a4333067511ba81fbf48723b3e75a7168b",
+    "kept_at": "2026-12-24T03:11:36",
     "stale": {
      "drums": "unchanged",
      "bass": "unchanged",
-     "sections": "unchanged"
+     "guitar": "unchanged"
     },
     "sections_backend": "allin1",
-    "scan_seconds": 0.5,
-    "score_seconds": 6.3,
-    "seconds": 546.0
+    "scan_seconds": 0.9,
+    "score_seconds": 13.5,
+    "seconds": 125.4
    },
-   "test_song": {
+   "creep": {
     "cold": null,
-    "build_seconds": 1139.0,
+    "build_seconds": 101.1,
     "stages": [
      {
       "stage": "decode",
-      "seconds": 3.78,
+      "seconds": 1.45,
       "cached": true
      },
      {
       "stage": "separate",
-      "seconds": 8.75,
+      "seconds": 0.82,
       "cached": true
      },
      {
       "stage": "drums",
-      "seconds": 5.18,
+      "seconds": 3.44,
       "cached": true
      },
      {
       "stage": "bass",
-      "seconds": 0.98,
+      "seconds": 0.67,
       "cached": true
      },
      {
       "stage": "sections",
-      "seconds": 8.42,
-      "cached": true,
+      "seconds": 38.88,
+      "cached": false,
       "backend": "allin1"
      },
      {
       "stage": "guitar",
-      "seconds": 1070.93,
-      "cached": false
+      "seconds": 0.5,
+      "cached": true
      },
      {
       "stage": "assemble",
-      "seconds": 38.59,
+      "seconds": 52.21,
       "cached": false
      }
     ],
     "ran": [
-     "guitar"
+     "sections"
     ],
     "unasked": [],
-    "kept_from": "77b2afda5051cd955649d46db0b8da6abf02b2d2",
-    "kept_at": "2026-11-03T14:01:49",
+    "kept_from": "49c751a4333067511ba81fbf48723b3e75a7168b",
+    "kept_at": "2026-12-24T03:21:43",
     "stale": {
      "drums": "unchanged",
      "bass": "unchanged",
-     "sections": "unchanged"
+     "guitar": "unchanged"
     },
     "sections_backend": "allin1",
-    "scan_seconds": 0.7,
-    "seconds": 1139.8
+    "scan_seconds": 0.8,
+    "score_seconds": 16.0,
+    "seconds": 117.9
    }
+  },
+  "rescored": {
+   "at": "2026-12-24T08:00:36",
+   "commit": "f936200d2f91c4a8556f18eea8e657658b639254",
+   "branch": "scorer-checks",
+   "dirty": []
   }
  }
 }

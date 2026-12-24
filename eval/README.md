@@ -599,9 +599,9 @@ Later runs cost about 6.5 minutes for the set (the kept folders are only read). 
 | `STRESS_LOCAL` | the owner's list of the stress set's packages (Stress songs, above); default `$EVAL_DATA/stress.local.json` |
 
 All the container's values pointed into its scratch folder. A rebuilt machine's golden baseline is a new baseline:
-its onsets and hashes need not equal the container's, kept in `eval/baseline/summary.json` (different torch build,
-different library versions), so compare a change against a base made on the same machine; the container's
-summary shows how far a rebuilt machine's charts are from it. After step 8, run the
+its onsets and hashes need not equal the committed ones, `eval/baseline/summary.json` (different torch build,
+different library versions), so compare a change against a base made on the same machine; the committed
+summary (six songs since 2026-12-24) shows how far a rebuilt machine's charts are from it. After step 8, run the
 suite once as the check:
 
 ```sh
@@ -616,15 +616,16 @@ SONGCHARTER_SCAN_CHART=$PWD/tools/scan-chart/scan.cjs uv run python -m pytest -q
   service staying up (the md5s are pinned, a removed file is not recoverable).
 - The model weights (Demucs, allin1, ADTOF, Fretformer 2): downloaded by the code at pinned revisions and checked by
   SHA-256, so they need Hugging Face, GitHub and the network.
-- The container's exact charts (step 9: `eval/baseline/summary.json` holds their hashes and F1s), and its
+- The first container's exact charts (step 9: `eval/baseline/summary.json` of 2026-11-03, in the history, holds their
+  hashes and F1s), and its
   `sepcache/prep.py` (the snippet in step 7 stands in for it).
 - The hand-made `research/timing/venv2` (step 4): replaced by `packaging/allin1`, not reproduced.
 - The stress set's package list (`$EVAL_DATA/stress.local.json`, the owner's) and the owner's own audio of the
   stress songs: the owner provides them, as for the test song.
 
 **Rebuilt on 2026-11-05** (a new container, these steps in order, the cpu lane): the cold golden base of `main`
-took 64 minutes for the seven songs, and the six references' 72 part-levels came out byte-identical to
-`eval/baseline/summary.json`, so a rebuilt machine can reproduce the committed baseline exactly. The test song's
+took 64 minutes for the seven songs, and the six references' 72 part-levels came out byte-identical to the
+baseline of 2026-11-03 (`eval/baseline/summary.json` then), so a rebuilt machine can reproduce the committed baseline exactly. The test song's
 upload was another encode of the owner's file (separation key `063cc9c8...`), so its tracks differ and it has a new
 baseline there. `build_refs.sh` then built only the first reference (its helpers' ffmpeg read the song list): fixed
 in M5-09.
