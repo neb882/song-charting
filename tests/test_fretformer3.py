@@ -458,7 +458,8 @@ def _other_device(stand, monkeypatch):
 
 CHANGES = {
     "program": _other_program, "a file it loads": _write("src3/shared/chartWriter.js", "// another"),
-    "a file not in the list": _write("src3/engine/lib/onnx/added.mjs", "// new"),
+    **{f"a file not in the list, {name}": _write(f"src3/{name}", "// new")
+       for name in ("engine/lib/onnx/added.mjs", "shared/added.js", "electron/added.cjs", "config/added.json")},
     "package.json": _write("src3/package.json", '{"type": "module"}'), "manifest": _other_manifest,
     "weights": _write("src3/engine/catalog.json", '{"components": ["other weights"]}'),
     "onnxruntime": _write("node_modules/onnxruntime-node/package.json", '{"version": "2.0.0", "main": "index.js"}'),
