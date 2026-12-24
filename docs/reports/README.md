@@ -98,6 +98,8 @@ ones then, but the CI runs they link still name the old ones.
 | `f3-seam.md` | After v0.5.1, new engine 1: assemble can take an engine's beats as the grid and keep its notes to the tick; six songs, 8,627 notes in, 62 lost in silence, none added or moved |
 | `f3-engine.md` | After v0.5.1, new engine 2: the module that runs Fretformer 3; 12 of 12 charts byte-identical to the fair test's runner; what the real engine taught; the review's fixes |
 | `f3-install.md` | After v0.5.1, new engine 3: the install puts the new engine beside the old, and ends well without it; the lists, NOTICE's proposal, the review's fixes |
+| `f3-pipeline.md` | After v0.5.1, new engine 4: `songcharter chart --engine fretformer3` makes guitar and bass with it, on its beats; the app against the engine's own files, memory and time, the golden charts of both engines, the review's fixes |
+| `new-engine-sustains.md` | The shortest-sustain rule on the new engine's parts, 24 songs: cannot tell, so the rule stays |
 | `spots.md` | After v0.5.1: a marked spot names its instrument and sends that instrument's notes; the page remembers the last choices; the review's fixes |
 | `front-page.md` | After v0.5.1: the README, CHANGES.md and the update box's "What's new", a release archive of 95 files, CI in 14 to 18 minutes and about one for docs alone; the review's fixes |
 | `M8-video-review2.md` | The owner's second video review (pm2's v0.4.0 GPU chart): its claims checked; solos' remainder, HOPO chords and the GPU intro's taps measured |
