@@ -551,11 +551,12 @@ def findings(r: dict, allin1_python: str | None = None) -> tuple[list[str], list
         notes.append(f"allin1 is not available ({a.get('error')}): the sections use the librosa fallback")
     elif a is None and allin1_python is None:
         notes.append("no allin1 Python is configured: the sections use the librosa fallback")
-    elif total is not None and dev.get("chosen") != "cuda" and not (w and total * MB < ALLIN1_MEMORY):
+    elif a is not None and total is not None and dev.get("chosen") != "cuda" and not (w and total * MB < ALLIN1_MEMORY):
         # the CPU lane's figure only: on CUDA nothing is checked before allin1's run, and the figure bounds only the
-        # CPU run after a failed CUDA run, so there it would read as a limit the PC does not have (DESIGN.md 2.5)
+        # CPU run after a failed CUDA run, so there it would read as a limit the PC does not have (DESIGN.md 2.5);
+        # nor in a quick report without the probe, which names the beat decoder the figure depends on
         from .engines import sections   # the skip's own rule (M8-05): MemTotal, not swap nor what is free now
-        longest = sections.longest_s(total)
+        longest = sections.longest_s(total, a.get("decoder"))
         notes.append(f"allin1 analyses songs up to about {int(longest // 60)}:{int(longest % 60):02d} on the CPU "
                      f"with this PC's {total / 1024:.1f} GiB of memory; a longer song gets the librosa "
                      "sections (the bar lines and the tempo's halving test from a simpler analysis)")
