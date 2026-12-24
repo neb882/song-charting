@@ -34,6 +34,6 @@ newest entry at the top of the release's guide as "What's new", and refuses to b
 
 - The guitar has tap notes only in fast runs. Stray ones elsewhere are normal notes now.
 - A song can have four guitar solos, one more than before.
-- The page says how long a chart will take, and which step it is on.
+- The page says how long a chart will take, and the browser tab shows which step it is on.
 - When a chart is done, "Install into Clone Hero" is at the top of the page.
 - Some very fast songs are charted at half speed: their beat is steadier now.
