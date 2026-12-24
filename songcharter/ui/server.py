@@ -53,7 +53,8 @@ Nothing is downloaded or installed; charting never waits for it.
   * GET /api/status: the doctor summary ({"device", "gpu", "guitar_device", "guitar_reason", "notes", "ok", "source"}:
     $SONGCHARTER_HOME/doctor.json, else device.report(full=False) made once, at startup), the current job (no
     events), the defaults with threads_default, and `update`: {"version", "line", "url"} once the update check found
-    a newer release (`line` null when its SHA256SUMS could not be read), else null (before the check has run too).
+    a newer release (`line` null when its SHA256SUMS could not be read), else null (before the check has run too);
+    `unfinished`: this version's release page when its install was stopped before the end (App.unfinished), else null.
   * POST /api/upload: the raw file as the body, X-Filename its name (percent-encoded). An extension not in AUDIO: 415;
     over 1 GB: 413; no Content-Length: 411. Streamed to uploads/<16 hex of its SHA-256>/<cache.safe_name(stem)><ext>,
     with upload.json beside it; answers {"id", "name", "bytes", "tags", "origin", "seconds", "choices"}: the song.ini
@@ -498,10 +499,20 @@ class App:
                                           "source", "error")},
                 "job": job.snapshot(events=False) if job is not None else None,
                 "queue": self.queue.snapshot(),
-                "update": dict(self.update) if self.update else None,
+                "update": dict(self.update) if self.update else None, "unfinished": self.unfinished(),
                 "defaults": {"instruments": list(INSTRUMENTS), "levels": ["expert"], "solos": "labels", "takes": None,
                              "device": "auto", "preview": True, "threads": None, "threads_default": threads,
                              "all_levels": list(DIFFICULTIES)}}
+
+    def unfinished(self) -> str | None:
+        """The page with this version's install line, when runtime.json is another version's: an update was stopped
+        after the new code was in (songcharter still starts, launch.py)."""
+        try:
+            kept = json.loads((self.home / "runtime" / "runtime.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        installed = kept.get("songcharter") if isinstance(kept, dict) else None
+        return updates.RELEASE_PAGE.format(version=__version__) if installed not in (None, __version__) else None
 
     def auto_device(self) -> str | None:
         return (self.doctor().get("device") or {}).get("chosen")

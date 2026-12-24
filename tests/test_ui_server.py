@@ -2089,6 +2089,22 @@ def test_a_failing_update_check_leaves_no_notice_and_the_server_up(tmp_path):
     assert "update check: internal error:" in (home / "ui.log").read_text(encoding="utf-8") and lines == []
 
 
+def test_the_status_says_an_update_did_not_finish(tmp_path):
+    """runtime.json of another version (an install writes it last): the release page with this version's line; not
+    for this version's own, none (a checkout), or one that cannot be read."""
+    home = tmp_path / "home"
+    (home / "runtime").mkdir(parents=True)
+    (home / "doctor.json").write_text(json.dumps(DOCTOR), encoding="utf-8")
+    app = S.App(home, log=S.Log(home / "ui.log", console=lambda t: None), report=lambda: pytest.fail("not asked"))
+    said = []
+    for text in (None, "{", "[]", "{}", *(json.dumps({"songcharter": v}) for v in (songcharter.__version__, "0.0.1"))):
+        if text is not None:
+            (home / "runtime" / "runtime.json").write_text(text, encoding="utf-8")
+        said.append(app.status()["unfinished"])
+    page = f"https://github.com/neb882/song-charting/releases/tag/v{songcharter.__version__}"
+    assert said == [None] * 5 + [page]
+
+
 UPDATE_DRIVER = r'''
 import io, json, sys, urllib.error, urllib.request
 from pathlib import Path
@@ -2196,10 +2212,13 @@ const out = {};
   await ctx.start();
   await settle();
   out.none = { box: els.update.hidden, asked: asked.slice(), timers: timers.map((t) => t[0]) };
+  out.whole = els.unfinished.hidden;
   status.update = up;
+  status.unfinished = "https://example.invalid/this-version";
   timers[0][1]();   // the status asked again, 2 s on: the check has its answer now
   await settle();
   out.shown = { ...box(), asked: asked.slice() };
+  out.unfinished = [els.unfinished.hidden, els["unfinished-url"].href];
   await els["update-copy"].on.click();
   await settle();
   out.copied = { ...box(), copied: copied.slice() };
@@ -2233,7 +2252,7 @@ def test_the_page_shows_the_update_notice_copies_the_line_and_later_hides_it(tmp
     (from /api/hello), with the line in its read-only box and the release page's link; Copy writes the line to the
     clipboard; with no clipboard (the fallback address) or a refused one, it selects the line and says to copy it;
     Later hides the box for this page load. With no line, the box links the release page only; a link that is not
-    https is not shown."""
+    https is not shown. The box of an update that did not finish is there while the status says so."""
     from songcharter import updates
     up = {"version": "9.9.9", "line": updates.install_line("9.9.9", SHA_999),
           "url": "https://github.com/neb882/song-charting/releases/tag/v9.9.9"}
@@ -2263,7 +2282,10 @@ def test_the_page_shows_the_update_notice_copies_the_line_and_later_hides_it(tmp
     assert out["noline"]["hidden"] is False and out["noline"]["row"] is True and out["noline"]["link"] is True
     assert out["noline"]["text"] == ("songcharter 9.9.9 is out (you have 0.1.0). Its release page has the line to "
                                      "paste in Ubuntu, and the steps:")
+    assert out["whole"] is True and out["unfinished"] == [False, "https://example.invalid/this-version"]
     html = files["index.html"].decode()
+    assert re.search(r'<section id="unfinished" class="banner" hidden>.*did not finish.*paste the install line again',
+                     html, re.DOTALL)
     assert '<input id="update-line" type="text" readonly spellcheck="false" aria-label="The install line">' in html
     assert html.index("</header>") < html.index('<section id="update" hidden>') < html.index('id="drop-screen"')
 

@@ -115,6 +115,8 @@ function renderStatus(st) {
   const notes = $("notes");
   notes.replaceChildren(...(st.notes || []).map((n) => make("li", null, n)));
   $("details").hidden = !(st.notes || []).length;
+  $("unfinished").hidden = !st.unfinished;   // an update that was stopped: the page of the release with its line
+  if (st.unfinished) $("unfinished-url").href = st.unfinished;
 }
 
 // ------------------------------------------------------------------------------------------------ the update notice
