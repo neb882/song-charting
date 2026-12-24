@@ -15,9 +15,11 @@ these files with these bytes. The first-launch setup (songcharter.runtime) and t
 
 models3-files.sha256 is the same for the new engine's models: the files its own catalogue (engine/catalog.json) gives
 for guitar and bass and the components they need, by their paths in the models folder, with the licence texts the
-engine brings (licenses/). Two things are left out: the parts guitar and bass do not need, and the files the catalogue
-marks for another device than the processor, the only one songcharter runs this engine on. A comment line names each
-repository and revision, which songcharter/runtime.py's MODELS3_URLS must be (tests/test_engine3_install.py).
+engine brings (licenses/). The parts guitar and bass do not need are left out. The beat finder's two files for a
+graphics card (82 MB) are not, though songcharter runs this engine on the processor only: the engine takes a beat finder
+for missing when they are not on the disk (bin/autochart-engine.cjs asks for each graph's file without a device). A
+comment line names each repository and revision, which songcharter/runtime.py's MODELS3_URLS must be
+(tests/test_engine3_install.py).
 """
 from __future__ import annotations
 
@@ -33,7 +35,6 @@ LIST = Path(__file__).with_name("engine-files.sha256")
 LIST3 = Path(__file__).with_name("engine3-files.sha256")
 MODELS3 = Path(__file__).with_name("models3-files.sha256")
 PARTS3 = ("f3-guitar-1", "f3-bass-1")   # the catalogue's components songcharter uses; what they require comes with them
-DEVICE3 = "cpu"
 
 
 def git(checkout: Path, *args: str) -> bytes:
@@ -65,8 +66,6 @@ def models(catalog: dict) -> tuple[dict[str, list[str]], list[str]]:
         repo = catalog["repos"][components[name]["repo"]]
         repos.setdefault(f"{repo['hub']}@{repo['revision']}", []).append(name)
         for f in components[name]["files"]:
-            if DEVICE3 not in f.get("devices", [DEVICE3]):
-                continue
             licence = f["source"] == "bundled-license"
             if f["path"].split("/")[0] != ("licenses" if licence else name) or f.get("remotePath", f["path"]) != f["path"]:
                 raise SystemExit(f"{name}: {f['path']} is not where songcharter/runtime.py looks for it")

@@ -116,7 +116,7 @@ jobs:
         run: |
           docker exec -u friend -e HOME=/home/friend -w /home/friend pc bash -euo pipefail -c '
             home=~/.local/share/songcharter
-            state=$("$home/runtime/env/bin/python" -c "import json, sys; got = json.load(open(sys.argv[1])).get(\"fretformer3\"); print(\"none\" if got is None else \"whole\" if got[\"ready\"] else \"missing: \" + \", \".join(got[\"missing\"]))" "$home/runtime/runtime.json")
+            state=$("$home/runtime/env/bin/python" -c "import json, sys; got = json.load(open(sys.argv[1])).get(\"engine3\"); print(\"none\" if got is None else \"whole\" if got[\"ready\"] else \"missing: \" + \", \".join(got[\"missing\"]))" "$home/runtime/runtime.json")
             echo "the new engine: $state"
             case $state in none) exit 0 ;; whole) ;; *) exit 1 ;; esac
             if ! ~/.local/bin/songcharter chart --help | grep -- "--engine " >/dev/null; then

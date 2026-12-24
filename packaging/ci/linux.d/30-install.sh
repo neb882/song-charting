@@ -224,7 +224,7 @@ friend "the new engine is whole" '
 import json, os
 from pathlib import Path
 runtime = Path(os.environ["HOME"]) / ".local/share/songcharter/runtime"
-got = json.loads((runtime / "runtime.json").read_text())["fretformer3"]
+got = json.loads((runtime / "runtime.json").read_text())["engine3"]
 assert got == {"ready": True, "missing": []}, got
 folder = runtime / "autochart"
 assert (folder / "src3/engine/bin/autochart-engine.cjs").is_file()

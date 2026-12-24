@@ -38,10 +38,10 @@ pipeline's models, the new guitar and bass engine, then runtime.json and doctor.
   * **allin1's folds** are a part an install can do without: gone from the hub, they are a warning that says what
     is lost (runtime.json's `warnings`, doctor's notes and install.sh's closing summary), not a failed install.
   * **The new engine**, Fretformer 3 for guitar and bass, stands beside the one charts are made with: autochart's
-    program at a newer commit (src3/) and its models (models3/, 0.9 GB), pinned by the app's packaging/autochart/
+    program at a newer commit (src3/) and its models (models3/, 1 GB), pinned by the app's packaging/autochart/
     engine3-files.sha256 and models3-files.sha256, sharing Node and onnxruntime-node. It is the last step and may fail
     for any reason: the install then ends well with the older engine, says what is missing (`warnings`, and
-    `fretformer3` in runtime.json: {"ready", "missing"}), and the next run fetches only that. Nothing charts with it
+    `engine3` in runtime.json: {"ready", "missing"}), and the next run fetches only that. Nothing charts with it
     yet. $SONGCHARTER_AUTOCHART3_URL is a mirror of its archive, as $SONGCHARTER_AUTOCHART_URL is of the other's.
   * **Exit status** of setup: 0 ok; 1 doctor found problems (doctor.json lists them); 2 a step failed (`songcharter:
     <step> failed: <one line>. Run the same command again to continue.`, or Gone's words, also written to
@@ -458,7 +458,7 @@ class Setup:
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run
     done: dict = field(default_factory=dict)  # step name -> when it was done or verified
     warnings: list = field(default_factory=list)   # what this install goes without (runtime.json's, doctor's notes)
-    fretformer3: dict | None = None           # step_engine3's: {"ready", "missing"} (runtime.json's)
+    engine3: dict | None = None               # step_engine3's: {"ready", "missing"} (runtime.json's)
 
     @property
     def runtime(self) -> Path:
@@ -792,7 +792,7 @@ def step_engine3(s: Setup) -> None:
     its models with their licence texts (runtime/autochart/models3, each by its size and SHA-256). It runs last and may
     fail: whatever keeps it from being whole (a file that is gone, a line that is lost, a full disk), the install goes
     on with the engine it has. What is missing is then said in s.warnings (runtime.json, doctor's notes, install.sh's
-    summary) and listed in runtime.json's `fretformer3`, and the next run fetches only that. `check` fails it as any
+    summary) and listed in runtime.json's `engine3`, and the next run fetches only that. `check` fails it as any
     other step."""
     if not s.download:
         _get_engine3(s)
@@ -803,7 +803,7 @@ def step_engine3(s: Setup) -> None:
     except (StepFailed, OSError) as e:
         s.say(f"the new engine: {e}")
         missing, why = engine3_missing(s), e
-    s.fretformer3 = {"ready": not missing, "missing": missing}
+    s.engine3 = {"ready": not missing, "missing": missing}
     if missing:
         s.warnings.append(engine3_lost(missing, why))
         s.say(f"warning: {s.warnings[-1]}")
@@ -1014,7 +1014,7 @@ def bad_models(home: Path) -> list[str]:
     """The installed copy's model files that are missing or damaged (size and SHA-256), by the names a person reads;
     doctor's look (device.components). It downloads nothing. A fold of allin1 the install went without (get_folds) is
     not counted: fold 0 when runtime.json's warnings say so, the others, which only a model asked for by name needs,
-    whenever they are missing; a damaged one is. Nor is what runtime.json's `fretformer3` lists as missing (`without`
+    whenever they are missing; a damaged one is. Nor is what runtime.json's `engine3` lists as missing (`without`
     says it)."""
     from huggingface_hub import try_to_load_from_cache
 
@@ -1028,7 +1028,7 @@ def bad_models(home: Path) -> list[str]:
                 if not file_ok(s.autochart / "models" / f["path"], f["sha256"], f["size"])]
     except (OSError, ValueError, KeyError, StepFailed):
         pass   # no engine: autochart's own problem says so
-    if isinstance(engine3 := runtime.get("fretformer3"), dict):   # an older version's install has none
+    if isinstance(engine3 := runtime.get("engine3"), dict):   # an older version's install has none
         bad = [x for x in engine3_missing(s) if x not in (engine3.get("missing") or [])]
         out += [f"the new engine's {name}" for name in engine3_names(bad, files=True)]
     revisions = {separate.MODELS[SEPARATION].repo: separate.MODELS[SEPARATION].revision,
@@ -1076,7 +1076,7 @@ def runtime_record(s: Setup) -> dict:
             "allin1_python": str(allin1) if allin1.exists() else None, "node": str(s.node),
             "scan_chart": str(s.runtime / "scan-chart" / "scan.cjs"), "autochart": str(s.autochart),
             "ffmpeg": imageio_ffmpeg.get_ffmpeg_exe(), "hf_home": str(hf_home()), "models_complete": True,
-            "fretformer3": s.fretformer3, "steps": dict(s.done), "warnings": list(s.warnings)}
+            "engine3": s.engine3, "steps": dict(s.done), "warnings": list(s.warnings)}
 
 
 def set_allin1(home: Path, keep: bool) -> bool:

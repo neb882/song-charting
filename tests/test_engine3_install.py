@@ -89,7 +89,7 @@ class PC:
         """What 0.5.1 left: its engine and models, and a runtime.json that knows nothing of a new engine."""
         assert self.install(("autochart", "autochart's models")) == 0
         record = {**self.runtime, "songcharter": "0.5.1"}
-        del record["fretformer3"]
+        del record["engine3"]
         R._write_json(R.runtime_file(self.home), record)
 
     @property
@@ -134,7 +134,7 @@ def test_a_fresh_install_has_both_engines(pc, monkeypatch):
     own = (pc.person / "Clone Hero", pc.home / "library", pc.home / "replaced", pc.home / "ui.json")
     mine = tree(*own)
     assert pc.install() == 0
-    assert pc.whole() and pc.runtime["fretformer3"] == READY and pc.runtime["warnings"] == []
+    assert pc.whole() and pc.runtime["engine3"] == READY and pc.runtime["warnings"] == []
     assert pc.old_key()["engineVersion"] == "two" and pc.doctor(monkeypatch) == [] and pc.doctors_notes == []
     assert not any("warning" in line for line in pc.said)
     assert tree(*own) == mine
@@ -147,7 +147,7 @@ def test_an_update_from_051_adds_the_new_engine_and_changes_nothing_else(pc):
     pc.install_051()
     key, before = pc.old_key(), tree(pc.person)
     assert pc.install() == 0
-    assert pc.whole() and pc.runtime["fretformer3"] == READY and pc.old_key() == key
+    assert pc.whole() and pc.runtime["engine3"] == READY and pc.old_key() == key
     after = tree(pc.person)
     new = {p for p in {*before, *after} if before.get(p) != after.get(p)
            and not p.startswith((str(pc.engine / "src3"), str(pc.engine / "models3")))}
@@ -205,7 +205,7 @@ def test_an_install_without_the_whole_new_engine_ends_well(pc, monkeypatch, faul
     fault(pc)
     assert pc.install() == 0
     assert pc.old_key()["engineVersion"] == "two" and (not update or pc.old_key() == key)
-    record = pc.runtime["fretformer3"]
+    record = pc.runtime["engine3"]
     held = {rel for rel in pc.models if (pc.engine / "models3" / rel).is_file()}
     assert record["ready"] is False
     assert set(record["missing"]) == {f"models3/{rel}" for rel in set(pc.models) - held} | (
@@ -226,7 +226,7 @@ def test_an_install_without_the_whole_new_engine_ends_well(pc, monkeypatch, faul
     pc.server.every = {}
     pc.server.files[f"/m3/{ONE}"] = pc.models[ONE]
     assert pc.install() == 0
-    assert pc.whole() and pc.runtime["fretformer3"] == READY and pc.runtime["warnings"] == [] == pc.doctors_notes
+    assert pc.whole() and pc.runtime["engine3"] == READY and pc.runtime["warnings"] == [] == pc.doctors_notes
     wanted = {f"/m3/{rel}" for rel in set(pc.models) - held if rel not in LICENCES}
     assert sorted(pc.asked) == sorted(wanted | ({"/3.zip"} if fault is all_gone else set()))
     if fault is line_lost:   # and that one from where it stopped
@@ -237,7 +237,7 @@ def test_offline_the_install_ends_well_too(pc, monkeypatch):
     pc.install_051()
     monkeypatch.setenv("SONGCHARTER_OFFLINE", "1")
     assert pc.install() == 0 and pc.asked == []
-    assert pc.runtime["fretformer3"]["missing"][0] == "src3 (it is not here)" and len(pc.runtime["warnings"]) == 1
+    assert pc.runtime["engine3"]["missing"][0] == "src3 (it is not here)" and len(pc.runtime["warnings"]) == 1
 
 
 def test_a_nearly_full_disk_is_left_alone(pc, monkeypatch):
@@ -299,11 +299,11 @@ def install_sh(function: str) -> float:
 def test_the_space_and_download_figures_are_the_files():
     """What a lane needs, and what it downloads, as install.sh says before it asks: with the new engine's real sizes."""
     installed, work, before = 2.8, 5, {"cpu": 8, "cu126": 15, "cu132": 15}   # 0.5.1's figures, without the new engine
-    assert 0.93 < NEW_BYTES / 1e9 < 0.94
+    assert 1.01 < NEW_BYTES / 1e9 < 1.02
     assert install_sh("need_gb cpu") >= installed + work + NEW_BYTES / 1e9
     for lane, gb in before.items():
-        assert 0 <= install_sh(f"need_gb {lane}") - gb - NEW_BYTES / 1e9 < 0.1, lane
-    assert 0 <= install_sh("echo $REST_GB") - 1 - NEW_BYTES / 1e9 < 0.1
+        assert abs(install_sh(f"need_gb {lane}") - gb - NEW_BYTES / 1e9) < 0.1, lane   # rounded figures
+    assert abs(install_sh("echo $REST_GB") - 1 - NEW_BYTES / 1e9) < 0.1
 
 
 def test_an_update_with_too_little_disk_stops_before_it_changes_anything(tmp_path):
@@ -330,17 +330,19 @@ def test_an_update_with_too_little_disk_stops_before_it_changes_anything(tmp_pat
 
 def test_the_lists_are_the_engines_catalogue():
     """What the real lists hold: each file from the repository the engine's own catalogue names (the list's comments, by
-    make_engine_list.py), the models of guitar and bass only, for the processor only."""
+    make_engine_list.py), the models of guitar and bass only, with the beat finder's
+    two files for a graphics card, without which the engine takes it for missing on the processor too."""
     text = (ROOT / R.MODELS3_LIST).read_text(encoding="utf-8")
     repos = {folder: f"https://huggingface.co/{hub}/resolve/{revision}"
              for hub, revision, names in re.findall(r"^# (Dvaro/[\w-]+)@([0-9a-f]{40}): (.+)$", text, re.M)
              for folder in names.split()}
     assert {folder: (url,) for folder, url in repos.items()} == R.MODELS3_URLS
     assert {rel.split("/")[0] for rel in MODELS} == {*R.MODELS3_URLS, "licenses"} == {*R.ENGINE3_NAMES} - {"src3"}
-    assert sum(size for _, size in MODELS.values()) == 916_316_701 and len(MODELS) == 31
+    assert sum(size for _, size in MODELS.values()) == 998_456_081 and len(MODELS) == 33
     assert not any("drums" in rel or "vocals" in rel for rel in MODELS)
     assert {rel for rel in MODELS if rel.startswith("md-beat-1/")} == {f"md-beat-1/{n}" for n in (
-        "manifest.json", "md_beat_core_cpu.onnx", "md_beat_frontend_cpu.onnx", "md_beat_mel.onnx")}
+        "manifest.json", "md_beat_core.onnx", "md_beat_core_cpu.onnx", "md_beat_frontend.onnx",
+        "md_beat_frontend_cpu.onnx", "md_beat_mel.onnx")}
     program = R.read_list(ROOT / R.ENGINE3_LIST)
     assert len(program) == 715 and f"autochart {R.AUTOCHART3_COMMIT}:" in (ROOT / R.ENGINE3_LIST).read_text("utf-8")
     assert {rel: program[f"engine/{rel}"] for rel in LICENCES} == {rel: MODELS[rel] for rel in LICENCES}
@@ -349,11 +351,11 @@ def test_the_lists_are_the_engines_catalogue():
 
 
 def test_the_module_that_runs_the_engine_needs_nothing_the_install_leaves_out():
-    """fretformer3.py says which files it needs, relative to the engine folder: each is one the install puts there. The
-    module is another order's: whichever lands second makes this run."""
+    """fretformer3.py's needed() says which files a run needs, relative to the engine folder: each is one the install
+    puts there. The module is another order's: whichever lands second makes this run."""
     engine = pytest.importorskip("songcharter.engines.fretformer3", reason="the module has not landed yet")
     installed = {"src3/" + rel for rel in R.read_list(ROOT / R.ENGINE3_LIST)} | {"models3/" + rel for rel in MODELS}
-    needed = {str(rel) for rel in engine.NEEDED_FILES if str(rel).startswith(("src3/", "models3/"))}
+    needed = {str(rel) for rel in engine.needed() if str(rel).startswith(("src3/", "models3/"))}
     assert needed and needed <= installed, sorted(needed - installed)
 
 

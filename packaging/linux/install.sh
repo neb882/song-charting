@@ -61,7 +61,7 @@ UI_TIMEOUT_S=3                               # each port's answer: a server busy
 LOCK_WAIT_S=5                                # for the lock: an install whose window was just closed may still be ending
 GB=1000000000
 # free disk each lane needs, in GB: the downloads unpacked plus the work folders' 5 GB [decision; M4-05, M4-08 measure]
-# cpu: 2.8 GB installed (M4-05's CI), 0.9 GB for the new engine (packaging/autochart's two lists; on every lane) and
+# cpu: 2.8 GB installed (M4-05's CI), 1.0 GB for the new engine (packaging/autochart's two lists; on every lane) and
 # 5 GB of work folders. An update's is checked with it, in step 3, before anything is replaced
 need_gb() { case $1 in cpu) echo 9 ;; *) echo 16 ;; esac; }
 # what each lane downloads, in GB: the Python packages, then the rest (Node, autochart and its models, the CUDA

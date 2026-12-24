@@ -1023,7 +1023,7 @@ def test_what_runtime_holds_counts_as_here_already(tmp_path):
 
 @pytest.mark.parametrize("free_gb, ok", [(8, False), (9, True)])
 def test_the_cpu_lane_needs_9_gb_free(tmp_path, free_gb, ok):
-    """2.8 GB installed (M4-05's CI), 0.9 GB of the new engine and 5 GB of work folders: 8 GB free is refused, 9 GB
+    """2.8 GB installed (M4-05's CI), 1.0 GB of the new engine and 5 GB of work folders: 8 GB free is refused, 9 GB
     installs. What is already here counts only from songcharter's own folders: 20 GB in the person's uv caches is not
     songcharter's."""
     i = Install(tmp_path)

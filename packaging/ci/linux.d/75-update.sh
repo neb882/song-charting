@@ -353,7 +353,7 @@ cmp -s "$home/runtime/scan-chart/package-lock.json" "$home/app/$NEW/tools/scan-c
 grep -q "^$(sha256sum "$home/runtime/scan-chart/package-lock.json" | cut -d" " -f1) " "$home/runtime/scan-chart/.songcharter-npm" ||
   die "the scan-chart packages are not the new lock'"'"'s"
 no_download /tmp/update.log new
-"$py" -P -c "import json, sys; got = json.load(open(sys.argv[1]))[\"fretformer3\"]; print(\"the new engine:\", got); sys.exit(not got[\"ready\"])" \
+"$py" -P -c "import json, sys; got = json.load(open(sys.argv[1]))[\"engine3\"]; print(\"the new engine:\", got); sys.exit(not got[\"ready\"])" \
   "$home/runtime/runtime.json"'
 keep /tmp/update.log
 only "$before" "$base/v$new/install.sh" "$base/v$new/songcharter-$new.tar.gz" "$base/v$new/SHA256SUMS"

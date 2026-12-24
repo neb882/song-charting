@@ -3112,7 +3112,7 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
 | allin1 | sections | HF `taejunkim/allinone` @379e5fd0 | 1.4 MB per fold (fold 0); 11.2 MB for the 8-fold ensemble |
 | ADTOF Frame_RNN | drums | `xavriley/ADTOF-pytorch` @85c192e7 (raw.githubusercontent.com), SHA-256 1bc986e5…17320 | 3.6 MB |
 | Fretformer 2 (+ Lite) | guitar | HF `Dvaro/autochart-models` @8a88855d | ~0.5 GB |
-| Fretformer 3, guitar and bass, with its stem, listening and beat models | guitar and bass (installed; nothing charts with it yet) | HF `Dvaro/fretformer-3` @3776d0f0, `Dvaro/autochart-audio` @281029d5 | 916 MB |
+| Fretformer 3, guitar and bass, with its stem, listening and beat models | guitar and bass (installed; nothing charts with it yet) | HF `Dvaro/fretformer-3` @3776d0f0, `Dvaro/autochart-audio` @281029d5 | 998 MB |
 | wav2vec 2.0 large, 960 h (torchaudio's bundle) | lyrics (`--lyrics` only) | download.pytorch.org/torchaudio/models, SHA-256 7a889657…43ac7, in `models_dir()/lyrics/` | 1.26 GB |
 
 ### 4.3 Windows install (Goal 2, built only after M1's Windows spike)
@@ -3177,17 +3177,18 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
 - **Where.** In the same folder, `runtime/autochart/`: autochart's program at ced7d2a in `src3/` and the models of
   Fretformer 3 in `models3/`, with Node and onnxruntime-node shared. The older engine's own files, and so the key its
   takes are kept by (`autochart.install_key`), do not change.
-- **What.** `packaging/autochart/engine3-files.sha256` (715 files, 16.4 MB) and `models3-files.sha256` (31 files, 916.3
+- **What.** `packaging/autochart/engine3-files.sha256` (715 files, 16.4 MB) and `models3-files.sha256` (33 files, 998.5
   MB), both by `make_engine_list.py` from the engine's own commit and catalogue, and equal to the copies the fair test
-  ran [here, 2026-12-24]. Guitar and bass only, for the processor only: the beat model's two files for a graphics card
-  (82.1 MB) are left out, as autochart's own app leaves out files for another device. The licence texts stand in
+  ran [here, 2026-12-24]. Guitar and bass only. The beat model's two files for a graphics card (82.1 MB)
+  come too, though it runs on the processor only: the engine takes the beat finder for missing when they are not on the
+  disk (`autochart-engine.cjs`, line 1227). The licence texts stand in
   `models3/licenses/`, and NOTICE.txt names every model with its terms.
 - **It may fail.** It is the last step, and whatever keeps it from being whole (a file that is gone, a line that is
   lost, a disk with less than 1 GB to spare) is a warning that names the missing parts, in runtime.json (`warnings`,
-  and `fretformer3`: {"ready", "missing"}), doctor's notes and the closing summary. The install ends well with the older
+  and `engine3`: {"ready", "missing"}), doctor's notes and the closing summary. The install ends well with the older
   engine, and the next run fetches only what is missing. A file that is deleted or damaged later is a problem doctor
   names, put back by the install line.
-- **Space.** 0.93 GB on every lane: a lane needs 9 GB (cpu) or 16 GB, checked in step 3, before an update replaces
+- **Space.** 1.01 GB on every lane: a lane needs 9 GB (cpu) or 16 GB, checked in step 3, before an update replaces
   anything, and the rest beside the Python packages is about 2 GB of downloads.
 - **CI.** `30-install.sh` checks that it is whole after a real install and charts the clip with it from the day the
   command line has `--engine`; `75-update.sh` lets an update fetch it and nothing else. The weekly canary charts with it
@@ -3883,7 +3884,7 @@ mid-file in a model download, which resumes from its `.part`); `doctor`, also wi
 a clip made by code; the page (`ui_guards.py`: the guards, an upload, a cancel at the first guitar take with Node
 running, and no process left); an offline chart and an offline reinstall with the network cut from outside; and both
 uninstalls (after No, the downloads unchanged; after Yes, nothing new left in `~`). 24.04 must install, 22.04 is
-reported. The cpu lane installs 2.8 GB, and the new engine 0.9 GB more. M4-07's `70-release.sh` builds the release (`build.sh`, from HEAD: the tarball
+reported. The cpu lane installs 2.8 GB, and the new engine 1 GB more. M4-07's `70-release.sh` builds the release (`build.sh`, from HEAD: the tarball
 with NOTICE.txt and LICENSE at its root, install.sh, SHA256SUMS, GUIDE.md; the tarball holds only what is on
 `build.sh`'s `app_files` list, and `tests/test_install.py` reads from the code every file that the install and the app
 need and looks for each in it), checks the guide's one fetching line

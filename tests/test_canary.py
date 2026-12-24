@@ -150,7 +150,7 @@ def test_the_new_engine_step(tmp_path, state, helps, green, says):
         path.parent.mkdir(parents=True)
         path.write_text(f"#!/usr/bin/env bash\n{text}\n", encoding="utf-8")
         path.chmod(0o755)
-    record = {"lane": "cpu"} if state is None else {"fretformer3": state}
+    record = {"lane": "cpu"} if state is None else {"engine3": state}
     (runtime_dir / "runtime.json").write_text(json.dumps(record), encoding="utf-8")
     p = run(tmp_path, step("install", "The new engine, and the clip with it"), PC)
     assert (p.returncode == 0) is green and says in p.stdout, p.stdout + p.stderr
