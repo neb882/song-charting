@@ -53,6 +53,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import errno
 import functools
 import hashlib
 import http.client
@@ -61,6 +62,7 @@ import logging
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -153,7 +155,11 @@ class Refused(StepFailed):
 
 
 class DiskFull(StepFailed):
-    """Too little free disk for a download that the install can do without."""
+    """Too little free disk for a download that the install can do without; `disk`: which one, as a person reads it."""
+
+    def __init__(self, message: str, disk: str):
+        super().__init__(message)
+        self.disk = disk
 
 
 class Gone(StepFailed):
@@ -233,9 +239,9 @@ def download_part(url: str, part: Path | str, size: int | None = None, *, name: 
     of that is a cut connection and is tried again, never taken for the file; so is one that breaks off mid-chunk
     (http.client's IncompleteRead). A body that goes on past `size` is another file: it is read no further and left for
     the caller's check to refuse, as a line that drops past `size` would otherwise be asked again for ever. Raises
-    Refused at once for GONE_CODES, StepFailed at once for another 4xx but 408 and 429, else after the last try. It
-    checks no SHA-256 and renames nothing (the caller does both), and a part left by a failure is resumed by the next
-    call."""
+    Refused at once for GONE_CODES, StepFailed at once for another 4xx but 408 and 429, else after the last try, from
+    the last try's error (disk_error reads it). It checks no SHA-256 and renames nothing (the caller does both), and a
+    part left by a failure is resumed by the next call."""
     part = Path(part)
     name = name or part.name.removesuffix(".part")
     part.parent.mkdir(parents=True, exist_ok=True)
@@ -272,7 +278,7 @@ def download_part(url: str, part: Path | str, size: int | None = None, *, name: 
                             mark = (done // PROGRESS_BYTES + 1) * PROGRESS_BYTES
             if total is None or done >= total or (size is not None and done > size):
                 break
-            error = f"the connection closed at {done} of {total} bytes"
+            error, cause = f"the connection closed at {done} of {total} bytes", None
         except urllib.error.HTTPError as e:
             if e.code == 416 and have:   # nothing after `have`: the .part is whole
                 break
@@ -280,18 +286,18 @@ def download_part(url: str, part: Path | str, size: int | None = None, *, name: 
                 raise Refused(f"could not download {url}: HTTP {e.code} {e.reason}") from e
             if 400 <= e.code < 500 and e.code not in (408, 429):   # no use asking again
                 raise StepFailed(f"could not download {url}: HTTP {e.code} {e.reason}") from e
-            error = f"HTTP {e.code} {e.reason}"
+            error, cause = f"HTTP {e.code} {e.reason}", e
         except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
             # a timeout, a reset, no network; HTTPException for a chunked response cut mid-chunk (IncompleteRead) and
             # the other ends http.client sees that are not OSErrors
-            error = f"{type(e).__name__}: {getattr(e, 'reason', None) or e}"
+            error, cause = f"{type(e).__name__}: {getattr(e, 'reason', None) or e}", e
         now = part.stat().st_size if part.is_file() else 0
         if now >= most + KEPT_BYTES:
             tries, most = 0, now
         else:
             tries += 1
         if tries >= attempts:
-            raise StepFailed(f"could not download {url} ({attempts} tries): {error}")
+            raise StepFailed(f"could not download {url} ({attempts} tries): {error}") from cause
         say(f"fetch {name}: {error}; trying again")
         pause(RETRY_PAUSE_S * tries)
     say(f"fetch {name}: done, {part.stat().st_size // MB} MB")
@@ -737,19 +743,54 @@ def step_models(s: Setup) -> None:
         fetch([f"{url}/{f['path']}" for url in MODELS_URLS], dest, f["sha256"], f["size"], say=s.say)
 
 
+def disk_error(e: BaseException) -> OSError | None:
+    """The error of this PC's own disk or files that made a step fail, or None for the line's, the server's or none: an
+    OSError that a step let through (download_part turns all of the network's into StepFailed), or the cause of
+    download_part's StepFailed when it is no network error. OpenSSL numbers its errors as errno does, so the type goes
+    first."""
+    if isinstance(e, OSError):
+        return e
+    cause = e.__cause__
+    if not isinstance(cause, OSError) or isinstance(cause, (urllib.error.URLError, ssl.SSLError)):
+        return None
+    of_disk = (errno.ENOSPC, errno.EDQUOT, errno.EIO, errno.EROFS, errno.EACCES, errno.EPERM)
+    return cause if cause.errno in of_disk else None
+
+
+def free_disk(path: Path) -> tuple[int, str]:
+    """The free bytes a download into `path` has, and which disk has them: its own or, in WSL, drive C: when that has
+    less, as WSL's disk grows on it (install.sh's check_disk looks at both too)."""
+    from . import wsl
+    free = [(shutil.disk_usage(path).free, "the disk")]
+    if wsl.is_wsl() and wsl.MNT_C.is_dir():
+        with contextlib.suppress(OSError):
+            free.append((shutil.disk_usage(wsl.MNT_C).free, "drive C:"))
+    return min(free)
+
+
 def engine3_lists(s: Setup) -> tuple[dict[str, tuple[str, int]], dict[str, tuple[str, int]]]:
     """The new engine's files, as read_list gives them: src3/'s and models3/'s."""
     return read_list(s.app / ENGINE3_LIST), read_list(s.app / MODELS3_LIST)
 
 
+def _model3_ok(s: Setup, rel: str, pin: tuple[str, int]) -> bool:
+    """Whether models3/`rel` is there as pinned; one that cannot be read is not, so it is named and downloaded again."""
+    try:
+        return file_ok(s.autochart / "models3" / rel, *pin)
+    except OSError:
+        return False
+
+
 def engine3_missing(s: Setup) -> list[str]:
     """What of the new engine is not in runtime/autochart as pinned: "src3 (<the first difference>)" and each file of
-    models3/. It downloads nothing."""
+    models3/. It downloads nothing, and what cannot be read counts as missing."""
     src, (program, models) = s.autochart / "src3", engine3_lists(s)
-    differs = check_tree(src, program) if src.is_dir() else ["it is not here"]
+    try:
+        differs = check_tree(src, program) if src.is_dir() else ["it is not here"]
+    except OSError as e:
+        differs = [f"it cannot be read: {e.strerror or type(e).__name__}"]
     return ([f"src3 ({differs[0]})"] if differs else []) + [
-        f"models3/{rel}" for rel, (sha, size) in models.items()
-        if not file_ok(s.autochart / "models3" / rel, sha, size)]
+        f"models3/{rel}" for rel, pin in models.items() if not _model3_ok(s, rel, pin)]
 
 
 def engine3_names(missing: Sequence[str], files: bool = False) -> list[str]:
@@ -770,14 +811,14 @@ def _get_engine3(s: Setup) -> None:
     get_engine(s, s.autochart / "src3", program, AUTOCHART3_COMMIT, (mirror,) if mirror else AUTOCHART3_URLS,
                "the new engine's program")
     models = s.autochart / "models3"
-    wanted = {rel: pin for rel, pin in pins.items() if not file_ok(models / rel, *pin)}
+    wanted = {rel: pin for rel, pin in pins.items() if not _model3_ok(s, rel, pin)}
     if wanted:
         s.need(f"the new engine's {next(iter(wanted))}")
         # install.sh has checked the disk, but a download that fills it would take runtime.json and the charts with it
-        size, free = sum(size for _, size in wanted.values()), shutil.disk_usage(s.autochart).free
+        size, (free, disk) = sum(size for _, size in wanted.values()), free_disk(s.autochart)
         if free < size + KEEP_FREE:
             raise DiskFull(f"the new engine needs {size / GB:.1f} GB and {KEEP_FREE / GB:.0f} GB to spare, and "
-                           f"{free / GB:.1f} GB are free")
+                           f"{free / GB:.1f} GB are free on {disk}", disk)
     for rel, (sha, size) in wanted.items():
         folder, _, name = rel.partition("/")
         if folder != "licenses":
@@ -790,10 +831,11 @@ def _get_engine3(s: Setup) -> None:
 def step_engine3(s: Setup) -> None:
     """The new engine, Fretformer 3, for guitar and bass: its program (runtime/autochart/src3, every file checked) and
     its models with their licence texts (runtime/autochart/models3, each by its size and SHA-256). It runs last and may
-    fail: whatever keeps it from being whole (a file that is gone, a line that is lost, a full disk), the install goes
-    on with the engine it has. What is missing is then said in s.warnings (runtime.json, doctor's notes, install.sh's
-    summary) and listed in runtime.json's `engine3`, and the next run fetches only that. `check` fails it as any
-    other step."""
+    fail: whatever keeps it from being whole (a file that is gone, a line that is lost, a full disk, a file that cannot
+    be saved or read), the install goes on with the engine it has. What is missing is then said in s.warnings
+    (runtime.json, doctor's notes, install.sh's summary) and listed in runtime.json's `engine3`, and the next run
+    fetches only that. A bug is none of these and ends the install as in any step. `check` fails it as any other
+    step."""
     if not s.download:
         _get_engine3(s)
         return
@@ -801,7 +843,8 @@ def step_engine3(s: Setup) -> None:
     try:
         _get_engine3(s)
     except (StepFailed, OSError) as e:
-        s.say(f"the new engine: {e}")
+        if not isinstance(e, Gone):   # its words are for an install that ends here; the warning says what is gone
+            s.say(f"the new engine: {e}")
         missing, why = engine3_missing(s), e
     s.engine3 = {"ready": not missing, "missing": missing}
     if missing:
@@ -814,8 +857,13 @@ def engine3_lost(missing: Sequence[str], why: BaseException) -> str:
     if isinstance(why, Gone):
         so = ("because its publisher removed or changed a file. There is nothing you need to do: a newer version of "
               "songcharter may bring it back")
-    elif isinstance(why, DiskFull):
-        so = "because the disk is nearly full. Free some space, then paste the install line again: it fetches only these"
+    elif isinstance(why, DiskFull) or (own := disk_error(why)) and own.errno in (errno.ENOSPC, errno.EDQUOT):
+        so = (f"because {why.disk if isinstance(why, DiskFull) else 'the disk'} is nearly full. Free some space, then "
+              "paste the install line again: it fetches only these")
+    elif own:
+        so = (f"because this PC could not read or save a file ({own.strerror or type(own).__name__}). Restart the PC, "
+              "then paste the install line again: it fetches only these. If this message comes back, send it to the "
+              "person who helps you with songcharter")
     else:
         so = "because the download did not finish. Paste the install line again: it fetches only these"
     return (f"the new guitar and bass engine (Fretformer 3) is not whole on this PC. Your songs are charted as before, "

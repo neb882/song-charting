@@ -3184,9 +3184,10 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
   disk (`autochart-engine.cjs`, line 1227). The licence texts stand in
   `models3/licenses/`, and NOTICE.txt names every model with its terms.
 - **It may fail.** It is the last step, and whatever keeps it from being whole (a file that is gone, a line that is
-  lost, a disk with less than 1 GB to spare) is a warning that names the missing parts, in runtime.json (`warnings`,
-  and `engine3`: {"ready", "missing"}), doctor's notes and the closing summary. The install ends well with the older
-  engine, and the next run fetches only what is missing. A file that is deleted or damaged later is a problem doctor
+  lost, less than 1 GB to spare on WSL's disk or on C:, a file this PC cannot save or read) is a warning that names the
+  missing parts and the cause, in runtime.json (`warnings`, and `engine3`: {"ready", "missing"}), doctor's notes and the
+  closing summary. The install ends well with the older engine, and the next run fetches only what is missing. A bug in
+  the step is not such a cause: exit 3, with its traceback. A file that is deleted or damaged later is a problem doctor
   names, put back by the install line.
 - **Space.** 1.01 GB on every lane: a lane needs 9 GB (cpu) or 16 GB, checked in step 3, before an update replaces
   anything, and the rest beside the Python packages is about 2 GB of downloads.

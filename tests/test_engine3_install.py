@@ -3,7 +3,9 @@ are made with, against stand-ins on a local server (small files under the real n
 0.5.1; files that are gone, a line that is lost, a disk that is full: the install ends well all the same, names what is
 missing and fetches only that at the next run; doctor names a damaged file. Then the lists, the licence texts, NOTICE.txt
 and the figures install.sh shows, against the real pins. Nothing is downloaded from the internet."""
+import errno
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -15,7 +17,7 @@ import pytest
 from test_install import Install, last, sparse, tree
 from test_runtime import Server, listing, sha, zip_of
 
-from songcharter import device
+from songcharter import device, wsl
 from songcharter import runtime as R
 from songcharter.engines import autochart
 
@@ -58,6 +60,7 @@ class PC:
         monkeypatch.setattr(R, "MODELS_URLS", (server.url + "/v2",))
         monkeypatch.setattr(R, "MODELS3_URLS", {folder: (server.url + "/m3",) for folder in R.MODELS3_URLS})
         monkeypatch.setattr(R, "RETRY_PAUSE_S", 0.0)
+        monkeypatch.setattr(wsl, "is_wsl", lambda: False)
         for name in ("SONGCHARTER_AUTOCHART_URL", "SONGCHARTER_AUTOCHART3_URL", "SONGCHARTER_OFFLINE"):
             monkeypatch.delenv(name, raising=False)
         fetch = R.fetch
@@ -215,6 +218,7 @@ def test_an_install_without_the_whole_new_engine_ends_well(pc, monkeypatch, faul
     assert words in warning and "charted as before" in warning and "the guitar model" in warning, warning
     assert ("the program" in warning) is (fault is all_gone)
     assert pc.doctors_notes == [warning] and f"warning: {warning}" in pc.said
+    assert not any("can no longer be installed" in line for line in pc.said)   # what a fatal one says
     assert pc.doctor(monkeypatch) == []
     # doctor again later, by itself: a note, not a problem
     monkeypatch.setenv("SONGCHARTER_HOME", str(pc.home))
@@ -240,16 +244,156 @@ def test_offline_the_install_ends_well_too(pc, monkeypatch):
     assert pc.runtime["engine3"]["missing"][0] == "src3 (it is not here)" and len(pc.runtime["warnings"]) == 1
 
 
-def test_a_nearly_full_disk_is_left_alone(pc, monkeypatch):
-    """install.sh has checked the disk by then, but Windows' may have filled since: a download that took the last of it
-    would take runtime.json, and so the whole install, with it."""
-    size = sum(len(d) for d in pc.models.values())
-    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=R.KEEP_FREE + size - 1))
+@pytest.mark.parametrize("short, in_wsl", [("the disk", False), ("the disk", True), ("drive C:", True)])
+def test_a_nearly_full_disk_is_left_alone(pc, monkeypatch, tmp_path, short, in_wsl):
+    """1 GB stays free. install.sh has checked the disk by then, but it may have filled since: a download that took the
+    last of it would take runtime.json, and so the whole install, with it. In WSL drive C: counts too, as WSL's own disk
+    grows on it and shows far more free than C: has."""
+    size, c = sum(len(d) for d in pc.models.values()), tmp_path / "c"
+    c.mkdir()
+    monkeypatch.setattr(wsl, "MNT_C", c)
+    monkeypatch.setattr(wsl, "is_wsl", lambda: in_wsl)
+    free = {"the disk": 10 ** 12, "drive C:": 10 ** 12}
+    monkeypatch.setattr(shutil, "disk_usage",
+                        lambda path: SimpleNamespace(free=free["drive C:" if Path(path) == c else "the disk"]))
+    free[short] = 10 ** 9 + size - 1
     assert pc.install() == 0
     assert not [path for path in pc.asked if path.startswith("/m3/")] and pc.old_key()["engineVersion"] == "two"
-    assert "disk is nearly full. Free some space" in pc.runtime["warnings"][0]
-    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=R.KEEP_FREE + size))
+    assert f"because {short} is nearly full. Free some space" in pc.runtime["warnings"][0]
+    free[short] += 1
     assert pc.install() == 0 and pc.whole()
+
+
+def test_outside_wsl_or_without_drive_c_only_the_own_disk_counts(pc, monkeypatch, tmp_path):
+    """A /mnt/c that is not Windows' drive says nothing, and a C: that is not there or cannot be read stops nothing."""
+    monkeypatch.setattr(wsl, "MNT_C", tmp_path)
+
+    def usage(path):
+        if Path(path) == tmp_path:
+            raise OSError(errno.EIO, "Input/output error")
+        return SimpleNamespace(free=10 ** 12)
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    monkeypatch.setattr(wsl, "is_wsl", lambda: True)
+    assert pc.install() == 0 and pc.whole()
+    monkeypatch.setattr(shutil, "disk_usage",
+                        lambda path: SimpleNamespace(free=0 if Path(path) == tmp_path else 10 ** 12))
+    monkeypatch.setattr(wsl, "is_wsl", lambda: False)
+    shutil.rmtree(pc.engine / "models3")
+    assert pc.install() == 0 and pc.whole()
+    monkeypatch.setattr(wsl, "is_wsl", lambda: True)
+    monkeypatch.setattr(wsl, "MNT_C", tmp_path / "no drive")
+    shutil.rmtree(pc.engine / "models3")
+    assert pc.install() == 0 and pc.whole()
+
+
+def renaming(monkeypatch, pc, code):   # a downloaded model cannot be put in its place
+    replace = os.replace
+
+    def failing(src, dest):
+        if Path(dest) == pc.engine / "models3" / ONE:
+            raise OSError(code, os.strerror(code), str(src), None, str(dest))
+        return replace(src, dest)
+    monkeypatch.setattr(os, "replace", failing)
+
+
+def writing(monkeypatch, pc, code):   # its bytes cannot be written while it downloads
+    class Full:
+        def __init__(self, f):
+            self.f = f
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *e):
+            self.f.close()
+
+        def write(self, data):
+            raise OSError(code, os.strerror(code))
+    part = str(pc.engine / "models3" / ONE) + ".part"
+    monkeypatch.setattr(R, "open", lambda path, *a: Full(open(path, *a)) if str(path) == part else open(path, *a),
+                        raising=False)
+
+
+def unpacking(monkeypatch, pc, code):   # the program cannot be unpacked
+    def failing(archive, dest):
+        if Path(dest).name == "src3.part":
+            raise OSError(code, os.strerror(code), str(dest))
+        return extract(archive, dest)
+    extract = R.extract_zip
+    monkeypatch.setattr(R, "extract_zip", failing)
+
+
+def reading(monkeypatch, pc, code):   # a model that is there cannot be read, to check it or to say what is missing
+    path, sha256 = pc.engine / "models3" / ONE, R.file_sha256
+    path.parent.mkdir(parents=True)
+    path.write_bytes(pc.models[ONE])
+
+    def failing(p):
+        if Path(p) == path:
+            raise OSError(code, os.strerror(code), str(p))
+        return sha256(p)
+    monkeypatch.setattr(R, "file_sha256", failing)
+    renaming(monkeypatch, pc, code)
+
+
+def reading_the_program(monkeypatch, pc, code):   # the same, for a file of the program
+    path, sha256 = pc.engine / "src3" / "engine" / "catalog.json", R.file_sha256
+    for rel, data in pc.program.items():
+        (pc.engine / "src3" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (pc.engine / "src3" / rel).write_bytes(data)
+
+    def failing(p):
+        if Path(p) == path:
+            raise OSError(code, os.strerror(code), str(p))
+        return sha256(p)
+    monkeypatch.setattr(R, "file_sha256", failing)
+
+
+@pytest.mark.parametrize("where", [renaming, writing, unpacking, reading, reading_the_program])
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EACCES, errno.EROFS, errno.EIO])
+def test_a_fault_of_this_pcs_own_disk_ends_well_and_is_called_that(pc, where, code):
+    """Not a failed install, and not "the download did not finish": pasting the line again alone would not help. With
+    the fault away, the next run makes the new engine whole."""
+    with pytest.MonkeyPatch.context() as m:
+        where(m, pc, code)
+        assert pc.install() == 0
+        (warning,) = pc.runtime["warnings"]
+        assert pc.runtime["engine3"]["ready"] is False and pc.old_key()["engineVersion"] == "two"
+        program = where in (unpacking, reading_the_program)
+        assert ("the program" in warning) is program
+        assert program or f"models3/{ONE}" in pc.runtime["engine3"]["missing"]
+        if code == errno.ENOSPC:
+            assert "because the disk is nearly full. Free some space" in warning
+        else:
+            assert f"because this PC could not read or save a file ({os.strerror(code)}). Restart the PC" in warning
+        assert "download did not finish" not in warning and str(pc.home) not in warning
+    assert pc.install() == 0 and pc.whole() and pc.runtime["warnings"] == []
+
+
+def test_a_lost_line_is_not_called_the_pcs_disk(tmp_path):
+    """The network's errors are OSErrors too, and OpenSSL numbers its own as the system numbers a disk's."""
+    import ssl
+    import urllib.error
+    for lost in (ssl.SSLError(errno.EIO, "a cut"), ConnectionResetError(errno.ECONNRESET, "reset"),
+                 TimeoutError("slow"), urllib.error.URLError(PermissionError(errno.EACCES, "a firewall")),
+                 ValueError("another")):
+        failed = R.StepFailed("could not download")
+        failed.__cause__ = lost
+        assert "download did not finish" in R.engine3_lost(["models3/" + ONE], failed), lost
+
+
+def test_a_bug_in_the_step_is_not_called_a_lost_download(pc, monkeypatch, capsys):
+    """songcharter's own mistake ends the install as one, with its traceback and exit 3."""
+    pc.install_051()
+    before = pc.runtime
+
+    def bug(*a, **kw):
+        raise RuntimeError("a made-up bug")
+    monkeypatch.setattr(R, "fetch", bug)
+    monkeypatch.setattr(R, "STEPS", [R.STEPS[-1]])
+    assert R.main(["setup", "--home", str(pc.home), "--app", str(pc.app), "--lane", "cpu"]) == 3
+    err = capsys.readouterr().err
+    assert "RuntimeError: a made-up bug" in err and "an internal error (a bug" in err and pc.runtime == before
 
 
 @pytest.mark.parametrize("rel, name", [
