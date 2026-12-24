@@ -177,10 +177,10 @@ log=$(echo "$home"/logs/install-*.log)
 [ -s "$log" ]
 ~/.local/bin/songcharter diagnostics --out /tmp/diagnostics.zip >/dev/null
 "$home/runtime/env/bin/python" - "logs/${log##*/}" <<PY
-import sys, zipfile
+import os, sys, zipfile
 text = zipfile.ZipFile("/tmp/diagnostics.zip").read(sys.argv[1]).decode()
 assert "== [7/10] The environments" in text and "is installed" in text, text
-assert not [c for c in text if ord(c) < 32 and c != "\n"] and "/home/friend" not in text, text
+assert not [c for c in text if ord(c) < 32 and c != "\n"] and os.environ["HOME"] not in text, text
 print("the diagnostics zip has the log, cleaned:", len(text), "characters")
 PY'
 keep /tmp/install-tty.txt /tmp/changed.txt

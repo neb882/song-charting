@@ -329,7 +329,7 @@ def test_an_installs_log_goes_in_as_the_terminal_showed_it(tmp_path, monkeypatch
 
 def test_the_screen_of_odd_input():
     """A log cut anywhere, or a program's own control sequences, never stops the zip."""
-    text = console(20, Path("/fixture/home/madeup"))
+    text = console(20, Path("/fixture/madeup"))
     for cut in range(len(text)):
         D.screen(text[cut:], 20)
         D.screen(text[:cut])
