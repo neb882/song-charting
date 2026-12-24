@@ -276,8 +276,8 @@ stop
 # the launcher's variables for a finished install, one NAME=VALUE a line (PATH aside: the runtime names no Node here)
 mapfile -t installed < <("$CI_PY" - "$home" <<'PY'
 import sys
-from songcharter import launch
-env = launch.environment({"home": sys.argv[1], "models_complete": True}, base={})
+from songcharter import __version__, launch
+env = launch.environment({"songcharter": __version__, "home": sys.argv[1], "models_complete": True}, base={})
 print("\n".join(f"{k}={v}" for k, v in sorted(env.items()) if k != "PATH"))
 PY
 )
