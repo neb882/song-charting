@@ -21,6 +21,8 @@
 </header>
 
 <main>
+  <p id="lost" class="banner" hidden>songcharter does not answer. If you closed its window, start songcharter again from the Start menu: this page then carries on by itself.</p>
+  <p id="said" class="unseen" role="status" aria-live="polite"></p>
   <section id="update" hidden>
     <p id="update-text"></p>
     <p id="update-copy-row" class="update-copy">
@@ -32,28 +34,25 @@
   </section>
 
   <section id="drop-screen">
-    <h2>1. Your songs</h2>
+    <h2 id="drop-title" tabindex="-1">1. Your songs</h2>
     <div id="again-drop" class="banner" hidden>
       <p id="again-drop-text"></p>
       <p class="actions"><button type="button" id="again-drop-cancel" class="plain">Not now</button></p>
     </div>
-    <div id="drop" class="drop" tabindex="0">
-      <p>Drop a song file here, or several: they are charted one after the other</p>
+    <div id="drop" class="drop">
+      <p>Drop a song file here, several, or a folder of them: they are charted one after the other</p>
       <p class="small">MP3, WAV, FLAC, OGG, Opus, M4A, AAC, WMA or AIFF</p>
-      <label class="button">Choose files<input id="file" type="file" accept=".mp3,.wav,.flac,.ogg,.opus,.m4a,.aac,.wma,.aiff,.aif" multiple hidden></label>
-    </div>
-    <div id="upload" hidden>
-      <p id="upload-name"></p>
-      <progress id="upload-bar" max="1" value="0"></progress>
+      <label class="button">Choose files<input id="file" class="unseen" type="file" accept=".mp3,.wav,.flac,.ogg,.opus,.m4a,.aac,.wma,.aiff,.aif" multiple></label>
     </div>
     <p id="drop-error" class="error" hidden></p>
     <p id="back-row" class="actions" hidden><button type="button" id="back" class="plain">Back to the chart</button></p>
   </section>
 
   <section id="options-screen" hidden>
-    <h2>2. Options</h2>
+    <h2 id="options-title" tabindex="-1">2. Options</h2>
     <p id="song-name" class="small"></p>
     <ul id="song-names" class="small" hidden></ul>
+    <p id="song-many" class="small" hidden>Each song's title and artist come from its own file. For lyrics or pictures, add a song by itself.</p>
     <p id="edited-line" hidden></p>
     <form id="options" novalidate>
       <div id="choice-box">
@@ -132,13 +131,13 @@
         <summary>Pictures (optional)</summary>
         <fieldset>
         <div class="picture" id="album_art-box">
-          <label class="button plain">Album art<input id="album_art-file" type="file" accept=".jpg,.jpeg,.png,.webp" hidden></label>
+          <label class="button plain">Album art<input id="album_art-file" class="unseen" type="file" accept=".jpg,.jpeg,.png,.webp"></label>
           <span id="album_art-name" class="small">None chosen: the song file's own picture, if it has one</span>
           <button type="button" id="album_art-remove" class="plain" hidden>Remove</button>
           <p id="album_art-error" class="error" hidden></p>
         </div>
         <div class="picture" id="background-box">
-          <label class="button plain">Background image<input id="background-file" type="file" accept=".jpg,.jpeg,.png,.webp" hidden></label>
+          <label class="button plain">Background image<input id="background-file" class="unseen" type="file" accept=".jpg,.jpeg,.png,.webp"></label>
           <span id="background-name" class="small">None chosen</span>
           <button type="button" id="background-remove" class="plain" hidden>Remove</button>
           <p id="background-error" class="error" hidden></p>
@@ -152,7 +151,7 @@
   </section>
 
   <section id="progress-screen" hidden>
-    <h2 id="progress-title">3. Charting</h2>
+    <h2 id="progress-title" tabindex="-1">3. Charting</h2>
     <p id="progress-song" class="small"></p>
     <p id="progress-estimate" class="small" hidden></p>
     <p id="progress-remaining" hidden></p>
@@ -164,8 +163,8 @@
     </details>
     <ul id="warnings" class="warnings"></ul>
     <p class="actions"><button type="button" id="cancel" class="danger">Cancel</button> <button type="button" id="pause" class="plain" hidden>Pause after this song</button></p>
-    <div id="add-drop" class="drop strip" tabindex="0">
-      <p>Add songs: drop them here <label class="button plain">Choose files<input id="add-file" type="file" accept=".mp3,.wav,.flac,.ogg,.opus,.m4a,.aac,.wma,.aiff,.aif" multiple hidden></label></p>
+    <div id="add-drop" class="drop strip">
+      <p>Add songs: drop them here <label class="button plain">Choose files<input id="add-file" class="unseen" type="file" accept=".mp3,.wav,.flac,.ogg,.opus,.m4a,.aac,.wma,.aiff,.aif" multiple></label></p>
     </div>
   </section>
 
@@ -178,6 +177,10 @@
     <p id="queue-note" class="warn-text" hidden></p>
     <p id="queue-left" class="small" hidden></p>
     <ol id="queue-list" class="queue-list"></ol>
+    <details id="queue-earlier" class="fold" hidden>
+      <summary id="queue-earlier-title">Earlier songs</summary>
+      <ol id="queue-earlier-list" class="queue-list"></ol>
+    </details>
     <p id="queue-actions" class="actions" hidden><button type="button" id="queue-clear-all" class="plain">Clear the list</button></p>
     <p id="queue-awake" hidden>Keep your PC awake while these chart: in Windows Settings, set Sleep to Never for now.</p>
     <p id="queue-keep" class="small" hidden>For an evening's queue, leave this tab open in front too: a PC that sleeps stops charting until it wakes. Closing the songcharter window stops the queue; started again, it waits for Carry on.</p>
@@ -185,8 +188,12 @@
   </section>
 
   <section id="done-screen" hidden>
-    <h2 id="done-title"></h2>
+    <div class="done-head">
+      <h2 id="done-title" tabindex="-1"></h2>
+      <button type="button" id="again-top" class="plain">Add a song</button>
+    </div>
     <p id="done-text"></p>
+    <ul id="left-out" class="warn-text" hidden></ul>
     <p id="done-version" class="small" hidden></p>
     <p id="built-row" class="actions" hidden><button type="button" id="open-built" class="plain">Open folder</button></p>
     <p id="earlier-row" class="actions" hidden><span id="earlier-text"></span> <button type="button" id="open-earlier" class="plain">Open</button></p>
@@ -280,7 +287,17 @@
       <p class="small">Nothing is deleted from here. To delete a chart, Open its folder and delete it in Windows.</p>
     </details>
   </section>
+
+  <div id="notice" hidden>
+    <div id="upload" hidden>
+      <p id="upload-name"></p>
+      <progress id="upload-bar" max="1" value="0"></progress>
+    </div>
+    <p id="ready-line" hidden><span id="ready-text"></span> <button type="button" id="ready-look" class="small-button">Look</button> <button type="button" id="ready-close" class="plain small-button">Close</button></p>
+    <p id="note-line" hidden><span id="note-text"></span> <button type="button" id="note-close" class="plain small-button">Close</button></p>
+  </div>
 </main>
+<div id="drop-over" hidden><p>Drop to add to songcharter</p></div>
 <dialog id="lightbox" aria-labelledby="lightbox-title">
   <p class="lightbox-bar">
     <span id="lightbox-title"></span>

@@ -2016,7 +2016,7 @@ def test_the_page_uploads_the_pictures_and_shows_the_album_art(tmp_path):
     assert "background" not in out["cleared"]["options"]
     html = files["index.html"].decode()
     for key in ("album_art", "background"):
-        assert f'<input id="{key}-file" type="file" accept=".jpg,.jpeg,.png,.webp" hidden>' in html
+        assert f'<input id="{key}-file" class="unseen" type="file" accept=".jpg,.jpeg,.png,.webp">' in html
     assert '<img id="album-art" class="album-art" alt="The album art">' in html
     assert html.index('id="art"') < html.index('id="lyrics-line"') < html.index('id="preview"')
 
@@ -2399,26 +2399,26 @@ const out = {};
   out.failed = ended();
   // an error: the rows stay open, to show where it stopped
   job = { ...job, job: "j3", started: 3000, estimate: null };
-  await ctx.attach();
+  await ctx.attach(true);
   await settle();
   out.noEstimate = { text: els["progress-estimate"].textContent, hidden: els["progress-estimate"].hidden };
   ctx.handle({ event: "error", kind: "tool", message: "it broke", at: 3065 });
   out.error = ended();
   job = { ...job, job: "j4", started: 4000 };
-  await ctx.attach();
+  await ctx.attach(true);
   await settle();
   ctx.handle({ event: "cancelled", at: 4002 });
   out.cancelled = ended();
   // a job that ended before the page came (a reload): no lock asked for; the end comes again from its events
   job = { ...job, job: "j5", state: "done", started: 5000 };
   const asked = locks.length;
-  await ctx.attach();
+  await ctx.attach(true);
   await settle();
   out.reload = { asked: locks.length - asked, update: els.update.hidden };
   // the lock granted after the chart ended: let go at once
   job = { ...job, job: "j6", state: "running", started: 6000 };
   grant = "hold";
-  await ctx.attach();
+  await ctx.attach(true);
   ctx.handle({ event: "cancelled", at: 6001 });
   grant();
   await settle();
@@ -2427,7 +2427,7 @@ const out = {};
   grant = null;
   navigator.wakeLock = undefined;
   job = { ...job, job: "j7" };
-  await ctx.attach();
+  await ctx.attach(true);
   await settle();
   out.none = { wake: wake(), title: document.title };
   navigator.wakeLock = { request: () => Promise.reject(new Error("NotAllowedError")) };
@@ -2436,19 +2436,11 @@ const out = {};
   out.refused = wake();
   delete ctx.navigator;   // no navigator at all
   job = { ...job, job: "j8" };
-  await ctx.attach();
+  await ctx.attach(true);
   await settle();
   out.noNavigator = wake();
   out.texts = [EST, { ...EST, takes: 1, device: "cpu", seconds: 59.6, low_min: 1, high_min: 2 },
                { ...EST, takes: 0 }, { ...EST, seconds: null }, { ...EST, low_min: 0 }, null].map(ctx.estimateText);
-  // the drop zone: Enter or Space opens the file chooser; other keys and chords do not
-  ctx.setupDrop();
-  const keys = [{ key: "Enter" }, { key: " " }, { key: "a" }, { key: "Enter", ctrlKey: true },
-                { key: " ", shiftKey: true }, { key: "Tab" }];
-  out.keys = keys.map((k) => { const e = { ...k, preventDefault() { this.prevented = true; } };
-    const before = els.file.clicked;
-    els.drop.on.keydown(e);
-    return [els.file.clicked - before, !!e.prevented]; });
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
@@ -2461,8 +2453,7 @@ def test_the_page_follows_a_chart_and_lands_on_ready(tmp_path):
     tab is back in view, never twice), and the update box put away; at its end, the stages folded into "Charted in
     12 min 43 s" (open after an error), the title "Ready", the lock let go, the update box back, the build's report
     folded (open when the check failed), and the Done screen scrolled to the top of the window, again once its
-    results are in. A page with no wake lock, or a refused one, goes on; a lock granted after the end is let go. The
-    drop zone opens the file chooser on Enter or Space."""
+    results are in. A page with no wake lock, or a refused one, goes on; a lock granted after the end is let go."""
     files = S.static_files()
     script = tmp_path / "progress.cjs"
     script.write_text(PROGRESS_PAGE, encoding="utf-8")
@@ -2507,7 +2498,6 @@ def test_the_page_follows_a_chart_and_lands_on_ready(tmp_path):
         "Usually about 4 to 10 minutes for a song of this length (4:01). That is an estimate.",
         f"Usually about 4 to 10 minutes for a song of this length, with 4 guitar takes on the GPU. {dense}",
         "", ""]
-    assert out["keys"] == [[1, True], [1, True], [0, False], [0, False], [0, False], [0, False]]
 
 
 GONE_PAGE = r"""
@@ -2648,7 +2638,7 @@ def test_the_done_screen_puts_the_install_first_and_folds_the_rest():
     assert ('<p id="progress-keep" class="small">Keep the songcharter window open: closing it stops the chart. '
             'You can close this tab, though: start songcharter again from the Start menu to come back to the '
             'chart.</p>') in html
-    assert '<div id="drop" class="drop" tabindex="0">' in html
+    assert '<div id="drop" class="drop">' in html
     icon = re.search(r'<link rel="icon" type="image/svg\+xml" href="data:image/svg\+xml;base64,([A-Za-z0-9+/=]+)">',
                      html)   # base64: the page's own guard finds no "http" in it (its SVG namespace is one)
     svg = base64.b64decode(icon[1]).decode()
@@ -3026,6 +3016,7 @@ const out = {};
   els["open-built"].on.click({});
   await settle();
   out.openedLater = els["built-msg"].hidden;
+  els["done-screen"].hidden = true;   // as after Add a song: the next chart's end opens it
   out.failedText = (ctx.handle({ event: "result", ok: false, exit: 1, folder: "/h/library/0123/A Song.failed",
                                  work: "/w", preview: null, summary: "", at: 3600 }), els["done-text"].textContent);
   await settle();
@@ -3689,7 +3680,9 @@ const out = {};
   await ctx.cancel();
   out.cancel = posted.filter((p) => p[0].endsWith("/cancel")).map((p) => p[0]);
   // a refused upload among several is said on the shared form (P-F3); the next drop clears the note
-  ctx.uploadFiles([{ name: "One.mp3" }, { name: "Bad.txt" }, { name: "Two.mp3" }]);
+  queue = { ...queue, max: 20 };
+  await ctx.refreshQueue();
+  ctx.uploadFiles([{ name: "One.mp3" }, { name: "Bad.mp3" }, { name: "Two.mp3" }]);
   out.noteAfter = els["queue-note"].hidden;
   for (const [status, body] of [[200, { id: "1", name: "One.mp3", bytes: 1e6 }], [415, { error: "not audio" }],
                                 [200, { id: "2", name: "Two.mp3", bytes: 1e6 }]]) {
@@ -3697,7 +3690,7 @@ const out = {};
     xhr.responseText = JSON.stringify(body);
     xhr.on.load();
   }
-  out.uploadRefused = { text: els["options-error"].textContent, hidden: els["options-error"].hidden,
+  out.uploadRefused = { text: els["note-text"].textContent, hidden: els["note-line"].hidden || els.notice.hidden,
                         shown: !els["options-screen"].hidden };
   // P-F2: the next song starts while he fills the form: followed, the form kept; the lyrics' lock follows the end
   queue = { ...queue, entries: [{ ...entry("h", "ready", "j3"), run: 3 }, { ...entry("i", "charting", "j4"), run: 3 }] };
@@ -3715,13 +3708,13 @@ const out = {};
   await ctx.look("j1");
   await settle();
   out.lookScreens = { options: els["options-screen"].hidden, done: els["done-screen"].hidden };
-  // a song another tab started, while this page follows none: followed (P-F3)
+  // a song another tab started, while this page follows none: followed (P-F3), under the Look he has open
   queue = { ...queue, entries: [...queue.entries, { ...entry("k", "charting", "j7"), run: 3 }] };
   job = { ...job, job: "j7", started: 2300 };
   await ctx.refreshQueue();
   await settle();
   out.elsewhere = { followed: vm.runInContext("state.job.job", ctx), title: document.title,
-                    progress: els["progress-screen"].hidden };
+                    progress: els["progress-screen"].hidden, done: els["done-screen"].hidden };
   // S-S2: a song whose pasted lyrics a restart lost says so
   ctx.setQueue({ paused: "restart", restarted: 1, run: 3, entries: [{ ...entry("z", "waiting", null), lyrics_lost: true }] });
   out.lost = els["queue-list"].children[0].children[5].textContent;
@@ -3793,16 +3786,17 @@ def test_the_page_queues_several_songs_and_follows_them_one_after_the_other(tmp_
     assert out["note"] == {"text": "1 song was not added (1 is waiting already): J.mp3. Drop it again once some are "
                            "charted.", "hidden": False, "progress": False}
     assert out["cancel"] == ["/api/jobs/j3/cancel"] and out["noteAfter"] is True
-    assert out["uploadRefused"] == {"text": "Bad.txt: That is not a song file songcharter takes. not audio",
+    assert out["uploadRefused"] == {"text": "Bad.mp3: That is not a song file songcharter takes. not audio",
                                     "hidden": False, "shown": True}
     assert out["kept"] == {"options": False, "progress": True, "followed": "j4", "locked": True}
     assert out["ended"] == {"options": False, "done": True, "locked": False, "wait": True}
     assert out["lookScreens"] == {"options": True, "done": False}
-    assert out["elsewhere"] == {"followed": "j7", "title": "3 of 3: Charting - songcharter", "progress": False}
+    assert out["elsewhere"] == {"followed": "j7", "title": "3 of 3: Charting - songcharter", "progress": True,
+                                "done": False}
     assert out["lost"] == ("Its pasted lyrics were not kept when songcharter closed: add it again with its lyrics, or "
                            "chart it without.")
     html = S.static_files()["index.html"].decode()
-    assert 'multiple hidden></label>' in html and html.count(' multiple hidden>') == 2   # the drop zone and Add songs
+    assert html.count(' multiple></label>') == 2   # the drop zone and Add songs
     assert html.index('id="progress-screen"') < html.index('id="queue-box"') < html.index('id="done-screen"')
     assert '<button type="button" id="again">Add a song</button>' in html
 
