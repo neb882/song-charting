@@ -47,7 +47,7 @@ It downloads the installer, checks that it is the right file ("install.sh: OK"),
 "install.sh: FAILED" instead, it stops there and runs nothing: don't run it another way, ask whoever sent you this
 page.
 
-- It shows how much it will download (about 4 GB with an NVIDIA GPU) and how long that takes, then asks
+- It shows how much it will download (about 5 to 6 GB with an NVIDIA GPU) and how long that takes, then asks
   "Continue? [Y/n]". Press Enter. (Enter answers yes to a question that ends in [Y/n].)
 - If it stops halfway, paste the same line again: it carries on from where it stopped.
 - If it says "this version of songcharter can no longer be installed", pasting the line again won't help: a file it

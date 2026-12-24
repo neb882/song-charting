@@ -6,8 +6,8 @@
 # Ten steps, each with a header: where it runs (WSL or not), the torch lane (from nvidia-smi, at every run), free
 # disk, WSL's memory, what will be downloaded (then "Continue? [Y/n]" unless --yes), uv and Python and the app, the
 # two environments (songcharter's and allin1's, with `uv sync --frozen` on exactly one lane), the rest (python -m
-# songcharter.runtime setup: Node, scan-chart, autochart and its models, the pipeline's models, runtime.json,
-# doctor.json), the Windows side (python -m songcharter.wslsetup apply: .wslconfig and the Start-menu shortcut), and
+# songcharter.runtime setup: Node, scan-chart, autochart and its models, the pipeline's models, the new guitar and bass
+# engine, which it can finish without, runtime.json, doctor.json), the Windows side (python -m songcharter.wslsetup apply: .wslconfig and the Start-menu shortcut), and
 # the launcher, ~/.local/bin/songcharter. On plain Linux the Windows steps are skipped.
 #
 #   * Rerunnable: every step checks what is there first, downloads go through .part files (resumed), and a failure
@@ -61,11 +61,13 @@ UI_TIMEOUT_S=3                               # each port's answer: a server busy
 LOCK_WAIT_S=5                                # for the lock: an install whose window was just closed may still be ending
 GB=1000000000
 # free disk each lane needs, in GB: the downloads unpacked plus the work folders' 5 GB [decision; M4-05, M4-08 measure]
-need_gb() { case $1 in cpu) echo 8 ;; *) echo 15 ;; esac; }   # cpu: 2.8 GB installed (M4-05's CI) and 5 GB of work folders
+# cpu: 2.8 GB installed (M4-05's CI), 1.0 GB for the new engine (packaging/autochart's two lists; on every lane) and
+# 5 GB of work folders. An update's is checked with it, in step 3, before anything is replaced
+need_gb() { case $1 in cpu) echo 9 ;; *) echo 16 ;; esac; }
 # what each lane downloads, in GB: the Python packages, then the rest (Node, autochart and its models, the CUDA
-# provider on a GPU lane, the pipeline's models) [here: the locks' wheel sizes; M4-05 confirms]
+# provider on a GPU lane, the pipeline's models, the new engine) [here: the locks' wheel sizes; M4-05 confirms]
 packages_gb() { case $1 in cpu) echo 0.45 ;; cu126) echo 3.9 ;; cu132) echo 3.2 ;; esac; }
-REST_GB=1
+REST_GB=2
 KEPT_LOGS=5                                  # the newest install logs that stay; uv's progress bars make them big
 
 step=start
@@ -513,7 +515,7 @@ main() {
   header plan 5 "What will be downloaded"
   local total_gb
   total_gb=$(awk -v a="$(packages_gb "$lane")" -v b=$REST_GB 'BEGIN { printf "%.1f", a + b }')
-  echo "about $total_gb GB: the Python packages for lane $lane ($(packages_gb "$lane") GB), then Node, autochart and its models$([ "$lane" = cpu ] || echo ", the CUDA provider") and the pipeline's models (about $REST_GB GB)"
+  echo "about $total_gb GB: the Python packages for lane $lane ($(packages_gb "$lane") GB), then Node, autochart and its models$([ "$lane" = cpu ] || echo ", the CUDA provider"), the pipeline's models and the new guitar and bass engine, Fretformer 3 (about $REST_GB GB)"
   awk -v g="$total_gb" 'BEGIN { printf "time: about %d min at 25 Mbit/s, %d min at 100 Mbit/s (less when an earlier run got part of it)\n", g * 8000 / 25 / 60 + 0.5, g * 8000 / 100 / 60 + 0.5 }'
   if [ $yes -ne 1 ]; then
     local answer="" notice=$NOTICE_URL

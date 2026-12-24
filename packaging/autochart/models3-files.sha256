@@ -1,0 +1,36 @@
+# autochart ced7d2aa2e259afe7066792d9693fb4859a5e28e's catalogue: <sha256>  <size>  <path> of the models for guitar and bass (packaging/autochart/make_engine_list.py)
+# Dvaro/autochart-audio@281029d5adc4edb099aadabb151fe74e37e998d9: melsplit-1 mel-80-1 md-beat-1
+# Dvaro/fretformer-3@3776d0f0152b0dcf79ff202dde3dca71a49461d9: f3-guitar-1 f3-bass-1
+b6214bf50e6e2959b1b97fa2b07667aaf187192c9663cb685c4478863ed6ff20  90280985  f3-bass-1/beat_diffusion_audio_encoder.onnx
+754740587c4e5690a4fb5d769365456f5b26905180cfb27e050e003db49cf613  130548000  f3-bass-1/beat_diffusion_beat_transformer.onnx
+8293c17b45fa2cda63360b21690bf1c49cdb95bf35a7b948d4ada83fb32a384a  27106813  f3-bass-1/beat_diffusion_content_encoder.onnx
+d8898905446b01ca2744dd11d53ad68754f1c6d827072dbd82a67b00e6bae495  42481658  f3-bass-1/beat_diffusion_head_step.onnx
+8c9dc4349e9c77b7bd2add1801c5183720d6f3a038a1b2dbd0d1991142113d5b  191008  f3-bass-1/beat_diffusion_tables.npz
+13147f4f09e3e6861c13fc79a55832b29a8c3da3dd7f376e7a406372e6d27e2c  10591  f3-bass-1/manifest.json
+0712cb342bde2c128de954f206be206d969b9ab8dd26610d39d98d77739d4d81  90281140  f3-guitar-1/beat_diffusion_audio_encoder.onnx
+33d15f3f8b502e4195f33f478be3676cc87ca3b4424943d0f1422a052cb85f36  130548000  f3-guitar-1/beat_diffusion_beat_transformer.onnx
+e73b624ee3d14c068298cc73c8977abf71569b4684aa2fc849b1280922c0a4ac  27108845  f3-guitar-1/beat_diffusion_content_encoder.onnx
+ebb6580d7a2ba33c597d86c5f6add1ae47e2986a3bad33b4e52844cc0eda19f9  42486093  f3-guitar-1/beat_diffusion_head_step.onnx
+add77cbc1c57ef790b2b5f19d4f0b24a0a1bec634472b66ac00ef49c7860a6e3  199236  f3-guitar-1/beat_diffusion_tables.npz
+04930322b2d757c2513728c87a9139fcc699e43a2b8409631ede8728be6a279b  13702683  f3-guitar-1/beat_diffusion_writer_memory.onnx
+00f0ce7cc26313fcbeaf94c0facaf8a5d4c7d3eafe4fbe0d0f72177057ad8ca8  69946224  f3-guitar-1/beat_diffusion_writer_step.onnx
+f526a5b4ef5f723fd18a58b15d9b6fb4ddaa2b21210fa4f4f7d27c68bc4df01a  16184  f3-guitar-1/manifest.json
+d0f9cff5215f85f3d1adebc733641c0698e524a6ac57e9822c03f2fe28f9c216  16406758  f3-guitar-1/section_encoder.onnx
+99d3b61ca612ea19cc0b206d3b595a9fb8f7bef34e6552f964f72c98b0541bcd  297424  f3-guitar-1/section_pointer.onnx
+b80591b4d87297d8ff5192b4b1cf5482dc834f1f9b085f263c93d4f5b4e5906f  11964390  f3-guitar-1/section_step.onnx
+4262b3df2b88fa83f180185c8ba762c9575f97affa478df57831de6eab51f3af  1124  licenses/beat-this-mit.txt
+41003d4a74749c0220e33dd415042164b5a1093ed401f36277234f772d22d3d0  19347  licenses/cc-by-nc-4.0.txt
+9078f608c2d6ba8156e1a607a9c141273bfa385d692fbe793eb5a9d612b3e41e  5322  licenses/fretformer-3-model-license-1.0.txt
+4901db43d7e8d053b673131d164c0e7514e0a2eb0ab3a94b6c1662436e860f17  760  licenses/fretformer-3-notice.txt
+ae7e04ae5f3591ee28b7cabb005a8810f9a5721856ac784f30f379350b8ee30d  4238  licenses/model-components-attribution.txt
+897c1e0a0874c7454912e9347b271568280e057d7046bef64db240f082445e13  1174  licenses/msst-mit.txt
+0c4c40484f1ef9a1ad80b917ac7cecb8288b7ec728d27a1dcd149096a6a064d2  1896  md-beat-1/manifest.json
+40a11f685017d785ea875b91a035d8b8de637f17a764cf09d20187c3b5d245ae  76521828  md-beat-1/md_beat_core.onnx
+b688c1bb344cc117a15880ffd2bf4fc769752851e28f9ad83a470ce253519464  19747164  md-beat-1/md_beat_core_cpu.onnx
+e57ac78a0f72230184647ae21a58d60a5640223ca22cc038c65c42a7c16a716d  5617552  md-beat-1/md_beat_frontend.onnx
+b529504ed42fb240160746a09f5af9a827b123696e449b6456b2e53a5b94aea9  2616379  md-beat-1/md_beat_frontend_cpu.onnx
+9803c2fe5f7af20abe118bc1971316661dde6b0b1151be54ca5ca7755c958b77  4469117  md-beat-1/md_beat_mel.onnx
+cd7432c2bf0c4438ce9b5b3d564c897890e77b1ae400688adcc1f2bd3afa02eb  2207  mel-80-1/manifest.json
+893d3c05bf6c1128975cddd9c536a6df28f38f3245c4b67c5d6503f35cd5fa62  17126481  mel-80-1/transcriber_mel_fp32.onnx
+8add381649b0250dae5872ec0af91ebfb500e90767996c3c5373fa045ce50886  2083  melsplit-1/manifest.json
+33d061d1317ecd1e53b3fb29103b68ba2479635163f20c00b96557b471412ffd  178743377  melsplit-1/melsplit.onnx

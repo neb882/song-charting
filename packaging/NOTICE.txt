@@ -14,8 +14,14 @@ Most Python packages keep their licence texts in their *.dist-info folder, in
 <home>/runtime/allin1/lib/python3.13/site-packages/ (allin1's).
 
 Some models are for non-commercial use only: Fretformer 2 and the ADTOF drums model (CC BY-NC-SA 4.0),
-and htdemucs_6s, whose licence is unclear and which songcharter treats as non-commercial. The charts you
-make are yours. song.ogg is made from your recording: sharing it is sharing the song.
+Fretformer 3 (the Fretformer 3 Model License 1.0), its beat model md_beat_this (CC BY-NC 4.0), and
+htdemucs_6s, whose licence is unclear and which songcharter treats as non-commercial. The charts you
+make are yours. A chart whose beats come from md_beat_this (one made with Fretformer 3) is for
+non-commercial use only: that model's authors say their licence also covers what it predicts.
+song.ogg is made from your recording: sharing it is sharing the song.
+
+Built with Autochart: https://github.com/dvar0/autochart (the guitar, and the new guitar and bass engine).
+Autochart does not endorse songcharter.
 
 
 songcharter
@@ -95,13 +101,50 @@ Fretformer 2 (autochart's model pack)
             <home>/runtime/autochart/models/, with its attribution and licence texts in models/licenses/
             (fretformer-2-attribution.txt, cc-by-nc-sa-4.0.txt, demucs-mit.txt, beat-this-mit.txt).
 
+autochart's engine for Fretformer 3 (the new guitar and bass engine)
+  What:     runs Fretformer 3 on this PC, with Node, as a separate program.
+  Licence:  AGPL-3.0-or-later (its LICENSE and package.json).
+  How:      downloaded at install from github.com/dvar0/autochart at ced7d2a (every file checked against
+            packaging/autochart/engine3-files.sha256), so its full source is on the PC, unchanged, in
+            <home>/runtime/autochart/src3/. Its own third-party notices: src3/docs/third-party-notices.md.
+            songcharter runs it on this PC only.
+
+Fretformer 3: the guitar model (f3-guitar-1), the bass model (f3-bass-1), the listening model (mel-80-1)
+  What:     write the guitar and bass charts. By the Autochart project, Copyright (c) 2026 Autochart
+            contributors.
+  Licence:  the Fretformer 3 Model License, version 1.0: non-commercial use only; "Built with Autochart"
+            shown, with its link; a model made from them keeps "Fretformer 3" in its name and this same
+            licence. Autochart claims no rights in the charts you make.
+  How:      downloaded at install, unchanged (huggingface.co/Dvaro/fretformer-3 at 3776d0f0, and
+            Dvaro/autochart-audio at 281029d5 for the listening model), into
+            <home>/runtime/autochart/models3/, with the licence and notice in models3/licenses/
+            (fretformer-3-model-license-1.0.txt, fretformer-3-notice.txt,
+            model-components-attribution.txt).
+
+Fretformer 3 Melsplit (melsplit-1), Fretformer 3's own stem model
+  What:     separates the instruments for Fretformer 3.
+  Licence:  the Fretformer 3 Model License 1.0, as above. Autochart states that it learned from the output
+            of another model, BS-RoFormer SW, "whose original license is unknown", and that no weights of
+            that model are included. Its network code follows Music Source Separation Training by Roman
+            Solovyev (ZFTurbo), Copyright (c) 2024, MIT (models3/licenses/msst-mit.txt).
+  How:      downloaded at install (huggingface.co/Dvaro/autochart-audio at 281029d5), into models3/.
+
+md_beat_this (md-beat-1), Fretformer 3's beat model
+  What:     finds the beats for Fretformer 3. By Francesco Foscarin, Filip Korzeniowski and Richard Vogl
+            (Moises AI), github.com/fosfrancesco/md_beat_this; converted to ONNX by Autochart. Its
+            design follows Beat This! (MIT, models3/licenses/beat-this-mit.txt).
+  Licence:  CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/): non-commercial use, with
+            attribution. Its authors say it covers the code, the weights and what the model predicts, so
+            also the beats of a chart made with it. The text is in models3/licenses/cc-by-nc-4.0.txt.
+  How:      downloaded at install (huggingface.co/Dvaro/autochart-audio at 281029d5), into models3/.
+
 Beat This!
   What:     beat tracking, inside autochart's model pack.
   Licence:  MIT, code and published weights (its README).
   How:      downloaded at install, with Fretformer 2.
 
 Node.js 24.19.0
-  What:     runs scan-chart and autochart's engine.
+  What:     runs scan-chart and autochart's engines.
   Licence:  MIT for Node.js; its LICENSE also gives the licences of the code it bundles.
   How:      downloaded at install (nodejs.org), SHA-256 pinned, into <home>/runtime/node/ (LICENSE there).
 

@@ -448,7 +448,7 @@ def app_reads() -> set[str]:
     source = Path(runtime.__file__).read_text(encoding="utf-8")
     copied = {'s.app / "tools" / "scan-chart"': [f"tools/scan-chart/{n}" for n in runtime.SCAN_FILES],
               's.app / "eval" / "tools" / "autochart"': [f"eval/tools/autochart/{n}" for n in runtime.DRIVER_FILES],
-              "s.app / ENGINE_LIST": [runtime.ENGINE_LIST]}
+              **{f"s.app / {name}": [getattr(runtime, name)] for name in ("ENGINE_LIST", "ENGINE3_LIST", "MODELS3_LIST")}}
     assert sorted(re.findall(r's\.app(?: / (?:"[^"]*"|\w+))+', source)) == sorted(copied)   # a new one: add it here
     assert len(re.findall(r"\bs\.app\b", source)) == len(copied) + 1                         # str(s.app), runtime.json's
     reads |= {n for names in copied.values() for n in names}
@@ -1007,7 +1007,7 @@ def test_a_first_install_with_the_gpu_out_of_reach_ends_with_what_to_do(tmp_path
 
 def test_what_runtime_holds_counts_as_here_already(tmp_path):
     """A rerun or a lane change counts what songcharter's runtime/ holds, uv's cache in it included, toward the space
-    it needs (the review's F-1): with 4 GB in runtime/uv-cache, 6 GB free is enough for the cpu lane's 8 GB; without
+    it needs (the review's F-1): with 4 GB in runtime/uv-cache, 6 GB free is enough for the cpu lane's 9 GB; without
     that credit it would be refused for space it already has."""
     i = Install(tmp_path)
     cache = i.share / "runtime" / "uv-cache"
@@ -1017,14 +1017,15 @@ def test_what_runtime_holds_counts_as_here_already(tmp_path):
     (i.fake / "bin" / "df").write_text(f"#!/bin/sh\nprintf 'Avail\\n{6 * 10 ** 9}\\n'\n", encoding="utf-8")
     p = i.run("--from", str(i.dist))
     assert p.returncode == 0, p.stdout + p.stderr
-    assert "lane cpu needs about 8 GB (the downloads unpacked, and 5 GB of work folders); 4.0 GB of it is here " \
+    assert "lane cpu needs about 9 GB (the downloads unpacked, and 5 GB of work folders); 4.0 GB of it is here " \
         "already" in p.stdout
 
 
-@pytest.mark.parametrize("free_gb, ok", [(7, False), (9, True)])
-def test_the_cpu_lane_needs_8_gb_free(tmp_path, free_gb, ok):
-    """2.8 GB installed (M4-05's CI) and 5 GB of work folders: 7 GB free is refused, 9 GB installs. What is
-    already here counts only from songcharter's own folders: 20 GB in the person's uv caches is not songcharter's."""
+@pytest.mark.parametrize("free_gb, ok", [(8, False), (9, True)])
+def test_the_cpu_lane_needs_9_gb_free(tmp_path, free_gb, ok):
+    """2.8 GB installed (M4-05's CI), 1.0 GB of the new engine and 5 GB of work folders: 8 GB free is refused, 9 GB
+    installs. What is already here counts only from songcharter's own folders: 20 GB in the person's uv caches is not
+    songcharter's."""
     i = Install(tmp_path)
     for other in (i.home / ".cache" / "uv", i.home / ".cache" / "uv-shared"):
         other.mkdir(parents=True)
@@ -1033,7 +1034,7 @@ def test_the_cpu_lane_needs_8_gb_free(tmp_path, free_gb, ok):
     (i.fake / "bin" / "df").write_text(f"#!/bin/sh\nprintf 'Avail\\n{free_gb * 1024 ** 3}\\n'\n", encoding="utf-8")
     p = i.run("--from", str(i.dist))
     assert (p.returncode == 0) is ok, p.stdout + p.stderr
-    assert "lane cpu needs about 8 GB" in p.stdout
+    assert "lane cpu needs about 9 GB" in p.stdout
     assert ("not enough free disk" in p.stdout + p.stderr) is not ok
 
 
@@ -1176,16 +1177,16 @@ def test_the_disk_check_credits_only_what_stays(tmp_path):
         (i.fake / "bin" / "df").write_text(f"#!/bin/sh\nprintf 'Avail\\n{int(gigabytes * 10 ** 9)}\\n'\n",
                                            encoding="utf-8")
 
-    free(12.9)
+    free(13.9)
     p = i.run("--from", str(i.dist), "--lane", "cu132")
     assert p.returncode == 2 and last(p) == (
-        "songcharter: disk failed: not enough free disk: lane cu132 needs about 15 GB, of which 2.0 GB is here "
-        f"already: 13.0 GB more are needed, and there are 12.9 GB free in {i.home}. Free some disk space first. Run the "
+        "songcharter: disk failed: not enough free disk: lane cu132 needs about 16 GB, of which 2.0 GB is here "
+        f"already: 14.0 GB more are needed, and there are 13.9 GB free in {i.home}. Free some disk space first. Run the "
         "same command again to continue.")
     assert tree(i.share) == before
-    free(2.1)   # the same lane and packages: all of it helps, and only the work folders' space is still needed
+    free(3.1)   # the same lane and packages: all of it helps, and only the work folders' space is still needed
     p = i.run("--from", str(i.dist), "--lane", "cu126")
-    assert p.returncode == 0 and "lane cu126 needs about 15 GB (the downloads unpacked, and 5 GB of work folders); " \
+    assert p.returncode == 0 and "lane cu126 needs about 16 GB (the downloads unpacked, and 5 GB of work folders); " \
         "13.0 GB of it is here already" in p.stdout, p.stderr
     # a new version whose packages changed: known once it is unpacked, and said before uv's cache is emptied
     sparse(runtime / "env" / "lib" / "torch.so", 6)
@@ -1193,7 +1194,7 @@ def test_the_disk_check_credits_only_what_stays(tmp_path):
     p = i.run("--from", str(i.dist), "--lane", "cu126")
     assert p.returncode == 2 and "of which 2.0 GB is here already" in last(p) and "cache: emptied" not in p.stdout
     assert (runtime / "uv-cache" / "torch-old").exists()
-    free(13.1)
+    free(14.1)
     p = i.run("--from", str(i.dist), "--lane", "cu126")
     assert p.returncode == 0 and "uv's cache: emptied" in p.stdout, p.stdout + p.stderr
 

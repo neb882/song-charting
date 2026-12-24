@@ -132,6 +132,32 @@ def test_the_lyrics_model_step(tmp_path, size, green):
     assert says in p.stdout + p.stderr
 
 
+@pytest.mark.parametrize("state, helps, green, says", [
+    (None, "", True, "the new engine: none"),   # a release from before it
+    ({"ready": True, "missing": []}, "", True, "NOT RUN: this release cannot chart with it"),
+    ({"ready": True, "missing": []}, "  --engine {fretformer2,fretformer3}", True, "the clip is checked"),
+    ({"ready": True, "missing": []}, "  --engine {fretformer2,fretformer3}", False, "the clip is checked"),
+    ({"ready": False, "missing": ["models3/a", "models3/b"]}, "", False, "missing: models3/a, models3/b")])
+def test_the_new_engine_step(tmp_path, state, helps, green, says):
+    """Its install ends well without it, so the weekly check looks; from the release that can chart with it, it does."""
+    home = tmp_path / "friend"
+    runtime_dir = home / ".local/share/songcharter/runtime"
+    for path, text in {
+            runtime_dir / "env/bin/python": f'case $1 in /ci/*) echo "the clip is checked"; exit {0 if green else 1} ;; esac\n'
+                                            f'exec "{sys.executable}" "$@"',
+            home / ".local/bin/songcharter": f'[ "$2" = --help ] && echo "{helps}" || '
+                                             '[ "${*: -2}" = "--engine fretformer3" ]'}.items():
+        path.parent.mkdir(parents=True)
+        path.write_text(f"#!/usr/bin/env bash\n{text}\n", encoding="utf-8")
+        path.chmod(0o755)
+    record = {"lane": "cpu"} if state is None else {"engine3": state}
+    (runtime_dir / "runtime.json").write_text(json.dumps(record), encoding="utf-8")
+    script = step("install", "The new engine, and the clip with it")
+    assert script.count("~friend") == 1   # the account in the container: here the stand-in home
+    p = run(tmp_path, script.replace("~friend", str(home)), PC)
+    assert (p.returncode == 0) is green and says in p.stdout, p.stdout + p.stderr
+
+
 def gone_lines(tmp_path) -> dict[str, str]:
     """What the two downloaders really print when a file is gone or another one, and the second address has it."""
     server, data, out = Server(), b"x" * 1000, {}
@@ -154,7 +180,8 @@ def gone_lines(tmp_path) -> dict[str, str]:
 
 
 def test_an_install_that_went_on_without_a_file_is_red(tmp_path):
-    """The install ends well when a second address has the file, or without allin1's folds: only this step sees it."""
+    """The install ends well when a second address has the file, or without allin1's folds or the new engine: only
+    this step sees it."""
     script, docker = step("install", "Nothing it downloads is gone"), {"docker": 'cat "$T/log"'}
 
     def green(log: str) -> bool:
@@ -167,7 +194,8 @@ def test_an_install_that_went_on_without_a_file_is_red(tmp_path):
                  "fetch a.zip: done, 5 MB\nwarning: no NVIDIA GPU found\ndoctor: OK\n")
     logs = gone_lines(tmp_path)
     assert len(logs) == 6
-    for name, log in {**logs, "no allin1": f"warning: {runtime.SECTIONS_LOST}"}.items():
+    for name, log in {**logs, "no allin1": f"warning: {runtime.SECTIONS_LOST}",
+                      "no new engine": "warning: " + runtime.engine3_lost(["src3 (it is not here)"], runtime.Gone())}.items():
         assert not green(f"before\n{log}\nafter\n"), name
 
 
