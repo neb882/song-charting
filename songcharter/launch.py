@@ -22,7 +22,7 @@ being imported instead.
   * **--from-shortcut.** The shortcut's window closes when the command ends, so on any non-zero exit the error stays
     on the screen with "Press Enter to close this window" (a launch failure must never just close the window).
   * **uninstall** changes nothing while a songcharter server answers on the page's ports (exit 2). It removes the
-    shortcut, the app and runtime/state, then asks once whether the downloads and the song caches and library go too
+    shortcut, the app and runtime/state, then asks once whether the downloads, the song caches and the charts go too
     (No keeps runtime/, which holds uv's cache, runtime/uv-cache, and the models, so a reinstall downloads only
     install.sh and the app, about 1 MB, none of it with install.sh's --from; it prints the one line that deletes what
     is left, and where the charts are). The launcher goes last, so an uninstall that was stopped can be run again; a
@@ -32,6 +32,7 @@ being imported instead.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import shlex
@@ -47,6 +48,10 @@ LAUNCHER = Path("~/.local/bin/songcharter")
 LAUNCHER_MARK = "songcharter.launch"   # in our launcher: uninstall deletes only a launcher that has it
 FROM_SHORTCUT = "--from-shortcut"
 GB = 10 ** 9
+# the page's ports (ui.server.PORTS) and the wait for each one's answer, install.sh's: a server busy with a chart is
+# slow. Asked here with the standard library alone: ui.server needs packages an install that broke may have lost
+PORTS = range(8765, 8785)
+HELLO_TIMEOUT_S = 3
 
 
 def home_dir() -> Path:
@@ -187,9 +192,19 @@ def _ours(launcher: Path) -> bool:
 
 
 def _running() -> tuple[int, dict] | None:
-    """The songcharter server answering on one of the page's ports (ui.server.find_running), if any."""
-    from .ui.server import PORTS, find_running
-    return find_running(PORTS)
+    """The first of the page's ports where a songcharter server answers /api/hello, with its answer, if any."""
+    for port in PORTS:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=HELLO_TIMEOUT_S)
+        try:
+            c.request("GET", "/api/hello")
+            hello = json.loads(c.getresponse().read(65536))
+        except (OSError, ValueError, http.client.HTTPException):   # nothing there, or not songcharter
+            continue
+        finally:
+            c.close()
+        if isinstance(hello, dict) and hello.get("app") == "songcharter":
+            return port, hello
+    return None
 
 
 def uninstall(args: list[str], *, ask: Callable[[str, bool], bool] = _ask, say: Callable[[str], None] = print,
@@ -229,11 +244,12 @@ def _uninstall(yes: bool, ask: Callable[[str, bool], bool], say: Callable[[str],
 
     runtime, models, cache = home / "runtime", user_cache() / "models", user_cache()
     downloads = du([runtime, models])   # runtime/ holds uv's cache too (install.sh's runtime/uv-cache)
+    charts = [home / "library", home / "replaced"]   # replaced/: what an install into Clone Hero moved out
     songs = du([*(p for p in (cache.iterdir() if cache.is_dir() else []) if p != models),
-                home / "library", home / "uploads", home / "exports"])
+                *charts, home / "uploads", home / "exports"])
     question = (f"Also delete the downloads (Python packages, Node, autochart and its models: about "
-                f"{downloads / GB:.1f} GB) and your song caches and library ({songs / GB:.1f} GB)? A reinstall reuses "
-                "the downloads if you keep them. [y/N]")
+                f"{downloads / GB:.1f} GB) and your song caches, your charts and their earlier versions "
+                f"({songs / GB:.1f} GB)? A reinstall reuses the downloads if you keep them. [y/N]")
     if yes or ask(question, False):
         # this Python is in runtime/: it goes last, so that a stop before it leaves a songcharter that can uninstall
         _remove(cache, say)
@@ -250,12 +266,12 @@ def _uninstall(yes: bool, ask: Callable[[str, bool], bool], say: Callable[[str],
     else:
         say(f"kept {runtime} and {models}: a reinstall reuses them, and downloads only install.sh and the app "
             "(about 1 MB)")
-        library = home / "library"
-        rest = [p for p in (sorted(home.iterdir()) if home.is_dir() else []) if p != library] + [cache]
+        rest = [p for p in (sorted(home.iterdir()) if home.is_dir() else []) if p not in charts] + [cache]
         say("To delete that too, but not your charts, type this line in Ubuntu: rm -rf "
             + " ".join(shlex.quote(str(p)) for p in rest if p.exists()))
-        if library.is_dir():
-            say(f"Your charts stay in {library}")
+        for folder, what in zip(charts, ("Your charts", "The earlier versions of your charts")):
+            if folder.is_dir():
+                say(f"{what} stay in {folder}")
     if _ours(launcher):   # last: until here the command still works
         _remove(launcher, say)
 

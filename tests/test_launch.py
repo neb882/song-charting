@@ -175,7 +175,9 @@ def installed(tmp_path, monkeypatch):
              home / "runtime" / "autochart" / "models" / "m.onnx": 4000, home / "bin" / "uv": 500,
              home / "runtime" / "uv-cache" / "archive-v0" / "w": 5000,
              home / "library" / "a" / "notes.chart": 600, home / "uploads" / "u" / "song.mp3": 700,
-             home / "exports" / "x.zip": 100, home / "logs" / "ui.log": 10, home / "doctor.json": 10,
+             home / "exports" / "x.zip": 100,
+             home / "replaced" / "20260101-120000" / "a" / "notes.chart": 300,
+             home / "logs" / "ui.log": 10, home / "doctor.json": 10,
              user / ".cache" / "uv" / "archive-v0" / "w": 5000,
              user / ".cache" / "songcharter" / "models" / "hf" / "f": 800,
              user / ".cache" / "songcharter" / "work" / "song-1" / "stems.npy": 9000,
@@ -216,21 +218,32 @@ def test_uninstall_no_keeps_the_downloads(installed):
     for kept in (home / "runtime" / "runtime.json", home / "runtime" / "env" / "lib" / "torch.so", home / "bin" / "uv",
                  home / "runtime" / "uv-cache" / "archive-v0" / "w", cache / "uv" / "archive-v0" / "w",
                  cache / "songcharter" / "models" / "hf" / "f",
-                 cache / "songcharter" / "work" / "song-1" / "stems.npy", home / "library" / "a" / "notes.chart"):
+                 cache / "songcharter" / "work" / "song-1" / "stems.npy", home / "library" / "a" / "notes.chart",
+                 home / "replaced" / "20260101-120000" / "a" / "notes.chart"):
         assert kept.is_file(), kept
     [(question, default)] = asked
     assert default is False and question.startswith(
         "Also delete the downloads (Python packages, Node, autochart and its models: about 0.0 GB) and your song "
-        "caches and library (0.0 GB)?")
+        "caches, your charts and their earlier versions (0.0 GB)?")
     assert "[y/N]" in question and f"kept {home / 'runtime'} and {cache / 'songcharter' / 'models'}: a reinstall " \
         "reuses them, and downloads only install.sh and the app (about 1 MB)" in said
-    # the one line that deletes the rest, run as a person would: all that is left but the charts, which it names
+    # the one line that deletes the rest, run as a person would: all that is left but the charts and the earlier ones an
+    # install into Clone Hero moved out, some edited by hand; where both are is said
     [line] = [x for x in said if "type this line in Ubuntu: " in x]
     assert f"Your charts stay in {home / 'library'}" in said
+    assert f"The earlier versions of your charts stay in {home / 'replaced'}" in said
     run_rm(line.partition("type this line in Ubuntu: ")[2], user)
-    assert [p.name for p in home.iterdir()] == ["library"] and not (cache / "songcharter").exists()
+    assert sorted(p.name for p in home.iterdir()) == ["library", "replaced"] and not (cache / "songcharter").exists()
+    assert (home / "replaced" / "20260101-120000" / "a" / "notes.chart").is_file()
     assert (home / "library" / "a" / "notes.chart").is_file() and (cache / "uv" / "archive-v0" / "w").is_file()
     assert said[-1].startswith("To remove everything, if this Ubuntu holds nothing else: wsl --unregister Ubuntu")
+
+
+def test_uninstall_names_only_the_chart_folders_there_are(installed):
+    user, home = installed
+    launch.shutil.rmtree(home / "replaced")
+    said, _ = run_uninstall([], [False])
+    assert f"Your charts stay in {home / 'library'}" in said and not any("earlier" in x for x in said)
 
 
 def test_uninstall_yes_deletes_everything_and_sizes_the_question(installed, monkeypatch):
@@ -238,8 +251,8 @@ def test_uninstall_yes_deletes_everything_and_sizes_the_question(installed, monk
     sizes = []
     monkeypatch.setattr(launch, "du", lambda paths: sizes.append(sorted(p.name for p in paths)) or 2_500_000_000)
     said, asked = run_uninstall([], [True])
-    assert sizes == [["models", "runtime"], ["exports", "library", "uploads", "work"]]   # uv's cache is in runtime/
-    assert "about 2.5 GB) and your song caches and library (2.5 GB)?" in asked[0][0]
+    assert sizes == [["models", "runtime"], ["exports", "library", "replaced", "uploads", "work"]]   # uv's cache is in runtime/
+    assert "about 2.5 GB) and your song caches, your charts and their earlier versions (2.5 GB)?" in asked[0][0]
     cache = user / ".cache"
     for gone in (home, cache / "songcharter", user / ".local" / "bin" / "songcharter"):
         assert not gone.exists(), gone
@@ -248,9 +261,12 @@ def test_uninstall_yes_deletes_everything_and_sizes_the_question(installed, monk
 
 
 def test_uninstall_changes_nothing_while_songcharter_runs(installed, monkeypatch, capsys):
-    """The page's own server, found as `songcharter ui` finds one: it may be charting, and uninstall would delete the
-    program under it."""
+    """The page may be charting, and uninstall would delete the program under it. A server busy with a chart answers
+    late (here after 1 s): install.sh waits 3 s for each port, and so does this."""
     from songcharter.ui import server
+    assert launch.PORTS == server.PORTS
+    assert f"\nUI_TIMEOUT_S={launch.HELLO_TIMEOUT_S} " in (ROOT / "packaging" / "linux" / "install.sh").read_text(
+        encoding="utf-8")
     user, home = installed
     before = sorted(p for p in user.rglob("*"))
 
@@ -259,6 +275,8 @@ def test_uninstall_changes_nothing_while_songcharter_runs(installed, monkeypatch
             pass
 
         def do_GET(self):
+            assert self.path == "/api/hello"
+            time.sleep(1)
             body = json.dumps({"app": "songcharter", "version": __version__}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -268,7 +286,7 @@ def test_uninstall_changes_nothing_while_songcharter_runs(installed, monkeypatch
 
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Hello)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    monkeypatch.setattr(server, "PORTS", [httpd.server_address[1]])
+    monkeypatch.setattr(launch, "PORTS", [httpd.server_address[1]])
     try:
         assert launch.uninstall(["--yes"], ask=lambda q, d: pytest.fail(q)) == 2
     finally:
@@ -278,6 +296,17 @@ def test_uninstall_changes_nothing_while_songcharter_runs(installed, monkeypatch
                                        "then type this again. Nothing was changed.\n")
     assert sorted(p for p in user.rglob("*")) == before
     assert launch.uninstall(["--yes"], ask=lambda q, d: pytest.fail(q)) == 0 and not home.exists()   # closed: it goes
+
+
+def test_uninstall_runs_on_the_standard_library_alone(installed):
+    """An install closed in the middle of an update may have lost any package: -S leaves site-packages out. Its look
+    at the ports too, with no port of this machine's asked."""
+    user, home = installed
+    code = ("import sys; from songcharter import launch; launch.PORTS = [0, 1]; assert launch._running() is None; "
+            "sys.exit(launch.main(['uninstall', '--yes']))")
+    p = subprocess.run([sys.executable, "-PS", "-c", code], capture_output=True, text=True, timeout=60,
+                       env={"HOME": str(user), "PATH": "/usr/bin:/bin", "PYTHONPATH": str(ROOT)})
+    assert p.returncode == 0 and "songcharter is uninstalled." in p.stdout and not home.exists(), p.stderr
 
 
 @pytest.mark.parametrize("stuck, words", [("uploads", "then type songcharter uninstall again"),
