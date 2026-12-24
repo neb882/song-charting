@@ -127,10 +127,15 @@ def build_song_folder(out_dir, chart: Chart, song_audio: np.ndarray, pad_samples
 
 
 def zip_folder(folder, zip_path) -> Path:
-    """A zip holding the song folder itself, ready to extract into Clone Hero's Songs folder."""
+    """A zip holding the song folder itself, ready to extract into Clone Hero's Songs folder. A zip is for other people
+    too, so the account's name is scrubbed from report.json (clonehero.shareable), the one file that could hold it."""
+    from .clonehero import shareable
     folder, zip_path = Path(folder), Path(zip_path)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as z:
         for f in sorted(folder.iterdir()):
-            if f.is_file():
+            if f.is_file() and f.name == "report.json":
+                z.writestr(zipfile.ZipInfo.from_file(f, f"{folder.name}/{f.name}"),
+                           shareable(f).encode("utf-8", errors="surrogateescape"))
+            elif f.is_file():
                 z.write(f, f"{folder.name}/{f.name}")
     return zip_path

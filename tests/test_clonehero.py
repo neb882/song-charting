@@ -14,6 +14,7 @@ import pytest
 from songcharter import clonehero as C
 from songcharter import wsl
 from songcharter.errors import InputError
+from songcharter.runtime import file_sha256
 
 FILES = ("notes.chart", "song.ini", "song.ogg", "report.json")
 NAME = "Zorp Blen - Quiv Dree"
@@ -72,13 +73,54 @@ def test_the_songs_folder_is_found_in_order(windows, tmp_path):
     saved.mkdir(parents=True)
     C.write_ui(home, {C.KEY: str(saved), "other": 1})
     assert C.songs_folder(home) == (saved, "saved")
-    shutil.rmtree(saved)   # a saved folder that went: Documents again
-    assert C.songs_folder(home) == (songs, "documents")
     (home / "ui.json").write_text("not json", encoding="utf-8")
     assert C.songs_folder(home) == (songs, "documents") and C.read_ui(home) == {}
     info = C.describe(home)
     assert info == {"folder": str(songs), "windows_path": "C:\\Users\\Jorg\\OneDrive\\Documents\\Clone Hero\\Songs",
-                    "source": "documents", "under_onedrive": True, "guess": None}
+                    "source": "documents", "under_onedrive": True, "guess": None, "missing": None}
+
+
+def test_a_saved_folder_that_is_not_there_is_asked_about(windows, monkeypatch):
+    """A Songs folder on a drive that is not connected today: never Documents in its place, where Clone Hero does not
+    look (break: songs_folder going on to documents()). describe names the folder saved, and Documents' as the guess;
+    connected again, it is used as before. A drive that answers with an error is a drive that is not there."""
+    documents = windows.docs / "Clone Hero" / "Songs"
+    documents.mkdir(parents=True)
+    songs = windows.mnt / "d" / "Games" / "Clone Hero" / "Songs"
+    songs.mkdir(parents=True)
+    assert C.set_songs_folder(windows.home, "D:\\Games\\Clone Hero\\Songs") == songs
+    (windows.mnt / "d").rename(windows.mnt / "unplugged")
+    assert C.songs_folder(windows.home) == (None, C.SAVED_MISSING)
+    assert C.describe(windows.home) == {
+        "folder": None, "windows_path": None, "source": "saved folder missing", "under_onedrive": None,
+        "missing": "D:\\Games\\Clone Hero\\Songs",
+        "guess": "C:\\Users\\Jorg\\OneDrive\\Documents\\Clone Hero\\Songs"}
+    (windows.mnt / "unplugged").rename(windows.mnt / "d")
+    assert C.songs_folder(windows.home) == (songs, "saved") and C.describe(windows.home)["missing"] is None
+
+    def gone(self):
+        raise OSError(errno.ENODEV, "No such device")
+
+    monkeypatch.setattr(Path, "is_dir", gone)
+    assert C.songs_folder(windows.home) == (None, C.SAVED_MISSING)
+
+
+@pytest.mark.parametrize("inner", ["Songs", "songs"])
+def test_the_folder_around_songs_means_the_songs_in_it(windows, inner):
+    """He gives ...\\Clone Hero: its Songs folder, in any case, is the one saved and installed into. One named Songs
+    is taken as it is, a Songs folder inside it or not, and so is a folder with none. A parent folder saved by an
+    earlier version is read as its Songs folder too (breaks: no inner_songs in set_songs_folder; in songs_folder)."""
+    parent = windows.c / "Games" / "Clone Hero"
+    (parent / inner).mkdir(parents=True)
+    assert C.set_songs_folder(windows.home, "C:\\Games\\Clone Hero") == parent / inner
+    assert C.read_ui(windows.home) == {C.KEY: str(parent / inner)} and not list((parent / inner).iterdir())
+    C.write_ui(windows.home, {C.KEY: str(parent)})
+    assert C.songs_folder(windows.home) == (parent / inner, "saved")
+    (parent / inner / "Songs").mkdir()
+    assert C.set_songs_folder(windows.home, str(parent / inner)) == parent / inner
+    other = windows.c / "Games" / "Rhythm"
+    other.mkdir()
+    assert C.set_songs_folder(windows.home, str(other)) == other
 
 
 def test_outside_wsl_only_the_saved_folder(tmp_path, monkeypatch):
@@ -87,7 +129,8 @@ def test_outside_wsl_only_the_saved_folder(tmp_path, monkeypatch):
     assert C.songs_folder(tmp_path) == (None, "not found") and C.documents_songs() is None
     assert C.windows_path(tmp_path) is None
     info = C.describe(tmp_path, roots=lambda: [])
-    assert info == {"folder": None, "windows_path": None, "source": "not found", "under_onedrive": None, "guess": None}
+    assert info == {"folder": None, "windows_path": None, "source": "not found", "under_onedrive": None, "guess": None,
+                    "missing": None}
 
 
 def test_the_guess_prefills_the_field_when_nothing_is_found(windows):
@@ -171,10 +214,11 @@ def test_install_then_409_then_replace_our_own(tmp_path):
     assert done.target == songs / NAME and done.replaced is None and done.note is None
     assert contents(done.target) == contents(v1) and sorted(contents(done.target)) == sorted(FILES)
     assert no_temporaries(songs)
-    with pytest.raises(C.Exists) as e:
-        C.install(v1, songs, home)
-    assert e.value.ours is True and e.value.target == songs / NAME
     v2 = built(tmp_path / "library2", body="v2")
+    with pytest.raises(C.Exists) as e:
+        C.install(v2, songs, home)
+    assert e.value.ours is True and e.value.target == songs / NAME and e.value.relation == "same"
+    assert contents(songs / NAME) == contents(v1)
     done = C.install(v2, songs, home, replace=True, now=1_700_000_000)
     assert contents(songs / NAME) == contents(v2)
     stamp = done.replaced.parent.name
@@ -607,3 +651,230 @@ def test_an_older_chart_whose_move_fails_is_a_leftover_the_next_install_clears(t
     assert names(songs) == [LONG] and contents(done.target)["song.ogg"] == b"OggSv3"
     went = sorted(contents(p)["song.ogg"] for p in (home / "replaced").rglob(LONG))
     assert went == [b"OggSv1", b"OggSv2"] and "an older chart left in Songs went to " in done.note
+
+
+# ------------------------------------------------------------------------------------------------ what is there already
+
+A, B = "a" * 16, "b" * 16   # two song files
+
+
+def chart(root: Path, song_file: str | None, **kw) -> Path:
+    """A song folder as one is built now: report.json with the song file's id and the other files' SHA-256."""
+    folder = built(root, **{"artist": "Zorp Blen", **kw})
+    files = {p.name: file_sha256(p) for p in folder.iterdir() if p.name != "report.json"}
+    (folder / "report.json").write_text(json.dumps({"pipeline": {"song": song_file}, "files": files,
+                                                    "gate": {"ok": True}}), encoding="utf-8")
+    return folder
+
+
+def tree(folder: Path) -> dict:
+    """Every path under a folder with its bytes and its time."""
+    return {str(p.relative_to(folder)): (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+            for p in sorted(folder.rglob("*"))}
+
+
+def asked(src: Path, songs: Path, home: Path, **kw) -> tuple:
+    with pytest.raises(C.Exists) as e:
+        C.install(src, songs, home, **kw)
+    return e.value.target.name, e.value.ours, e.value.relation, e.value.edited
+
+
+def test_the_same_chart_again_asks_nothing_and_writes_nothing(tmp_path):
+    """The very chart that is in Clone Hero, installed again (replace or not): `already`, with the Songs folder as it
+    was to the byte and the time, and nothing in replaced/. So for a chart an earlier version installed (no record:
+    it is made then), one with a file of the person's beside it, and one under another name (breaks: no `holds`; a
+    `holds` of notes.chart alone, which calls a chart with another picture the same)."""
+    home, songs = tmp_path / "home", tmp_path / "Songs"
+    songs.mkdir()
+    src = chart(tmp_path / "library", A)
+    target = C.install(src, songs, home, chart=f"{A}:{NAME}").target
+    (target / "video.mp4").write_bytes(b"his own")
+    before, record = tree(songs), C.installs(home)
+    for replace in (False, True):
+        done = C.install(src, songs, home, replace=replace, chart=f"{A}:{NAME}")
+        assert (done.target, done.already, done.replaced, done.note) == (target, True, None, None)
+    assert tree(songs) == before and not (home / "replaced").exists() and C.installs(home) == record
+    (home / "state" / "installed.json").unlink()
+    target.rename(songs / "Renamed")
+    assert C.install(src, songs, home, chart=f"{A}:{NAME}").target == songs / "Renamed"
+    assert C.installs(home)[str(songs / "Renamed")]["notes"] == file_sha256(src / "notes.chart")
+    (src / "album.jpg").write_bytes(b"another picture")
+    assert asked(src, songs, home)[:3] == ("Renamed", True, "same")
+
+
+def test_another_file_of_the_song_and_another_song_can_be_kept_beside(tmp_path):
+    """Two files of one song, and two songs whose folders have one name: each is asked about for what it is, Keep both
+    puts it beside as "<name> (2)", and a later version of either replaces its own folder alone. Another song is never
+    replaced, whatever is asked (breaks: `relation` always "same"; keep_both taking songs/<name>; `_place` replacing
+    every folder of the song)."""
+    home, songs = tmp_path / "home", tmp_path / "Songs"
+    songs.mkdir()
+    one, two = chart(tmp_path / "l1", A), chart(tmp_path / "l2", B, body="live")
+    other = chart(tmp_path / "l3", "c" * 16, body="other", song="Quiv Dree Two")
+    C.install(one, songs, home)
+    assert asked(two, songs, home) == (NAME, True, "file", False)
+    assert C.install(two, songs, home, keep_both=True).target.name == f"{NAME} (2)"
+    assert asked(other, songs, home) == (NAME, True, "other", False)
+    before = tree(songs)
+    assert asked(other, songs, home, replace=True, edited=True) == (NAME, True, "other", False)
+    assert tree(songs) == before
+    assert C.install(other, songs, home, keep_both=True).target.name == f"{NAME} (3)"
+    for src, folder in ((one, NAME), (two, f"{NAME} (2)"), (other, f"{NAME} (3)")):
+        assert C.holds(songs / folder, src) and C.install(src, songs, home).already
+    # a later version of each goes where its earlier one is, and only that one moves out
+    later = ((B, "Quiv Dree", f"{NAME} (2)"), ("c" * 16, "Quiv Dree Two", f"{NAME} (3)"), (A, "Quiv Dree", NAME))
+    for i, (sid, song, folder) in enumerate(later):
+        newer = chart(tmp_path / f"n{i}", sid, body=f"newer {i}", song=song)
+        assert asked(newer, songs, home) == (folder, True, "same", False)
+        done = C.install(newer, songs, home, replace=True)
+        assert done.target == songs / folder and done.replaced.name == folder and C.holds(songs / folder, newer)
+    assert names(songs) == [NAME, f"{NAME} (2)", f"{NAME} (3)"] and len(list((home / "replaced").glob("*/*"))) == 3
+    # a third file of the song: Replace is for the one it was asked about
+    third = chart(tmp_path / "l4", "d" * 16, body="third")
+    assert asked(third, songs, home) == (NAME, True, "file", False)
+    assert C.install(third, songs, home, replace=True).target == songs / NAME
+    assert names(songs) == [NAME, f"{NAME} (2)", f"{NAME} (3)"]
+
+
+def test_a_folder_of_another_maker_can_be_kept_beside_and_is_never_touched(tmp_path):
+    home, songs = tmp_path / "home", tmp_path / "Songs"
+    songs.mkdir()
+    before = contents(built(songs, charter="Someone"))
+    src = chart(tmp_path / "library", A)
+    assert asked(src, songs, home, replace=True) == (NAME, False, None, None)
+    assert C.install(src, songs, home, keep_both=True).target == songs / f"{NAME} (2)"
+    assert contents(songs / NAME) == before and C.install(src, songs, home).already
+
+
+def test_a_chart_changed_by_hand_is_not_replaced_without_the_word(tmp_path):
+    """A chart in Songs edited by hand (Moonscraper): Exists says so, `replace` alone is refused again, and `edited`
+    lets it go, whole, to replaced/. Known from the record of the install, else from the build's own list of its files;
+    a chart with neither (from before the list) says None and is replaced as before. A file added is a change too
+    (breaks: no check of `edited` in _place; changed_by_hand without as_built)."""
+    home, songs = tmp_path / "home", tmp_path / "Songs"
+    songs.mkdir()
+    new = chart(tmp_path / "new", A, body="v2")
+    for i, (change, record) in enumerate((("notes.chart", True), ("notes.chart", False), ("mine.txt", True))):
+        target = C.install(chart(tmp_path / f"v{i}", A, body=f"v1 {i}"), songs, home, replace=True).target
+        assert asked(new, songs, home) == (NAME, True, "same", False)
+        if not record:
+            (home / "state" / "installed.json").unlink()
+        (target / change).write_text("his notes", encoding="utf-8")
+        before = contents(target)
+        assert asked(new, songs, home) == (NAME, True, "same", True)
+        assert asked(new, songs, home, replace=True) == (NAME, True, "same", True) and contents(target) == before
+        done = C.install(new, songs, home, replace=True, edited=True, now=1_700_000_000 + i)
+        assert contents(done.replaced) == before and C.holds(target, new)
+    shutil.rmtree(songs / NAME)
+    (home / "state" / "installed.json").unlink()
+    built(songs, artist="Zorp Blen")
+    assert asked(new, songs, home) == (NAME, True, "same", None)
+    assert C.install(new, songs, home, replace=True).replaced is not None
+
+
+def test_the_song_file_of_a_chart(tmp_path):
+    """song_id: the plain field, or the end of the work folder's name in the config's path (a chart from before the
+    field, whichever separator); relation falls back to the name and the artist when either chart has none."""
+    folder = chart(tmp_path / "x", A)
+    assert C.song_id(folder) == A
+    for audio, want in ((f"/home/me/cache/work/Quiv-{B}/decode.wav", B), (f"C:\\w\\Quiv-{B}\\decode.wav", B),
+                        ("decode.wav", None), ("/work/quiv/decode.wav", None), (7, None)):
+        (folder / "report.json").write_text(json.dumps({"config": {"audio": audio}, "pipeline": {"seed": 0}}),
+                                            encoding="utf-8")
+        assert C.song_id(folder) == want, audio
+    for text in ("no json", "[]", "{}"):
+        (folder / "report.json").write_text(text, encoding="utf-8")
+        assert C.song_id(folder) is None
+    assert C.relation(chart(tmp_path / "y", A), folder) == "same"   # nothing says otherwise: asked as before
+    assert C.relation(chart(tmp_path / "z", A, song="Another"), folder) == "other"
+    assert C.relation(chart(tmp_path / "w", B, song="Another"), chart(tmp_path / "v", B)) == "same"
+
+
+# ------------------------------------------------------------------------------------------------ the record
+
+def test_in_clone_hero_is_what_is_really_there(tmp_path):
+    """The lists' mark: "in" for the chart whose notes are there, "changed" once its notes.chart was changed in Songs,
+    None for another version of the song, another song file, a folder deleted since, or another Songs folder. A
+    notes.chart written again as it was is still "in" (breaks: no look at the folder; the time alone)."""
+    home, songs = tmp_path / "home", tmp_path / "Songs"
+    songs.mkdir()
+    one, two = chart(tmp_path / "l1", A), chart(tmp_path / "l2", B, body="two", song="Two", name="Two")
+    notes = {f: file_sha256(f / "notes.chart")[:16] for f in (one, two)}
+    assert C.in_clone_hero(home, songs)(A, notes[one]) is None
+    C.install(one, songs, home)
+    C.install(two, songs, home)
+    look = C.in_clone_hero(home, songs)
+    assert (look(A, notes[one]), look(B, notes[two]), look(B, notes[one]), look(A, "0" * 16), look(A, None)) == (
+        "in", "in", None, None, None)
+    assert C.in_clone_hero(home, tmp_path)(A, notes[one]) is None and C.in_clone_hero(home, None)(A, notes[one]) is None
+    there = songs / NAME / "notes.chart"
+    text = there.read_bytes()
+    there.write_bytes(text)
+    os.utime(there, ns=(1, 1))
+    assert C.in_clone_hero(home, songs)(A, notes[one]) == "in"
+    there.write_bytes(text + b"\n")
+    assert C.in_clone_hero(home, songs)(A, notes[one]) == "changed"
+    shutil.rmtree(songs / "Two")
+    assert C.in_clone_hero(home, songs)(B, notes[two]) is None
+    # the next install takes the deleted folder out of the record; one on a drive that is not there today stays
+    away = tmp_path / "away" / "Songs"
+    away.mkdir(parents=True)
+    C.install(two, away, home)
+    away.parent.rename(tmp_path / "unplugged")
+    C.install(chart(tmp_path / "l3", A, body="v2"), songs, home, replace=True, edited=True)
+    assert set(C.installs(home)) == {str(songs / NAME), str(away / "Two")}
+
+
+def test_a_record_that_cannot_be_read_or_written_costs_no_install(tmp_path):
+    home, songs = tmp_path / "home", tmp_path / "Songs"
+    songs.mkdir()
+    (home / "state" / "installed.json.part").mkdir(parents=True)   # a write of it fails
+    src = chart(tmp_path / "library", A)
+    (home / "state" / "installed.json").write_text("[1]", encoding="utf-8")
+    assert C.install(src, songs, home).target == songs / NAME
+    assert C.installs(home) == {} and C.install(src, songs, home).already
+
+
+# ------------------------------------------------------------------------------------------------ a full drive, a name
+
+@pytest.mark.parametrize("err, full", [(errno.ENOSPC, True), (errno.EDQUOT, True), (errno.EACCES, False)])
+def test_a_full_drive_is_not_a_blocked_one(tmp_path, monkeypatch, err, full):
+    """The copy or a rename that finds no room: Blocked with `full`, the temporary folder gone and the chart that was
+    there still there (break: `full` left out of the copy's or of retry's)."""
+    home, songs = tmp_path / "home", tmp_path / "Songs"
+    songs.mkdir()
+    C.install(chart(tmp_path / "l1", A), songs, home)
+    before, new = tree(songs), chart(tmp_path / "l2", A, body="v2")
+
+    def refuse(*a):
+        raise OSError(err, os.strerror(err))
+
+    with pytest.raises(C.Blocked) as e:
+        C.install(new, songs, home, replace=True, rename=refuse, sleep=lambda s: None)
+    assert e.value.full is full
+    monkeypatch.setattr(shutil, "copyfile", refuse)
+    with pytest.raises(C.Blocked) as e:
+        C.install(new, songs, home, replace=True)
+    assert e.value.full is full and tree(songs) == before
+
+
+def test_an_older_charts_paths_lose_the_name_on_the_way_out(tmp_path, monkeypatch):
+    """A chart from before report.json's paths were shortened: the copy in Songs and the zip hold no account name (the
+    Linux home's, a Windows profile's), report.json still reads, the chart in the library is as it was, and the same
+    chart again is still `already` (breaks: copy_contents alone; zip_folder writing the file as it is)."""
+    home, songs = tmp_path / "zqxhome", tmp_path / "Songs"
+    songs.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    src = built(home / "library")
+    paths = [f"{home}/cache/work/Quiv-{A}/decode.wav", "/".join(("C:", "Users", "zqxwin", "Music", "x"))]
+    (src / "report.json").write_text(json.dumps({"config": {"audio": paths[0]}, "folder": paths[1], "é": "ü"},
+                                                ensure_ascii=False), encoding="utf-8")
+    before = contents(src)
+    target = C.install(src, songs, home).target
+    with zipfile.ZipFile(C.export_zip(src, home)) as z:
+        zipped = {n.split("/")[1]: z.read(n) for n in z.namelist()}
+    for got in (contents(target), zipped):
+        assert sorted(got) == sorted(before) and not any(b"zqx" in data for data in got.values())
+        assert json.loads(got["report.json"]) == {"config": {"audio": f"~/cache/work/Quiv-{A}/decode.wav"},
+                                                  "folder": "C:/Users/<user>/Music/x", "é": "ü"}
+    assert contents(src) == before and C.song_id(target) == A and C.install(src, songs, home).already
