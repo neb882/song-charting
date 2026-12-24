@@ -1,0 +1,168 @@
+{
+ "about": "The new engine's settings for one job a part: the values the engine's own app builds at its defaults, as the fair test of 2026-12-24 ran them. The seed here is the test's first; each run puts its own in its place (fretformer3.py).",
+ "appCommit": "ced7d2aa2e259afe7066792d9693fb4859a5e28e",
+ "engineVersion": "2026.06.16-cross-platform-runtime",
+ "job": {
+  "schemaVersion": 1,
+  "audioIdentity": null,
+  "sourceTransform": {
+   "kind": "original",
+   "leadInSilenceSeconds": 0,
+   "leadInSilenceMs": 0,
+   "key": "lead-in:0",
+   "label": "No lead-in"
+  },
+  "difficulty": "expert",
+  "keepStems": false
+ },
+ "parts": {
+  "guitar": {
+   "generatorId": "autochart.fretformer.v3-guitar-onnx",
+   "generation": {
+    "generatorId": "autochart.fretformer.v3-guitar-onnx",
+    "presetId": "standard",
+    "presetName": "Standard",
+    "modified": true,
+    "controls": {
+     "difficulty": "expert",
+     "temperature": 0.95,
+     "topP": 0.98,
+     "timingDetector": "md_beat_this",
+     "timingSmoothing": true,
+     "leadInSilenceSeconds": 0,
+     "seedMode": "fixed",
+     "seed": 1,
+     "knobs": {
+      "chords": null,
+      "hopos": null,
+      "taps": null,
+      "movement": null
+     },
+     "nps": null,
+     "guidanceScale": 2,
+     "solos": true,
+     "forceSolo": false
+    },
+    "resolved": {
+     "difficulty": "expert",
+     "temperature": 0.95,
+     "topP": 0.98,
+     "timingDetector": "md_beat_this",
+     "detector": "md_beat_this",
+     "timingRaw": true,
+     "timingSmoothing": {
+      "enabled": true,
+      "method": "line-fit",
+      "bpmRound": 0.5
+     },
+     "leadInSilenceSeconds": 0,
+     "leadInSilenceMs": 0,
+     "seed": 1,
+     "knobs": {
+      "chords": null,
+      "hopos": null,
+      "taps": null,
+      "movement": null
+     },
+     "knobsActive": false,
+     "nps": null,
+     "guidanceScale": 2,
+     "solos": true,
+     "forceSolo": false
+    }
+   }
+  },
+  "bass": {
+   "generatorId": "autochart.fretformer.v3-bass-onnx",
+   "generation": {
+    "generatorId": "autochart.fretformer.v3-bass-onnx",
+    "presetId": "standard",
+    "presetName": "Standard",
+    "part": "bass",
+    "modified": true,
+    "controls": {
+     "difficulty": "expert",
+     "temperature": 0.95,
+     "topP": 0.98,
+     "timingDetector": "md_beat_this",
+     "timingSmoothing": true,
+     "leadInSilenceSeconds": 0,
+     "seedMode": "fixed",
+     "seed": 1,
+     "knobs": {
+      "chords": null,
+      "hopos": null,
+      "taps": null,
+      "movement": null
+     },
+     "guidanceScale": 2,
+     "solos": true,
+     "forceSolo": false
+    },
+    "resolved": {
+     "difficulty": "expert",
+     "temperature": 0.95,
+     "topP": 0.98,
+     "timingDetector": "md_beat_this",
+     "detector": "md_beat_this",
+     "timingRaw": true,
+     "timingSmoothing": {
+      "enabled": true,
+      "method": "line-fit",
+      "bpmRound": 0.5
+     },
+     "leadInSilenceSeconds": 0,
+     "leadInSilenceMs": 0,
+     "seed": 1,
+     "knobs": {
+      "chords": null,
+      "hopos": null,
+      "taps": null,
+      "movement": null
+     },
+     "knobsActive": false,
+     "guidanceScale": 2,
+     "solos": true,
+     "forceSolo": false
+    }
+   }
+  },
+  "drums": {
+   "generatorId": "autochart.fretformer.v3-drums-onnx",
+   "generation": {
+    "generatorId": "autochart.fretformer.v3-drums-onnx",
+    "presetId": "standard",
+    "presetName": "Standard",
+    "part": "drums",
+    "modified": true,
+    "controls": {
+     "difficulty": "expert",
+     "temperature": 0.4,
+     "topP": 0.98,
+     "timingDetector": "md_beat_this",
+     "timingSmoothing": true,
+     "leadInSilenceSeconds": 0,
+     "seedMode": "fixed",
+     "seed": 1
+    },
+    "resolved": {
+     "difficulty": "expert",
+     "temperature": 0.4,
+     "topP": 0.98,
+     "timingDetector": "md_beat_this",
+     "detector": "md_beat_this",
+     "timingRaw": true,
+     "timingSmoothing": {
+      "enabled": true,
+      "method": "line-fit",
+      "bpmRound": 0.5
+     },
+     "leadInSilenceSeconds": 0,
+     "leadInSilenceMs": 0,
+     "seed": 1,
+     "knobsActive": false
+    }
+   }
+  }
+ }
+}
