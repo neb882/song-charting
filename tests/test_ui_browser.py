@@ -336,8 +336,13 @@ def test_the_ways_out_of_the_done_screen_stop_the_sound(page, monkeypatch):
     b.drag([page.song("Slow Comet")])   # a drop on the Done screen goes to the options
     b.wait("!document.getElementById('options-screen').hidden")
     assert b.js(PLAYING) == 0 and on_top(b, "options-title")
-    b.click("#other-song")
+    # a song that ends under the form: no Look, which would drop the form, until he leaves it
     page.end("Tin Lanterns")
+    b.wait("document.getElementById('ready-text').innerText.startsWith('Tin Lanterns?')")
+    assert b.text("#ready-text") == "Tin Lanterns? is ready. It is in your songs below." and not b.shown("#ready-look")
+    b.click("#other-song")
+    assert b.text("#ready-text") == "Tin Lanterns? is ready:" and on_top(b, "drop-title")
+    b.click("#ready-look")
     b.wait("!document.getElementById('done-screen').hidden && !document.getElementById('results').hidden")
     b.click("#listen")
     b.wait(f"{PLAYING} === 1")

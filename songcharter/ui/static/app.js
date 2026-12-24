@@ -61,6 +61,7 @@ function show(screen) {
   if (screen !== "done-screen") leaveDone();
   for (const id of Object.keys(SCREENS)) $(id).hidden = id !== screen;
   placeCharts();
+  renderReady();
 }
 
 // his own press (Chart it, Add a song, Look, ...) goes to a screen: its heading at the top of the window, with the
@@ -279,19 +280,24 @@ function readyLine(c, job) {
   const words = READY_WORDS[c.outcome];
   if (!words) return;   // he cancelled it himself
   const name = c.name || (state.job && state.job.upload && state.job.upload.name) || "The song";
-  const link = !!job && !adding();
-  state.ready = job || null;
-  text($("ready-text"), `${name} ${words}${link ? ":" : ". It is in your songs below."}`);
-  $("ready-look").hidden = !link;
-  $("ready-line").hidden = false;
-  renderNotice();
+  state.ready = { job: job || null, says: `${name} ${words}` };
+  renderReady();
   tell(`${name} ${words}.`);
+}
+
+function renderReady() {   // again with each screen: Look comes once the form is left
+  if (state.ready) {
+    const link = !!state.ready.job && !adding();
+    text($("ready-text"), `${state.ready.says}${link ? ":" : ". It is in your songs below."}`);
+    $("ready-look").hidden = !link;
+  }
+  $("ready-line").hidden = !state.ready;
+  renderNotice();
 }
 
 function endReady() {
   state.ready = null;
-  $("ready-line").hidden = true;
-  renderNotice();
+  renderReady();
 }
 
 const SONGS = [".mp3", ".wav", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wma", ".aiff", ".aif"];   // server.AUDIO
@@ -1599,7 +1605,7 @@ async function look(job) {
   if (r.status !== 200 || ask !== state.lookAsk) return;   // he has pressed another Look since
   const ev = (r.data.events || []).filter((x) => CLOSING.has(x.event)).pop();
   if (!ev) return;
-  if (job === state.ready) endReady();
+  if (state.ready && job === state.ready.job) endReady();
   leaveDone();
   state.uploads = [];   // the form, if any, is left: the Look's own screen (the review's P-F2)
   show(state.running ? "progress-screen" : null);
@@ -2531,7 +2537,7 @@ async function start() {
   $("cancel").addEventListener("click", cancel);
   $("again").addEventListener("click", again);
   $("again-top").addEventListener("click", again);
-  $("ready-look").addEventListener("click", () => { if (state.ready) look(state.ready); });
+  $("ready-look").addEventListener("click", () => { if (state.ready) look(state.ready.job); });
   $("ready-close").addEventListener("click", endReady);
   $("note-close").addEventListener("click", () => noteLine(""));
   $("ch-form").addEventListener("submit", saveFolder);
