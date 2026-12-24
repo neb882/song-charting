@@ -12,7 +12,8 @@ for a folder that holds one part.
 The pairing under every measure but F1@50: the audio's offset removed, then onsets one to one, nearest first, within
 50 ms, no pair crossing another in time.
   f1_50       score.py's onset F1 at 50 ms, its own matching; exact_lane is its exact_lane_agreement, whose pairing
-              also takes off the constant the notes are late by
+              also takes off the constant the notes are late by. metronome_50: score.py's F1@50 of a note on every line of
+              a grid, the best case for a chart that listens to nothing
   hand        guitar, bass. A transition is two neighbouring onsets of one chart. The human's is hit when both onsets
               are paired, the partners are neighbours too, the second onset is a single or a chord in both and the mean
               fret (open = -1) goes the same way in both. F1 = 2 x hits / (human + candidate transitions).
@@ -166,8 +167,9 @@ def part_measures(rsc, csc, part, lag_ms=0.0, pad_s=0.0):
     ro, co = S.onsets(rtr[key], rs, part), S.onsets(ctr[key], cs, part)
     inside = [o for o in co if span[0] - S.SPAN_MARGIN <= o['t'] <= span[1] + S.SPAN_MARGIN]
     marked = rsc.get('drumType') == 1
-    old = S.track_metrics(ro, inside, part, span, marked, csc.get('drumType') == 1)
-    out = {'missing': False, 'f1_50': old['onset_50ms']['f1'], 'n_ref': len(ro), 'n_cand': len(co),
+    old = S.track_metrics(ro, inside, part, span, marked, csc.get('drumType') == 1, tempo=(rsc, rs))
+    out = {'missing': False, 'f1_50': old['onset_50ms']['f1'], 'metronome_50': old['metronome']['onset_50ms']['f1'],
+           'n_ref': len(ro), 'n_cand': len(co),
            'n_cand_outside_ref': len(co) - len(inside)}
     rn, cn = rtr[key], ctr[key]
     rt, ct = [o['t'] for o in ro], [o['t'] for o in co]
@@ -208,7 +210,7 @@ def line(part, m):
         return '%s: the human has no Expert %s' % (part, part)
     if m['missing']:
         return '%s: MISSING in the candidate, scored 0' % part
-    bits = ['F1@50 %.3f' % m['f1_50']]
+    bits = ['F1@50 %.3f (metronome %.3f)' % (m['f1_50'], m['metronome_50'])]
     if part == 'drums':
         bits.append('pads %s' % shown(m['pads']['f1']))
         bits += ['%s kept %s (%d)' % (k, shown(v['kept'], '%.2f'), v['n']) for k, v in m['cymbals'].items()]

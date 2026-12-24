@@ -26,6 +26,9 @@ What it does
        so a chart that is late as a whole loses here),
        note density (onsets/s) and ratio cand/ref, chord share, HOPO share, tap share, sustain share,
        and for drums per-pad F1 at +-50 ms.
+       metronome: the same F1s for a chart that listens to nothing, a note on every 8th or every 16th (the better of
+         the two) of the human's own tempo map from the track's first note to its last. The human's map makes it the
+         best case for a grid. An F1 says something about hearing the song only by what it is above this one.
      The measures that compare a note with its partner need the right partner, and in a fast run the first one within
      100 ms is often a neighbour. So they take the constant the notes are late by off first (constant_offset()), then
      pair the nearest onsets one to one within 50 ms (pair()):
@@ -47,7 +50,7 @@ What it does
        star_power_per_min and solo_share: phrases per minute and the share of the time under a solo, each chart
          over its own charted span (first note to last note end).
      --windows N: per track, F1@100 and its counts in each N-second window over the ref span (a matched pair
-     counts in its ref onset's window), and the lowest window; one more line of the summary.
+     counts in its ref onset's window) with the metronome's there, and the lowest window; one more line of the summary.
   4. Writes JSON to --out and prints a one-line summary (and the windows' line).
 No lyrics, vocals or section names are read into the output.
 """
@@ -346,9 +349,20 @@ def n_cand_eff(pairs, ct, span):
     return len(mj) + sum(1 for j, t in enumerate(ct) if j not in mj and span[0] <= t <= span[1])
 
 
-def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phrases=None):
+GRIDS = {'8ths': 2, '16ths': 4}     # the metronome's: lines a quarter note
+
+
+def metronome_times(tempo, rt):
+    """{'8ths': times, '16ths': ...}: the lines of the human's tempo map (tempo: its scan and its shift in ms) from
+    the track's first onset to its last."""
+    sc, shift_ms = tempo
+    return {name: beat_times(sc, rt[0] - PAIR_TOL, rt[-1] + PAIR_TOL, shift_ms, k) for name, k in GRIDS.items()}
+
+
+def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phrases=None, tempo=None):
     """Every metric of one track (the module docstring); `windows` (s) adds windows_100ms; `phrases` is
-    {'ref': (notes, phrases, shift_ms), 'cand': (...)} for star_power_per_min and solo_share."""
+    {'ref': (notes, phrases, shift_ms), 'cand': (...)} for star_power_per_min and solo_share; `tempo`, the human's
+    scan and its shift in ms, for the metronome."""
     rt = np.array([o['t'] for o in ro])
     ct = np.array([o['t'] for o in co])
     span_dur = span[1] - span[0]
@@ -356,6 +370,10 @@ def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phr
     for tol in (0.050, 0.100):
         pairs = match(rt, ct, tol)
         m['onset_%dms' % int(tol * 1000)] = prf(len(pairs), len(rt), n_cand_eff(pairs, ct, span))
+    grids = metronome_times(tempo, rt) if tempo else {}
+    m['metronome'] = {'onset_%dms' % int(tol * 1000): max(
+        ({**prf(len(match(rt, g, tol)), len(rt), len(g)), 'grid': name} for name, g in grids.items()),
+        key=lambda x: x['f1'], default=None) for tol in (0.050, 0.100)}
     counted = match(rt, ct, 0.100)
     late = constant_offset(rt, ct)
     on_time = ct - (late or 0.0)
@@ -419,7 +437,7 @@ def track_metrics(ro, co, instrument, span, ref_pro, cand_pro, windows=None, phr
             'value': round(cym_all['agree'] / cym_all['n'], 4) if cym_all['n'] else None, 'n_matched': cym_all['n'],
             'ref_pro_drums': ref_pro, 'cand_pro_drums': cand_pro,
             'note': None if cand_pro else 'candidate is not pro drums: all its Y/B/G hits count as toms'}
-    feel_metrics(m, ro, co, co_in, pairs, counted, instrument, span, windows, phrases)
+    feel_metrics(m, ro, co, co_in, pairs, counted, instrument, span, windows, phrases, grids)
     return m
 
 
@@ -465,9 +483,10 @@ def jump_stats(ons, minutes):
             'big_fast_per_min': round(fast / minutes, 3) if minutes > 0 else None}
 
 
-def window_scores(rt, ct, pairs, span, width):
+def window_scores(rt, ct, pairs, span, width, grids=()):
     """F1@100 in each `width`-s window over the ref span: a matched pair counts in its ref onset's window, an unmatched
-    candidate onset in its own (one outside the span in none), as n_cand_eff counts them."""
+    candidate onset in its own (one outside the span in none), as n_cand_eff counts them. grids: the metronome's times,
+    whose best F1 in the window stands beside."""
     n = max(1, int(np.ceil((span[1] - span[0]) / width - 1e-9)))
     k_of = lambda t: min(n - 1, int((t - span[0]) // width))
     nr, nc, nm = np.zeros(n, int), np.zeros(n, int), np.zeros(n, int)
@@ -487,10 +506,14 @@ def window_scores(rt, ct, pairs, span, width):
         f = 2 * nm[k] / (nr[k] + nc[k]) if nr[k] + nc[k] else None
         rows.append({'start_s': round(span[0] + k * width, 3), 'f1': None if f is None else round(f, 4),
                      'matched': int(nm[k]), 'n_ref': int(nr[k]), 'n_cand': int(nc[k])})
+    if grids:
+        others = [window_scores(rt, g, match(rt, g, 0.100), span, width)['windows'] for g in grids]
+        for row, *same in zip(rows, *others):
+            row['metronome'] = max((o['f1'] for o in same if o['f1'] is not None), default=None)
     scored = [r for r in rows if r['f1'] is not None]
     low = min(scored, key=lambda r: r['f1']) if scored else None
     return {'window_s': width, 'windows': rows,
-            'lowest': None if low is None else {'start_s': low['start_s'], 'f1': low['f1']}}
+            'lowest': None if low is None else {k: low[k] for k in ('start_s', 'f1', 'metronome') if k in low}}
 
 
 def phrase_rates(notes, phr):
@@ -506,7 +529,7 @@ def phrase_rates(notes, phr):
     return round(sp, 3), round(solo / (b - a), 4)
 
 
-def feel_metrics(m, ro, co, co_in, pairs, counted, instrument, span, windows, phrases):
+def feel_metrics(m, ro, co, co_in, pairs, counted, instrument, span, windows, phrases, grids):
     minutes = (span[1] - span[0]) / 60.0
     rp, rat = density_peak([o['t'] for o in ro])
     cp, cat = density_peak([o['t'] for o in co_in])
@@ -526,11 +549,11 @@ def feel_metrics(m, ro, co, co_in, pairs, counted, instrument, span, windows, ph
     if windows:
         rt = np.array([o['t'] for o in ro])
         ct = np.array([o['t'] for o in co])
-        m['windows_100ms'] = window_scores(rt, ct, counted, span, windows)
+        m['windows_100ms'] = window_scores(rt, ct, counted, span, windows, grids.values())
 
 
-def beat_times(sc, t0, t1, shift_ms):
-    """Every quarter-note tick's time (s, input.wav timeline) within [t0, t1]."""
+def beat_times(sc, t0, t1, shift_ms, per_beat=1):
+    """The time (s, input.wav timeline) of every quarter note, or of `per_beat` lines in each, within [t0, t1]."""
     res = sc.get('resolution')
     tempos = sc.get('tempos') or []
     if not res or not tempos:
@@ -540,7 +563,7 @@ def beat_times(sc, t0, t1, shift_ms):
     k = 0
     ti = 0
     while True:
-        tick = k * res
+        tick = k * res / per_beat
         while ti + 1 < len(tempos) and tempos[ti + 1]['tick'] <= tick:
             ti += 1
         tp = tempos[ti]
@@ -732,7 +755,8 @@ def main(argv=None):
             n_out = len(onsets(ctr[k], cand_shift, ins)) - len(co)
             ph = {'ref': (rtr[k], rph.get(k) or {'starPower': [], 'solos': []}),
                   'cand': (ctr[k], cph.get(k) or {'starPower': [], 'solos': []})}
-            tm = track_metrics(ro, co, ins, span, ref_pro, cand_pro, windows=a.windows, phrases=ph)
+            tm = track_metrics(ro, co, ins, span, ref_pro, cand_pro, windows=a.windows, phrases=ph,
+                               tempo=(rsc, ref_shift))
             tm['cand_onsets_outside_ref_span_dropped'] = n_out
             tracks['%s/%s' % k] = tm
     missing = sorted('%s/%s' % k for k in rtr if k not in ctr)
@@ -766,8 +790,9 @@ def main(argv=None):
             continue
         shown.add(key.split('/')[0])
         late = t['timing']['offset_ms']
-        parts.append('%s F1@50 %.3f @100 %.3f dens x%s, notes %s' % (
-            key, t['onset_50ms']['f1'], t['onset_100ms']['f1'], t['density_onsets_per_s']['ratio_cand_ref'],
+        parts.append('%s F1@50 %.3f (metronome %.3f) @100 %.3f (%.3f) dens x%s, notes %s' % (
+            key, t['onset_50ms']['f1'], t['metronome']['onset_50ms']['f1'], t['onset_100ms']['f1'],
+            t['metronome']['onset_100ms']['f1'], t['density_onsets_per_s']['ratio_cand_ref'],
             'off by no one constant' if late is None else '%+.1f ms' % late))
     if tempo.get('beat_f1_70ms'):
         parts.append('beatF1 %.3f err %.1f ms' % (tempo['beat_f1_70ms']['f1'], tempo['beat_median_abs_err_ms']))
@@ -783,7 +808,9 @@ def main(argv=None):
         for key in sorted(tracks, key=lambda s: (INSTRUMENTS.index(s.split('/')[0]), DIFFS.index(s.split('/')[1]))):
             lw = tracks[key]['windows_100ms']['lowest']
             if key.split('/')[1] == 'expert' and lw:
-                low.append('%s %.3f at %d:%04.1f' % (key, lw['f1'], lw['start_s'] // 60, lw['start_s'] % 60))
+                low.append('%s %.3f at %d:%04.1f (metronome %s)' % (
+                    key, lw['f1'], lw['start_s'] // 60, lw['start_s'] % 60,
+                    '-' if lw['metronome'] is None else '%.3f' % lw['metronome']))
         out['summary_windows'] = 'lowest %g-s window F1@100: %s' % (a.windows, ', '.join(low) or 'none')
     os.makedirs(os.path.dirname(os.path.abspath(a.out)) or '.', exist_ok=True)
     with open(a.out, 'w') as f:

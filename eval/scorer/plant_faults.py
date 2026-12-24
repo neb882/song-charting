@@ -67,6 +67,12 @@ FAULTS = [
     Fault("pairs may cross", SCORE,
           "if (k == 0 or pairs[k - 1][1] < j) and (k == len(pairs) or (pairs[k][0] > i and pairs[k][1] > j)):",
           "if all(i != a and j != b for a, b in pairs):", (*SCORER_TESTS, "tests/test_feel.py")),
+    # the metronome beside each F1
+    Fault("the metronome plays 8ths alone", SCORE, "GRIDS = {'8ths': 2, '16ths': 4}", "GRIDS = {'8ths': 2}"),
+    Fault("the metronome plays 16ths alone", SCORE, "GRIDS = {'8ths': 2, '16ths': 4}", "GRIDS = {'16ths': 4}"),
+    Fault("the worse grid is the metronome's", SCORE, "m['metronome'] = {'onset_%dms' % int(tol * 1000): max(",
+          "m['metronome'] = {'onset_%dms' % int(tol * 1000): min("),
+    Fault("a window's metronome is the worst", SCORE, "row['metronome'] = max(", "row['metronome'] = min("),
     # disco flips
     Fault("a disco flip left as written", SCAN, "if (!n.flags.includes('disco') || !swap[n.type]) return n;", "return n;"),
     Fault("a noflip section flipped too", SCAN, "!n.flags.includes('disco')", "!n.flags.some(f => /^disco/.test(f))"),

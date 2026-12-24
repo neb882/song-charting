@@ -223,6 +223,21 @@ def test_the_constant_is_found_among_missing_wrong_and_loose_notes(ms):
     assert sum(true[j] == i for i, j in pairs) >= 0.99 * len(kept) and SC.constant_offset([], []) is None
 
 
+def test_the_metronome_stands_beside_every_f1(score):
+    """The guitar's onsets are 21, from 2.00 s to 7.55 s. 8ths: 23 lines (2.16 to 7.44 s), 6 of them within 50 ms of an
+    onset of their own and 10 within 100 ms. 16ths: 47 lines (2.04 to 7.56 s), 16 and 18 (all but 4.50 s and 4 of the
+    run's 12; all but 3 of the run's), the better of the two. The drums' 18, to 8.00 s: 16ths, 17 of 51 lines within
+    50 ms; 8ths, 17 of 25 within 100 ms. The candidate has no say in it."""
+    d = score(chart_text(guitar={t + 60: (0,) for t in GUITAR}), "--windows", "3")
+    beside = {part: {k: (*count(v), v["grid"], v["f1"]) for k, v in d["tracks"][f"{part}/expert"]["metronome"].items()}
+              for part in ("guitar", "drums")}
+    assert beside == {"guitar": {"onset_50ms": (16, 21, 47, "16ths", 0.4706), "onset_100ms": (18, 21, 47, "16ths", 0.5294)},
+                      "drums": {"onset_50ms": (17, 18, 51, "16ths", 0.4928), "onset_100ms": (17, 18, 25, "8ths", 0.7907)}}
+    assert "guitar/expert F1@50 0.524 (metronome 0.471) @100 1.000 (0.529)" in d["summary"]
+    # the first of the windows (all are 1.0), 2.0 to 5.0 s: 6 onsets, 4 of them on 12 lines (8ths); 16ths give 12 of 30
+    assert d["summary_windows"].startswith("lowest 3-s window F1@100: guitar/expert 1.000 at 0:02.0 (metronome 0.444)")
+
+
 def test_a_disco_flip_is_read_as_heard_and_what_was_written_is_kept(score, tmp_path):
     """In the section a red is the hi-hat, and a yellow, tom or cymbal, the snare. After it, and in a section marked
     noflip, the notes stand as written."""

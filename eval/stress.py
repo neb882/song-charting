@@ -187,7 +187,10 @@ def feel(t: dict) -> dict:
     nn = t.get("n_notes") or {}
     win = (t.get("windows_100ms") or {}).get("lowest")
     jumps = t.get("jumps") or {}
+    metronome = t.get("metronome") or {}
     out = {"f1_50": t["onset_50ms"]["f1"], "f1_100": t["onset_100ms"]["f1"],
+           "metronome_50": (metronome.get("onset_50ms") or {}).get("f1"),
+           "metronome_100": (metronome.get("onset_100ms") or {}).get("f1"),
            "onsets": [t["onset_50ms"]["n_cand"], t["onset_50ms"]["n_ref"]],
            "notes_ratio": round(nn["cand"] / nn["ref"], 4) if nn.get("ref") else None,
            "lowest_window": win,
@@ -308,15 +311,18 @@ def _mmss(t) -> str:
     return "—" if t is None else f"{int(t // 60)}:{t % 60:04.1f}"
 
 
-FEEL_HEAD = ("| song | part | chart | F1@50 | F1@100 | notes | lowest 30 s [F1@100 at] | err ms [1] | chords o/t [2] | "
+FEEL_HEAD = ("| song | part | chart | F1@50 (metronome) | F1@100 (metronome) | notes | "
+             "lowest 30 s [F1@100 (metronome) at] | err ms [1] | chords o/t [2] | "
              "1-s peak o/t [2] | contour [3] | jump EMD [3] | big fast/min o/t [3] | HOPO o/t [5] | tap o/t [5] | "
              "sustain o/t [5] | state [5] | SP/min o/t [7] | solo o/t [7] |")
 
 
 def feel_row(sid: str, part: str, who: str, f: dict) -> str:
     low = f.get("lowest_window") or {}
-    cells = [sid, part, who, _f(f["f1_50"]), _f(f["f1_100"]), _f(f.get("notes_ratio"), 2),
-             f"{_f(low.get('f1'))} at {_mmss(low.get('start_s'))}" if low else "—", _f(f.get("timing_err_ms"), 1),
+    over = lambda x, floor: _f(x) + ("" if floor is None else f" ({_f(floor)})")
+    cells = [sid, part, who, over(f["f1_50"], f.get("metronome_50")), over(f["f1_100"], f.get("metronome_100")),
+             _f(f.get("notes_ratio"), 2),
+             f"{over(low.get('f1'), low.get('metronome'))} at {_mmss(low.get('start_s'))}" if low else "—", _f(f.get("timing_err_ms"), 1),
              _f(f.get("chord_share"), 2), _f(f.get("density_peak_1s")), _f(f.get("contour"), 2),
              _f(f.get("jump_emd"), 2), _f(f.get("big_fast_per_min"), 1), _f(f.get("hopo_share"), 2),
              _f(f.get("tap_share"), 2), _f(f.get("sustain_share"), 2), _f(f.get("state_agreement"), 2),
@@ -328,8 +334,9 @@ def render(scores: dict) -> str:
     """The feel report: a markdown table of every part and chart, then the beat lines and the shape."""
     lines = [f"# Stress set: the feel report ({(scores.get('code') or {}).get('commit') or '?'})", "",
              "Ours against each human chart (`ours vs`), and each other human chart against the primary "
-             "(`humans`: the ceiling). o/t: ours/theirs (for `humans`, that chart/the primary). Expert. Brackets: "
-             "docs/reports/feel.md's measure.", "", FEEL_HEAD, "|" + "---|" * (FEEL_HEAD.count("|") - 1)]
+             "(`humans`: the ceiling). Metronome: the same F1 for a note on every 8th or 16th of the human's tempo map, "
+             "the best case for a chart that hears nothing. o/t: ours/theirs (for `humans`, that chart/the primary). "
+             "Expert. Brackets: docs/reports/feel.md's measure.", "", FEEL_HEAD, "|" + "---|" * (FEEL_HEAD.count("|") - 1)]
     for sid, s in scores["songs"].items():
         for part in PARTS:
             for lab, c in s.get("ours", {}).items():
