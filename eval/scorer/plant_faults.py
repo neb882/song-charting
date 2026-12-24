@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Do the measuring tools' tests catch a wrong measure? One fault at a time is planted in a copy of the checkout, and the
+tests of that file are run there: they must fail.
+
+    python eval/scorer/plant_faults.py [NAME ...]      # default: every fault; a NAME is any part of a fault's name
+    python eval/scorer/plant_faults.py --list
+
+Run it after a change to a measuring tool or to its tests, and give the change's own faults a line in FAULTS. The copy
+holds the tracked files as they are now, uncommitted changes included; the checkout itself is never touched.
+SONGCHARTER_SCAN_CHART names the scan.cjs whose folder has scan-chart, when this checkout's tools/scan-chart has none.
+All of them take minutes: through tools/heavy.sh on a shared machine. Exit 0: every fault was caught; 1: one was not;
+2: the tests do not pass (or do not run) without a fault, so they prove nothing."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import NamedTuple
+
+ROOT = Path(__file__).resolve().parents[2]
+SCORE = "eval/scorer/score.py"
+SCORER_TESTS = ("tests/test_scorer.py",)
+
+
+class Fault(NamedTuple):
+    name: str
+    file: str
+    old: str                 # exactly once in the file
+    new: str
+    tests: tuple[str, ...] = SCORER_TESTS
+
+
+FAULTS = [
+    # the audit's of 2026-12-23: all but the first passed every test there was
+    Fault("extra notes cost no precision", SCORE,
+          "return len(mj) + sum(1 for j, t in enumerate(ct) if j not in mj and span[0] <= t <= span[1])",
+          "return len(mj)"),
+    Fault("the audio's lag added, not taken off", SCORE, "cand_shift = cdel - lag_ms", "cand_shift = cdel + lag_ms"),
+    Fault("song.ini's delay ignored", SCORE, "    d = sc.get('delay') or 0\n", "    d = 0\n"),
+    Fault("F1@50 matched at 100 ms", SCORE, "        pairs = match(rt, ct, tol)\n",
+          "        pairs = match(rt, ct, 0.100)\n"),
+    Fault("exact lanes always agree", SCORE,
+          "exact = [frozenset(ro[i]['lanes']) == frozenset(co[j]['lanes']) for i, j in pairs]",
+          "exact = [True for i, j in pairs]"),
+    Fault("lane direction always agrees", SCORE, "agree += sr_ == sc_", "agree += True"),
+    Fault("green and red lanes swapped", SCORE, "'green': 0, 'red': 1,", "'green': 1, 'red': 0,"),
+    Fault("kick and snare swapped", SCORE, "DRUM_LANE = {'kick': 0, 'redDrum': 1,",
+          "DRUM_LANE = {'kick': 1, 'redDrum': 0,"),
+    Fault("cymbals always agree", SCORE, "ag = sum(rc[i] == cc[j] for i, j in pp)", "ag = len(pp)"),
+    Fault("pads matched at 200 ms", SCORE, "pp = match(rp, cp, 0.050)", "pp = match(rp, cp, 0.200)"),
+    Fault("beats matched at 200 ms", SCORE, "BEAT_TOL = 0.070", "BEAT_TOL = 0.200"),
+]
+
+
+def copy(to: Path) -> None:
+    """The tracked files, as they are in the checkout."""
+    names = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout
+    for name in names.decode().split("\0"):
+        if name and (ROOT / name).is_file():
+            (to / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, to / name)
+
+
+def run_tests(tree: Path, tests: tuple[str, ...]) -> tuple[int, str]:
+    """pytest's exit status in the copy and its last line."""
+    scan = os.environ.get("SONGCHARTER_SCAN_CHART") or ROOT / "tools" / "scan-chart" / "scan.cjs"
+    env = {**os.environ, "PYTHONPATH": str(tree), "PYTHONDONTWRITEBYTECODE": "1", "SONGCHARTER_SCAN_CHART": str(scan)}
+    p = subprocess.run([sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider",
+                        f"--basetemp={tree.parent / 'pytest'}", "-k", "not can_still_be_planted", *tests],
+                       cwd=tree, env=env, capture_output=True, text=True)
+    return p.returncode, (p.stdout.strip().splitlines() or [p.stderr.strip()[-300:]])[-1]
+
+
+def main(argv: list[str]) -> int:
+    if argv == ["--list"]:
+        print("\n".join(f"{f.name}  [{f.file}]" for f in FAULTS))
+        return 0
+    faults = [f for f in FAULTS if not argv or any(a.lower() in f.name.lower() for a in argv)]
+    if not faults:
+        print(f"plant_faults: no fault is named like {' '.join(argv)}: see --list", file=sys.stderr)
+        return 2
+    missed = []
+    with tempfile.TemporaryDirectory(prefix="plant-faults-") as tmp:
+        tree = Path(tmp) / "tree"
+        copy(tree)
+        for tests in dict.fromkeys(f.tests for f in faults):
+            code, last = run_tests(tree, tests)
+            print(f"no fault: {' '.join(tests)}: {last}", flush=True)
+            if code or "skipped" in last:
+                print("plant_faults: the tests must all run and pass without a fault first", file=sys.stderr)
+                return 2
+        for f in faults:
+            file = tree / f.file
+            whole = file.read_text(encoding="utf-8")
+            if whole.count(f.old) != 1:
+                print(f"plant_faults: {f.name}: its text is in {f.file} {whole.count(f.old)} times, not once",
+                      file=sys.stderr)
+                return 2
+            file.write_text(whole.replace(f.old, f.new), encoding="utf-8")
+            code, last = run_tests(tree, f.tests)
+            file.write_text(whole, encoding="utf-8")
+            caught = code == 1                      # pytest: 1 is a failed test; anything else is no proof
+            missed += [] if caught else [f.name]
+            print(f"{'caught    ' if caught else 'NOT CAUGHT'} {f.name}: {last}", flush=True)
+    print(f"plant_faults: {len(faults) - len(missed)} of {len(faults)} caught"
+          + (f"; NOT caught: {'; '.join(missed)}" if missed else ""))
+    return 1 if missed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
