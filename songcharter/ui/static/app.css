@@ -6,6 +6,7 @@
   --paper: #ffffff;
   --page: #f3f5f8;
   --accent: #2459d6;
+  --on-accent: #ffffff;   /* the words on a filled button (tests/test_ui_browser.py: every pair at least 4.5 to 1) */
   --ok: #1f7a43;
   --warn: #8a5a00;
   --warn-bg: #fff4d6;
@@ -20,6 +21,7 @@
     --paper: #1f2228;
     --page: #16181c;
     --accent: #7aa2ff;
+    --on-accent: #10131a;
     --ok: #5cc98a;
     --warn: #f0c060;
     --warn-bg: #3a3014;
@@ -54,8 +56,6 @@ section {
   padding: 2rem 1rem;
   text-align: center;
 }
-.drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.drop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }   /* Enter or Space: the file chooser */
 .drop p { margin: 0.25rem 0; }
 .button, button {
   display: inline-block;
@@ -64,10 +64,25 @@ section {
   border-radius: 6px;
   border: 1px solid var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   cursor: pointer;
   margin-top: 0.5rem;
 }
+/* a file chooser's input: there for the keyboard and a screen reader, its button drawn by its label */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+label.button { position: relative; }
+label.button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+h2:focus { outline: none; }   /* a heading has the focus only so that the page is read on from it */
 button.plain { background: transparent; color: var(--accent); }
 button.danger { background: transparent; border-color: var(--bad); color: var(--bad); }
 button:disabled { opacity: 0.5; cursor: default; }
@@ -144,7 +159,7 @@ textarea {
 }
 code { font-size: 0.9em; }
 a { color: var(--accent); }
-a.button { color: #fff; text-decoration: none; }
+a.button { color: var(--on-accent); text-decoration: none; }
 .overview { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
 .pages { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0.6rem 0; }
 .pages a { display: flex; flex-direction: column; align-items: center; text-decoration: none; }
@@ -270,3 +285,36 @@ button.rate { min-width: 2.2rem; }
 .chart-again textarea { margin: 0.3rem 0; }
 #again-drop .actions { margin-top: 0.25rem; }
 .queue-list .spots li { border-bottom: 0; padding: 0; }   /* a chart's spots inside Your charts' row */
+
+/* the page keeps what he is looking at: the lines at the foot of the window, the banner at its top, the drop overlay */
+#notice {
+  position: sticky;
+  bottom: 0.75rem;
+  z-index: 2;
+  background: var(--paper);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.25);
+  padding: 0.6rem 1rem;
+  margin: 1rem 0;
+}
+#notice p { margin: 0.2rem 0; overflow-wrap: anywhere; }
+#note-text { white-space: pre-wrap; }
+#ready-text { font-weight: 600; }
+#lost { position: sticky; top: 0.5rem; z-index: 2; border: 1px solid var(--warn); }
+#drop-over {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  pointer-events: none;   /* the drag goes to what is under it, so it never flickers */
+  background: color-mix(in srgb, var(--page) 85%, transparent);
+  border: 4px dashed var(--accent);
+}
+#drop-over p { font-size: 1.4rem; font-weight: 600; }
+.done-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 1rem; }
+.done-head h2 { margin: 0; }
+.done-head button { margin-top: 0; }
+#left-out { margin: 0.25rem 0 0.75rem; padding-left: 1.2rem; }
+#queue-earlier { border: 0; padding: 0; margin: 0.5rem 0 0; }

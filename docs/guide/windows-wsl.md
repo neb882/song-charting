@@ -96,16 +96,19 @@ page.
   cannot. So for the evening, set its sleep to Never in Windows' power settings.
 - **You can close the page while a song charts:** keep the songcharter window open (closing it stops the
   chart). To come back, start songcharter again from the Start menu: the page shows the chart where it is.
-- Drop the song file on the page (or use "Choose a file"), then press "Chart it". The options you rarely need (the
-  number of takes, the device, the preview) are under "More options".
-- **Several songs for an evening:** drop several song files at once (or choose several), pick Best or Quick once for
-  all of them, and press "Chart them": songcharter charts them one after the other, by itself, while you are away. The
-  list under the chart shows each song: "Install" and "Look" (its own Done screen) once it is done, "Remove" while it
-  waits; more songs can be added while one charts ("Add songs"). Keep your PC awake while these chart: in Windows
-  Settings, set Sleep to Never for now (the page says so under the list); a PC that sleeps stops charting until it
-  wakes. Leaving the page in front helps too. Cancel stops only the song charting; "Pause after this song" stops the list after
-  it. If the songcharter window closes, the list waits: start songcharter again and press "Carry on". Lyrics and
-  pictures are for one song at a time.
+- Drop the song file anywhere on the page (or use "Choose files"), then press "Chart it". It has to be the file
+  itself, from a folder on your PC: a link dragged from a website is not a song, and the page says so. The options you
+  rarely need (the number of takes, the device, the preview) are under "More options".
+- **Several songs for an evening:** drop several song files at once, or a folder of them (or choose several); up to 20
+  songs can wait, and folders inside the folder are not looked in. Then pick Best or Quick once for all of them, and
+  press "Chart them": songcharter charts them one after the other, by itself, while you are away. The list under the
+  chart shows each song: "Install" and "Look" (its own Done screen) once it is done, "Remove" while it waits; more
+  songs can be dropped on the page while one charts. If you are looking at a finished song when the next one is done,
+  the page stays where you are, and a line at the bottom says "... is ready: Look". Keep your PC awake while these
+  chart: in Windows Settings, set Sleep to Never for now (the page says so under the list); a PC that sleeps stops
+  charting until it wakes. Leaving the page in front helps too. Cancel stops only the song charting; "Pause after this
+  song" stops the list after it. If the songcharter window closes, the list waits: start songcharter again and press
+  "Carry on". Lyrics and pictures are for one song at a time.
 - **Your charts:** every song you have charted stays listed under "Your charts" on the first screen (folded once the
   list is long: click it to open it; the Done screen has a "Your charts" button too), newest first, with whether it
   passed its check. "Install" puts it into Clone Hero again (into a new Songs folder, say, or after you deleted it
@@ -142,11 +145,11 @@ page.
   that line up with your song file, in a folder beside the song's; the options say how much disk they take (about
   190 MB for a 4-minute song). When the song is done, "Download the stems" saves them as one zip to your Downloads
   folder. Piano and "other" come out the least clean.
-- When it is done, the page shows "Ready" at the top with the song's name, "Open folder" (the song's folder in
-  Windows' File Explorer) and "Install into Clone Hero" right under it. Press Install (the preview and Listen,
-  further down, are there for a look first if you want one). The first time, it may ask where your Clone Hero Songs
-  folder is: the box then holds a guess, where Clone Hero usually keeps it; change it to your Songs folder if yours
-  is elsewhere.
+- When it is done, the page shows "Ready" at the top with the song's name, a line for anything left out of the chart
+  (a level or a part with too few notes), "Open folder" (the song's folder in Windows' File Explorer) and "Install
+  into Clone Hero" right under it. Press Install (the preview and Listen, further down, are there for a look first if
+  you want one). The first time, it may ask where your Clone Hero Songs folder is: the box then holds a guess, where
+  Clone Hero usually keeps it; change it to your Songs folder if yours is elsewhere.
 - **The preview's pictures** open larger on the page when you click them (Escape, or Close, puts them away; the
   arrow keys go to the page before or after). Under "Worth a look", each time is a link to the page that shows it,
   and "Listen here" plays the chart from just before it.

@@ -1,0 +1,1092 @@
+"""The page in a real browser (headless Chrome, tests/chrome.py) against the real server: it keeps what he is looking
+at while songs end and start, takes a drop on any screen, and brings the right screen to the top. The charts are a
+stand-in program's (CHART: the real event stream and folder shapes, no engine), which ends a song when the test says
+so; everything else is the server's own, the Listen renders too. Made-up names only."""
+import json
+import math
+import os
+import re
+import struct
+import subprocess
+import sys
+import threading
+import time
+import wave
+import zlib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import chrome
+import songcharter
+from songcharter import wsl
+from songcharter.audio import ffmpeg_exe
+from songcharter.ui import jobs as J
+from songcharter.ui import server as S
+
+DOCTOR = {"device": {"chosen": "cuda", "reason": None}, "gpu": {"name": "Made-Up GPU", "vram_mb": 12288},
+          "guitar_device": "cuda", "guitar_reason": None, "notes": [], "ok": True,
+          "cpu": {"logical": 4, "threads_default": 3}, "problems": [], "components": {}}
+# argv: the control folder, the song file, the chart's folder, the work folder. <control>/<title>.end holds how that
+# song ends ("ok", "fail", "stop"): the chart waits for the file, but for "ok" when <control>/run is there
+CHART = r'''
+import json, shutil, sys, time
+from pathlib import Path
+control, song, out, work = map(Path, sys.argv[1:5])
+artist, _, title = out.name.partition(" - ")
+
+def ev(**e):
+    sys.stderr.write("@@songcharter " + json.dumps(e) + "\n")
+    sys.stderr.flush()
+
+ev(event="plan", stages=["decode", "guitar", "assemble", "preview"])
+for k, stage in enumerate(("decode", "guitar"), 1):
+    ev(event="stage_start", stage=stage, index=k, count=4, detail=song.name)
+    if stage == "guitar":
+        ev(event="take", index=1, count=1, seed=1, pids=[])
+        end = control / (title + ".end")
+        while not end.exists() and not (control / "run").exists():
+            time.sleep(0.02)
+        how = end.read_text() if end.exists() else "ok"
+    ev(event="stage_end", stage=stage, seconds=1.0, cached=False, detail="done")
+if how == "stop":
+    ev(event="error", exit=2, message="The guitar's GPU run failed. Close programs that use the GPU and chart it again.")
+    sys.exit(2)
+ok = how == "ok"
+if not ok:
+    out = out.with_name(out.name + ".failed")
+shutil.copytree(control / "Song", out, dirs_exist_ok=True)
+(out / "song.ini").write_text(f"[song]\nname = {title}?\nartist = {artist}\ncharter = songcharter\n", encoding="utf-8")
+few = ["drums: no Medium level, none of the part's notes fit it", "drums: no Easy level, none of the part's notes fit it"]
+(out / "report.json").write_text(json.dumps({"gate": {"ok": ok}, "audio_files": ["song.ogg"], "warnings": few,
+    "tracks": {"guitar": {"expert": {"onsets": 40}}}, "config": {"parts": [{"instrument": "guitar"}]}}))
+(work / "preview").mkdir(parents=True, exist_ok=True)
+for name in ("overview.png", "page_01.png"):
+    shutil.copy(control / "picture.png", work / "preview" / name)
+(work / "pipeline.json").write_text(json.dumps({"assemble": {"folder": str(out), "ok": ok}, "warnings": [],
+    "preview": {"ok": True, "flags": ["guitar: gap 0:08.0-0:12.0 (2 measures)"], "remarks": []}}))
+ev(event="result", ok=ok, exit=0 if ok else 1, folder=str(out), title=title + "?", artist=artist, work=str(work),
+   preview=str(work / "preview"), stems=None, earlier=None,
+   summary=f"{out.name}: gate {'OK' if ok else 'FAILED'}\nwarning: " + "\nwarning: ".join(few))
+sys.exit(0 if ok else 1)
+'''
+
+
+def png(path: Path, w: int = 640, h: int = 240) -> None:
+    rows = b"".join(b"\0" + b"".join(bytes((40 + x * 60 // w, 90 + (x // 16 % 5) * 25, 214)) for x in range(w))
+                    for _ in range(h))
+
+    def part(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                     + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+
+
+def wav(path: Path, seconds: float, hz: float) -> Path:
+    n = int(seconds * 8000)
+    with wave.open(str(path), "wb") as f:
+        f.setparams((1, 2, 8000, n, "NONE", None))
+        f.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * hz * k / 8000))) for k in range(n)))
+    return path
+
+
+@pytest.fixture(scope="module")
+def made(tmp_path_factory):
+    """What every test's songs and charts are copied from: the song files, an album's folder, one chart's folder."""
+    root = tmp_path_factory.mktemp("made")
+    control = root / "control"
+    (control / "Song").mkdir(parents=True)
+    sound = wav(root / "sound.wav", 24, 220)
+    subprocess.run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(sound), "-ar", "44100", "-ac",
+                    "2", "-c:a", "libvorbis", str(control / "Song" / "song.ogg")], check=True)
+    notes = "".join(f"  {k * 480} = N {k % 5} 0\r\n" for k in range(2, 42))
+    (control / "Song" / "notes.chart").write_text(
+        "[Song]\r\n{\r\n  Resolution = 480\r\n  Offset = 0\r\n}\r\n[SyncTrack]\r\n{\r\n  0 = TS 4\r\n  0 = B 120000\r\n}"
+        "\r\n[Events]\r\n{\r\n}\r\n[ExpertSingle]\r\n{\r\n" + notes + "}\r\n", encoding="utf-8", newline="")
+    png(control / "picture.png")
+    songs = {}
+    for k, name in enumerate(("Glass Harbour", "Moth Parade", "Tin Lanterns", "Slow Comet", "Paper Tides")):
+        songs[name] = wav(root / f"The Placeholders - {name}.wav", 0.5, 200 + 40 * k)
+    album = root / "Made-Up Album"
+    (album / "Disc 2").mkdir(parents=True)
+    for k, name in enumerate(("10 - Low Orbit.wav", "2 - High Tide.wav", "Disc 2/1 - Hidden.wav"), 7):
+        wav(album / name, 0.5, 200 + 40 * k)
+    (album / "cover.jpg").write_bytes(b"not a song")
+    empty = root / "Box Set"
+    (empty / "Disc 1").mkdir(parents=True)
+    wav(empty / "Disc 1" / "1 - Inside.wav", 0.5, 700)
+    (root / "notes.txt").write_text("not a song", encoding="utf-8")
+    return SimpleNamespace(control=control, songs=songs, album=album, box_set=empty, text=root / "notes.txt",
+                           cover=album / "cover.jpg")
+
+
+@pytest.fixture(scope="module")
+def browser(tmp_path_factory):
+    exe = chrome.find()
+    if exe is None:
+        if os.environ.get("CI"):   # the runner has one: these checks never go missing there unseen
+            pytest.fail("no Chrome on the CI runner")
+        pytest.skip("no Chrome on this machine")
+    b = chrome.Chrome(exe, tmp_path_factory.mktemp("chrome"))
+    yield b
+    b.close()
+
+
+class Page:
+    """The page on a server of its own, with the browser on it."""
+
+    def __init__(self, tmp_path: Path, made, browser):
+        self.home, self.control, self.made, self.b = tmp_path / "home", tmp_path / "control", made, browser
+        self.home.mkdir()
+        (self.home / "doctor.json").write_text(json.dumps(DOCTOR), encoding="utf-8")
+        self.control.mkdir()
+        for p in made.control.iterdir():
+            (self.control / p.name).symlink_to(p)
+        script = tmp_path / "chart.py"
+        script.write_text(CHART, encoding="utf-8")
+        self.cache, self.port, self.app, self.servers = tmp_path / "cache", 0, None, []
+        root = Path(songcharter.__file__).resolve().parents[1]
+
+        def command(song, out, options, threads):
+            work = self.cache / "work" / f"song-{Path(out).parent.name}"
+            work.mkdir(parents=True, exist_ok=True)
+            J.cache.mark(work, Path(song), Path(out).parent.name, None)
+            return [sys.executable, str(script), str(self.control), str(song), str(out), str(work)]
+
+        self.jobs = lambda: J.Jobs(self.home, command=command, env={**os.environ, "PYTHONPATH": str(root)})
+        self.serve()
+
+    def serve(self):
+        """The server, on the port it had before when it starts again."""
+        self.app = S.App(self.home, jobs=self.jobs(), log=S.Log(None, console=lambda t: None), report=lambda: DOCTOR,
+                         cache_root=self.cache)
+        self.servers = S.bind(self.app, [self.port])
+        self.port = self.servers[0].server_address[1]
+
+    def stop(self):
+        self.app.queue.shutdown()   # the queue's, or the next waiting song starts and nobody ends it
+        for s in self.servers:
+            s.shutdown()
+            s.server_close()
+        self.servers = []
+
+    def open(self, width=1280, height=860, dark=False):
+        self.b.errors.clear()
+        self.b.size(width, height, dark)
+        self.b.goto(f"http://127.0.0.1:{self.port}/")
+        self.b.wait("state.status !== null")
+        return self.b
+
+    def song(self, name):
+        return self.made.songs[name]
+
+    def end(self, name, how="ok"):
+        part = self.control / f"{name}.part"   # put there whole: the chart reads it as soon as it is there
+        part.write_text(how)
+        os.replace(part, self.control / f"{name}.end")
+
+    def entry(self, name):
+        return next(e for e in self.app.queue.snapshot()["entries"] if name in e["name"])
+
+    def ended(self, name, state="ready", timeout=20):
+        deadline = time.monotonic() + timeout
+        while self.entry(name)["state"] != state:
+            assert time.monotonic() < deadline, self.app.queue.snapshot()
+            time.sleep(0.05)
+
+    def chart(self, *names, wait=True):
+        """Songs dropped and sent with Chart it, as he does it."""
+        self.b.drag([self.song(n) for n in names])
+        self.b.wait("!document.getElementById('options-screen').hidden && state.up === null")
+        self.b.click("#chart-top")
+        self.charting()
+
+    def charting(self):
+        """Until his own press has gone to the progress screen: `state.running` may come first, from the list's read,
+        and be over already for a chart that ends at once."""
+        self.b.wait("!document.getElementById('progress-screen').hidden && "
+                    "document.activeElement.id === 'progress-title'")
+
+    def hold(self, method, path):
+        """The page's requests with this method, whose path ends so, get their answers only at `let_go`."""
+        self.b.js("""window.held ? 0 : void (() => { const real = window.fetch; window.held = [];
+          window.fetch = async (path, init) => { const r = await real(path, init), h = window.holding;
+            if (h && init.method === h[0] && String(path).endsWith(h[1])) await new Promise((ok) => held.push(ok));
+            return r; }; })()""")
+        self.b.js(f"window.holding = {json.dumps([method, path])}")
+
+    def let_go(self):
+        self.b.js("(async () => { window.holding = null; held.splice(0).forEach((ok) => ok()); "
+                  "await new Promise((ok) => setTimeout(ok, 300)); })()")
+
+    def cut(self, monkeypatch):
+        """Nothing answers the page while the chart runs on (as when the PC slept): the server's sockets closed and
+        the events' stream cut, the page's tries for it 50 ms apart, not 2 s."""
+        real, self.down = J.Job.wait_events, True
+
+        def wait_events(job, after, timeout):
+            r = real(job, after, 0.1 if self.down else timeout)
+            if self.down:
+                raise ConnectionResetError("cut")
+            return r
+
+        monkeypatch.setattr(J.Job, "wait_events", wait_events)
+        self.b.js("void (() => { const real = window.setTimeout; "
+                  "window.setTimeout = (f, ms, ...a) => real(f, ms === 2000 ? 50 : ms, ...a); })()")
+        for s in self.servers:
+            s.shutdown()
+            s.server_close()
+        cond = self.app.jobs.current.cond
+        with cond:
+            cond.notify_all()
+
+    def back(self, again=False):
+        """It answers again: the same songcharter, or one started since (`again`: the old one's window was closed)."""
+        if again:
+            self.app.queue.shutdown()
+        self.down = False
+        if again:
+            self.serve()
+        else:
+            self.servers = S.bind(self.app, [self.port])
+        self.b.js("void poll()")
+        self.b.wait("document.getElementById('lost').hidden && state.missed === 0 && !state.polling")
+
+    def look(self, name):
+        """Look on a finished song, in its row of Your songs."""
+        find = f"""[...document.querySelectorAll("#queue-box li")].filter((li) => li.checkVisibility() &&
+          li.innerText.includes({json.dumps(name)})).flatMap((li) => [...li.querySelectorAll("button")])
+          .find((b) => b.innerText === "Look")"""
+        self.b.wait(find)
+        self.b.js("document.querySelectorAll('#pressed').forEach((b) => b.removeAttribute('id'))")
+        self.b.js(f"void ({find}.id = 'pressed')")
+        self.b.js("document.getElementById('results').hidden = true")   # shown again once this Look's are in
+        self.b.click("#pressed")
+        self.b.wait(f"document.getElementById('done-text').innerText.includes({json.dumps(name)}) && "
+                    "!document.getElementById('results').hidden")
+
+
+@pytest.fixture
+def page(tmp_path, monkeypatch, made, browser):
+    monkeypatch.setattr(wsl, "is_wsl", lambda: False)
+    monkeypatch.setenv("SONGCHARTER_RELEASES_URL", "http://127.0.0.1:9/releases.json")   # no real API
+    p = Page(tmp_path, made, browser)
+    yield p
+    browser.goto("about:blank")
+    p.stop()
+    assert browser.errors == []
+
+
+PLAYING = "[...document.querySelectorAll('audio')].filter((a) => !a.paused && !a.ended).length"
+SCREENS = """["drop-screen", "options-screen", "progress-screen", "done-screen"].filter((id) =>
+  document.getElementById(id).getClientRects().length)"""
+AT = "(() => { const r = document.getElementById(%s).getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()"
+
+
+def on_top(b, heading: str) -> bool:
+    """The heading is in the window, near its top, with the focus."""
+    top, bottom, height = b.js(AT % json.dumps(heading))
+    return 0 <= top < 120 and bottom <= height and b.js("document.activeElement.id") == heading
+
+
+def test_a_look_stays_while_the_next_song_ends(page):
+    """Three songs; Look and Listen on the first, a spot half typed, while the second ends and the third starts and
+    ends: the screen, its place in the window, the one sound and the spot stay; one line says each song is ready; its
+    Look goes there and the sound stops; back on the first song, the spot is there."""
+    b = page.open()
+    page.chart("Glass Harbour", "Moth Parade", "Tin Lanterns")
+    page.end("Glass Harbour")
+    page.ended("Glass Harbour")
+    b.wait("state.job && state.job.upload.name.includes('Moth')")
+    page.look("Glass Harbour")
+    assert on_top(b, "done-title") and b.text("#done-text").startswith("Glass Harbour? by The Placeholders is charted")
+    b.click("#listen")
+    b.wait(f"{PLAYING} === 1")
+    b.click("#played summary")
+    b.wait("document.querySelector('#played .spot-at')")
+    b.click("#played .spot-at")
+    b.type("1:2")
+    b.click("#played .spot-reasons input")
+    b.click("#played .spot-note-input")
+    b.type("half typed")
+    b.click("#played .spot-at")
+    b.js("window.kept = document.querySelector('#played .spot-at')")
+
+    def same():
+        assert b.text("#done-text").startswith("Glass Harbour?") and b.js(PLAYING) == 1
+        assert b.js("[document.activeElement === kept, kept.isConnected, kept.value]") == [True, True, "1:2"]
+        assert "done-screen" in b.js(SCREENS)
+        return b.js("kept.getBoundingClientRect().top")
+
+    before = same()
+    page.end("Moth Parade")
+    page.ended("Moth Parade")
+    b.wait("state.job.upload.name.includes('Tin') && state.running")
+    assert b.text("#ready-line").startswith("Moth Parade? is ready: Look") and b.text("#said").startswith("Moth Parade?")
+    assert abs(same() - before) < 2
+    page.end("Tin Lanterns")
+    page.ended("Tin Lanterns")
+    b.wait("!state.running && document.getElementById('ready-text').innerText.includes('Tin Lanterns?')")
+    assert abs(same() - before) < 2 and b.text("#again") == b.text("#again-top") == "Add a song"
+    b.click("#ready-look")
+    b.wait("document.getElementById('done-text').innerText.includes('Tin Lanterns?')")
+    assert b.js(PLAYING) == 0 and not b.shown("#notice") and on_top(b, "done-title")
+    page.look("Glass Harbour")
+    b.wait("document.querySelector('#played .spot-at')")   # its box is open again, with what he typed
+    assert b.js("[...document.querySelectorAll('#played .spot-form input')].map((i) => i.type === 'text' ? i.value : i.checked)"
+                "")[:2] == ["1:2", True]
+    assert b.js("document.querySelector('#played .spot-note-input').value") == "half typed"
+
+
+def test_the_ways_out_of_the_done_screen_stop_the_sound(page, monkeypatch):
+    """Back to the chart, a Look at another song, a song dropped and Add a song each leave the Done screen: nothing
+    plays after it. A Listen still being made when he looks at another song never plays there, and the other song's
+    Listen button works."""
+    b = page.open()
+    page.chart("Glass Harbour", "Moth Parade", "Tin Lanterns")
+    page.end("Glass Harbour")
+    page.end("Moth Parade")
+    page.ended("Moth Parade")
+    b.wait("state.job && state.job.upload.name.includes('Tin')")
+
+    def listening(name):
+        page.look(name)
+        b.click("#listen")
+        b.wait(f"{PLAYING} === 1")
+
+    listening("Glass Harbour")
+    assert b.text("#again-top") == "Back to the chart"
+    b.click("#again-top")
+    b.wait("document.getElementById('done-screen').hidden")
+    assert b.js(PLAYING) == 0 and on_top(b, "progress-title")
+    listening("Glass Harbour")
+    page.look("Moth Parade")
+    assert b.js(PLAYING) == 0
+    # a slow Listen: its answer comes once another song is shown
+    asked, go, real = threading.Event(), threading.Event(), S.listen.cached
+
+    def slow(*a):
+        asked.set()
+        go.wait(20)
+        return real(*a)
+
+    monkeypatch.setattr(S.listen, "cached", slow)
+    b.click("#listen")
+    assert asked.wait(10)
+    page.look("Glass Harbour")
+    assert b.js("document.getElementById('listen').disabled") is False
+    asks = b.js("performance.getEntriesByType('resource').filter((r) => r.name.endsWith('/listen')).length")
+    go.set()
+    b.wait("performance.getEntriesByType('resource').filter((r) => r.name.endsWith('/listen')).length === "
+           f"{asks + 1}")
+    time.sleep(0.3)
+    assert b.js(PLAYING) == 0 and not b.shown("#listen-audio") and not b.shown("#listen-msg")
+    monkeypatch.setattr(S.listen, "cached", real)
+    b.click("#listen")
+    b.wait(f"{PLAYING} === 1")
+    b.drag([page.song("Slow Comet")])   # a drop on the Done screen goes to the options
+    b.wait("!document.getElementById('options-screen').hidden")
+    assert b.js(PLAYING) == 0 and on_top(b, "options-title")
+    # a song that ends under the form: no Look, which would drop the form, until he leaves it
+    page.end("Tin Lanterns")
+    b.wait("document.getElementById('ready-text').innerText.startsWith('Tin Lanterns?')")
+    assert b.text("#ready-text") == "Tin Lanterns? is ready. It is in your songs below." and not b.shown("#ready-look")
+    b.click("#other-song")
+    assert b.text("#ready-text") == "Tin Lanterns? is ready:" and on_top(b, "drop-title")
+    b.click("#ready-look")
+    b.wait("!document.getElementById('done-screen').hidden && !document.getElementById('results').hidden")
+    b.click("#listen")
+    b.wait(f"{PLAYING} === 1")
+    b.click("#again")
+    b.wait("!document.getElementById('drop-screen').hidden")
+    assert b.js(PLAYING) == 0 and on_top(b, "drop-title")
+
+
+def test_a_drop_on_every_screen_does_something_or_says_why_not(page):
+    """On the start, options, progress and Done screens: a song goes to the options; a folder's songs too, in track
+    order, its picture and the folder inside it left; a folder with songs only further in, a text file, a picture and
+    a link are each refused in words he can see. The page never navigates away; the overlay is there for files only,
+    and gone after; each drop clears the last one's words."""
+    b = page.open()
+    names = "[...document.querySelectorAll('#song-names li')].map((li) => li.firstChild.textContent.split(' (')[0])"
+    said = "[...document.querySelectorAll('#drop-error, #note-text')].map((e) => e.innerText).join('')"
+
+    def to_drop():
+        pass
+
+    def to_options():
+        b.drag([page.song("Slow Comet")])
+        b.wait("adding()")
+
+    def to_progress():
+        page.chart("Glass Harbour")
+
+    def to_done():
+        page.chart("Glass Harbour")
+        page.end("Glass Harbour")
+        b.wait("!document.getElementById('results').hidden")
+
+    for screen, go in (("drop-screen", to_drop), ("options-screen", to_options), ("progress-screen", to_progress),
+                       ("done-screen", to_done)):
+        def fresh():
+            page.app.jobs.shutdown()
+            page.app.queue.entries.clear()
+            for f in page.control.glob("*.end"):
+                f.unlink()
+            b.js("sessionStorage.clear()")
+            page.stop()
+            page.serve()
+            page.open()
+            go()
+            assert screen in b.js(SCREENS), screen
+
+        fresh()
+        b.drag([page.song("Moth Parade")], drop=False)
+        assert b.shown("#drop-over") and "Drop to add" in b.text("#drop-over")
+        # refused, in words, with the screen as it was
+        for files, items, words in (
+                ([page.made.box_set], (), "no song file in the folder Box Set. songcharter does not look in the folders"),
+                ([page.made.text], (), "notes.txt: that is not a song file songcharter takes"),
+                ([page.made.cover], (), "That is a picture, not a song"),
+                ((), [{"mimeType": "text/uri-list", "data": "https://example.com/song"}], "is a link or text, not a file"),
+                ((), [{"mimeType": "text/plain", "data": "a song's name"}], "is a link or text, not a file")):
+            b.drag(files, items)
+            b.wait(f"{said}.includes({json.dumps(words)})")
+            now = b.js(said)
+            assert now.count("\n") == 0 and words in now, (screen, now)   # the last one's words went
+            assert screen in b.js(SCREENS) and not b.shown("#drop-over"), (screen, words)
+            assert words in b.js("document.getElementById('said').textContent")
+        b.drag((), [{"mimeType": "text/uri-list", "data": "https://example.com/song"}], drop=False)
+        b.wait(f"{said}.includes('is a link or text, not a file')")
+        assert not b.shown("#drop-over")
+        b.leave()
+        # a song
+        b.drag([page.song("Moth Parade")])
+        b.wait("adding() && !state.up")
+        assert b.js(said) == "" and on_top(b, "options-title") or screen == "options-screen"
+        want = ["The Placeholders - Slow Comet.wav"] if screen == "options-screen" else []
+        if want:
+            assert b.js(names) == [*want, "The Placeholders - Moth Parade.wav"]
+        else:
+            assert b.text("#song-name").startswith("The Placeholders - Moth Parade.wav") and not b.shown("#song-names")
+        # a folder
+        fresh()
+        b.drag([page.made.album, page.made.text])
+        b.wait("adding() && state.uploads.length > 1 && !state.up")
+        assert b.js(names) == [*want, "2 - High Tide.wav", "10 - Low Orbit.wav"], screen
+        assert "Left out, as it is not a song file: notes.txt." in b.js(said)
+        assert b.js("location.pathname") == "/"
+
+
+def test_text_dropped_into_a_field_is_the_browsers_own(page):
+    """A link dragged over the Title field is no mistake: no refusal, and the field takes it."""
+    b = page.open()
+    b.drag([page.song("Glass Harbour")])
+    b.wait("adding()")
+    r = b.js("(() => { const r = document.querySelector('input[name=title]').getBoundingClientRect(); "
+             "return [r.left + 40, r.top + r.height / 2]; })()")
+    b.drag((), [{"mimeType": "text/plain", "data": "Dropped Words"}], at=r)
+    b.wait("document.querySelector('input[name=title]').value.includes('Dropped Words')")
+    assert not b.shown("#notice")
+    b.drag([page.song("Moth Parade")], at=r)   # a song's file is a song there too
+    b.wait("state.uploads.length === 2")
+
+
+def test_a_drop_during_an_upload_joins_it_and_the_form_keeps_what_he_typed(page, monkeypatch):
+    """A second drop while the first uploads: both songs, one form. A third onto the form: it joins, what he typed
+    stays; taken out again, the first song's own title as he wrote it. A song there already is not there twice. The
+    list's limit counts before anything is uploaded."""
+    b = page.open()
+    asked, go, real = threading.Event(), threading.Event(), S.Handler._upload
+
+    def slow(self):
+        asked.set()
+        go.wait(20)
+        return real(self)
+
+    monkeypatch.setattr(S.Handler, "_upload", slow)
+    b.drag([page.song("Glass Harbour")])
+    assert asked.wait(10)
+    b.drag([page.made.text])
+    b.wait("document.getElementById('drop-error').innerText.startsWith('notes.txt: that is not a song file')")
+    b.drag([page.song("Moth Parade")])
+    b.wait("document.getElementById('upload-name').innerText.includes('(1 of 2)')")
+    assert not b.shown("#drop-error")   # the last drop's words went
+    assert "drop-screen" in b.js(SCREENS)
+    go.set()
+    b.wait("adding() && !state.up")
+    assert b.js("state.uploads.map((u) => u.tags.name)") == ["Glass Harbour", "Moth Parade"]
+    remove = "document.querySelector('#song-names li:last-child button').id = 'out'"
+    b.js(remove)
+    b.click("#out")
+    assert b.js("state.uploads.length") == 1 and b.shown("#song-box") and b.text("#chart-top") == "Chart it"
+    b.js("document.querySelector('input[name=title]').value = 'My Own Title'")
+    b.js("document.querySelector('input[name=levels][value=hard]').checked = true")
+    b.drag([page.song("Tin Lanterns"), page.song("Glass Harbour")])
+    b.wait("state.uploads.length === 2 && !state.up")
+    assert b.text("#chart-top") == "Chart them" and b.shown("#song-many") and not b.shown("#song-box")
+    b.drag([page.song("Glass Harbour")])
+    b.wait("document.getElementById('note-text').innerText === 'That song is here already.'")
+    b.js(remove)
+    b.click("#out")
+    assert b.js("document.querySelector('input[name=title]').value") == "My Own Title"
+    assert b.js("document.querySelector('input[name=levels][value=hard]').checked") is True
+    b.drag([page.song("Tin Lanterns")])   # the first song out: the form is the other one's, not with its title
+    b.wait("state.uploads.length === 2 && !state.up")
+    b.js("document.querySelector('#song-names li button').id = 'first'")
+    b.click("#first")
+    assert b.js("document.querySelector('input[name=title]').value") == "Tin Lanterns"
+    # the limit, before the upload
+    monkeypatch.setattr(J, "QUEUE_MAX", 2)
+    b.js("refreshQueue()")
+    sent = "performance.getEntriesByType('resource').filter((r) => r.name.endsWith('/api/upload')).length"
+    before = b.js(sent)
+    b.drag([page.song(n) for n in ("Slow Comet", "Paper Tides", "Moth Parade")])
+    b.wait("state.uploads.length === 2 && !state.up")
+    assert b.js(sent) == before + 1
+    assert b.text("#note-text") == ("The list takes 2 songs at a time, so only the first one is here. Drop the other 2 "
+                                    "again once some are charted: The Placeholders - Paper Tides.wav, The Placeholders "
+                                    "- Moth Parade.wav.")
+    b.drag([page.song("Paper Tides")])
+    b.wait("document.getElementById('note-text').innerText.startsWith('The list is full (2 songs): drop it again')")
+
+
+def test_his_own_press_brings_its_screen_to_the_top(page):
+    """Three charts in Your charts and in Your songs, at 1280 by 860: Chart it, Add a song (at the Done screen's top
+    and its end), Look and Another song each put the heading of the screen they go to in the window, with the focus;
+    a song that ends by itself takes the focus from nobody. The finished songs of an earlier evening are folded."""
+    b = page.open()
+    (page.control / "run").touch()
+    page.chart("Glass Harbour", "Moth Parade", "Tin Lanterns")
+    page.ended("Tin Lanterns")
+    b.wait("!document.getElementById('results').hidden && state.charts.length === 3")
+    assert b.js("document.activeElement.id") != "done-title"   # it came by itself
+    assert b.js("document.querySelectorAll('#queue-list > li').length") == 3 and not b.shown("#queue-earlier")
+    b.js("scrollTo(0, document.body.scrollHeight)")
+    b.click("#again")
+    assert on_top(b, "drop-title")
+    (page.control / "run").unlink()
+    b.js("scrollTo(0, 0)")
+    b.drag([page.song("Slow Comet")])
+    b.wait("adding()")
+    assert on_top(b, "options-title")
+    b.js("document.getElementById('chart').scrollIntoView({ block: 'center' })")
+    b.click("#chart")
+    page.charting()
+    assert on_top(b, "progress-title")
+    assert b.js("document.querySelectorAll('#queue-list > li').length") == 1
+    assert b.text("#queue-earlier-title") == "Earlier songs (3)" and not b.shown("#queue-earlier-list li")
+    b.click("#queue-earlier-title")
+    page.look("Moth Parade")
+    assert on_top(b, "done-title")
+    b.js("scrollTo(0, 0)")
+    b.click("#again-top")
+    assert on_top(b, "progress-title")
+    page.end("Slow Comet", "stop")
+    b.wait("document.getElementById('done-title').innerText === 'It did not finish'")
+    b.click("#again-top")
+    assert on_top(b, "drop-title")
+
+
+def test_ready_says_what_is_not_in_the_chart_and_the_songs_own_name(page):
+    """The lines under Ready, with the build's report still folded; the title as the song has it (its folder cannot
+    hold a "?") on the Done screen and in the lists."""
+    b = page.open()
+    page.chart("Glass Harbour")
+    page.end("Glass Harbour")
+    b.wait("!document.getElementById('results').hidden && state.charts && state.charts.length")
+    assert b.text("#left-out") == ("There is no Medium or Easy level for the drums part: it has too few notes to make "
+                                   "them.")
+    assert b.shown("#summary-box") and not b.shown("#summary")
+    assert b.text("#done-text") == "Glass Harbour? by The Placeholders is charted and passed its check."
+    b.wait("document.querySelector('#queue-list .queue-name').innerText === 'Glass Harbour?'")
+    assert b.js("document.querySelector('#queue-list .queue-name').title") == "The Placeholders - Glass Harbour"
+    assert b.text("#queue-list .chart-artist") == b.text("#charts-list .chart-artist") == "The Placeholders"
+
+
+def test_one_banner_while_songcharter_does_not_answer(page, monkeypatch):
+    """Two reads of the list in a row without an answer: one banner, in the window wherever he has scrolled; one
+    alone is nothing. songcharter started again: the banner goes by itself. Another version of it: the page loads
+    itself again, but not under a form he is filling."""
+    b = page.open()
+    b.js("window.first = true")
+    page.stop()
+    b.js("poll()")
+    assert not b.shown("#lost")
+    b.js("poll()")
+    b.js("scrollTo(0, document.body.scrollHeight)")
+    top, bottom, height = b.js(AT % '"lost"')
+    assert b.text("#lost").startswith("songcharter does not answer.") and 0 <= top and bottom <= height
+    page.serve()
+    b.js("poll()")
+    assert not b.shown("#lost") and b.js("window.first") is True
+    b.drag([page.song("Glass Harbour")])
+    b.wait("adding()")
+    monkeypatch.setattr(S, "__version__", "999.0.0")
+    b.js("poll()")
+    time.sleep(0.3)
+    assert b.js("window.first") is True and b.js("adding()")
+    b.click("#other-song")
+    b.js("void poll()")
+    b.wait("window.first === undefined && state.status !== null")
+
+
+def spot(b, box, at="1:28", note="far too dense here"):
+    """A spot half typed in the "How did it play?" of `box`, the cursor in its note."""
+    b.click(f"{box} summary")
+    b.wait(f"document.querySelector('{box} .spot-at')")
+    b.click(f"{box} .spot-at")
+    b.type(at)
+    b.click(f"{box} .spot-note-input")
+    b.type(note)
+    assert b.js("document.activeElement.className") == "spot-note-input"
+
+
+def test_a_spot_typed_in_your_charts_stays_when_the_last_song_ends(page):
+    """He marks a spot in Your charts, the progress screen open, and the last song ends: no Done screen comes over
+    him, the cursor stays in the field, a line says the song is ready, and the card says it has finished. The spot
+    saved leaves no draft: nothing holds the page back from loading itself again for it."""
+    b = page.open()
+    page.chart("Glass Harbour", "Moth Parade")
+    page.end("Glass Harbour")
+    page.ended("Glass Harbour")
+    b.wait("state.job.upload.name.includes('Moth') && state.running && state.charts.length === 1")
+    spot(b, "#charts-list .feedback")
+    page.end("Moth Parade")
+    b.wait("!state.running && !document.getElementById('ready-line').hidden")
+    assert b.js(SCREENS) == ["progress-screen"] and b.text("#ready-text") == "Moth Parade? is ready:"
+    assert b.js("[document.activeElement.className, document.activeElement.value]") == ["spot-note-input",
+                                                                                      "far too dense here"]
+    assert b.js("(() => { const r = document.activeElement.getBoundingClientRect(); "
+                "return r.top >= 0 && r.bottom <= innerHeight; })()")   # still where he can see it
+    assert b.text("#progress-title") == "Finished"
+    b.wait("state.charts.length === 2")   # the new chart's row is above it now
+    b.js("void (document.activeElement.closest('.feedback').id = 'mine')")
+    assert b.js("state.drafts.size") == 1
+    b.click("#mine .spot-reasons input")
+    b.js("void ([...document.querySelectorAll('#mine button')].find((x) => x.innerText === 'Mark it').id = 'mark')")
+    b.click("#mark")
+    b.wait("document.querySelector('#mine .spots li')")
+    assert b.js("state.drafts.size") == 0 and b.js("document.querySelector('#mine .spot-at').value") == ""
+
+
+def test_carry_on_keeps_the_form_he_is_filling(page):
+    """The list paused after the song, new songs dropped on the form: Carry on under it charts the list, and the form,
+    its songs and what he typed stay; the card, out of sight, says Paused until then."""
+    b = page.open()
+    page.chart("Glass Harbour", "Moth Parade")
+    b.click("#pause")
+    page.end("Glass Harbour")
+    b.wait("!document.getElementById('results').hidden && !document.getElementById('queue-paused').hidden")
+    assert b.text("#progress-title") == "Paused"
+    b.drag([page.song("Tin Lanterns")])
+    b.wait("adding() && !state.up")
+    b.js("document.querySelector('input[name=title]').value = 'My Own Title'")
+    b.click("#carry-on")
+    b.wait("state.running && state.job.upload.name.includes('Moth')")
+    assert b.js(SCREENS) == ["options-screen"] and b.js("state.uploads.length") == 1
+    assert b.js("document.querySelector('input[name=title]').value") == "My Own Title"
+    assert page.entry("Moth Parade")["state"] == "charting"
+    assert b.js("document.getElementById('progress-title').textContent") == "3. Charting"
+    b.click("#chart-top")   # and it can be sent, after the one that charts
+    page.charting()
+    assert page.entry("Tin Lanterns")["state"] == "waiting" and "Moth" in b.text("#progress-song")
+
+
+@pytest.mark.parametrize("then", ["carry on", "clear"])
+def test_songcharter_closed_and_started_again_under_the_form(page, monkeypatch, then):
+    """songcharter's window closed while it charts, with the form open, and started again: the form stays, and one line
+    says what happened and where the song waits. Carry on charts it, the form still there, and the line goes, as it
+    does when he clears the list."""
+    b = page.open()
+    page.chart("Glass Harbour")
+    b.drag([page.song("Tin Lanterns")])
+    b.wait("adding() && !state.up")
+    page.cut(monkeypatch)
+    b.wait("!state.running")
+    page.back(again=True)
+    says = ("songcharter was closed while it charted The Placeholders - Glass Harbour.wav, and has been started again. "
+            "The song waits in your songs below: press Carry on there.")
+    b.wait("!document.getElementById('note-line').hidden")
+    assert b.text("#note-text") == says and b.js(SCREENS) == ["options-screen"]
+    b.js("poll()")
+    assert b.text("#note-text") == says   # the list still waits
+    if then == "clear":
+        b.click("#queue-clear")
+        b.wait("!entries().length")
+    else:
+        b.click("#carry-on")
+        b.wait("state.running")
+    assert not b.shown("#note-line") and b.js(SCREENS) == ["options-screen"] and b.js("state.uploads.length") == 1
+
+
+@pytest.mark.parametrize("then", ["charting", "ended", "closed"])
+def test_a_chart_the_page_lost_is_followed_again_under_a_look(page, monkeypatch, then):
+    """A finished song open while songcharter does not answer for as long as the page tries. When it answers, the
+    screen stays, and the page follows the chart again: still charting (the tab, the card and the buttons say so, no
+    update box asks him to close the window, and its end is said), ended meanwhile (said), or stopped with its
+    songcharter (said, with where it waits)."""
+    real = S.App.status
+    monkeypatch.setattr(S.App, "status", lambda app: {**real(app), "update": {
+        "version": "999.0.0", "line": "curl x", "url": "https://example.com"}})
+    b = page.open()
+    page.chart("Glass Harbour", "Moth Parade")
+    page.end("Glass Harbour")
+    page.ended("Glass Harbour")
+    b.wait("state.job.upload.name.includes('Moth') && state.running")
+    page.look("Glass Harbour")
+    b.js("window.first = true")
+    b.js("refreshStatus()")
+    page.cut(monkeypatch)
+    b.wait("document.title === 'Not answering - songcharter'")
+    assert b.js("document.getElementById('progress-title').textContent") == "Not answering"
+    assert b.js("state.update.version") == "999.0.0" and not b.shown("#update")   # the chart may run on
+    if then == "ended":
+        page.end("Moth Parade")
+        page.ended("Moth Parade")
+    page.back(again=then == "closed")
+    if then == "charting":
+        b.wait("state.running && document.title.includes('Guitar')")
+        assert b.text("#again-top") == "Back to the chart" and not b.shown("#update")
+        assert b.js("state.stages.guitar.li.className") == "stage running"
+        page.end("Moth Parade")
+    if then == "closed":
+        b.wait("!document.getElementById('note-line').hidden")
+        assert b.text("#note-text").endswith("The song waits in your songs below: press Carry on there.")
+        assert b.js("document.title") == "Stopped - songcharter"
+    else:
+        b.wait("!document.getElementById('ready-line').hidden")
+        assert b.text("#ready-text") == "Moth Parade? is ready:"
+        assert b.js("document.title") == "2 ready - songcharter"
+        b.wait("document.getElementById('update').checkVisibility()")   # the update's box is back once all is charted
+    assert b.text("#done-text").startswith("Glass Harbour?") and b.js("window.first") is True
+    assert b.text("#again-top") == "Add a song"
+
+
+def test_a_chart_the_page_lost_brings_it_back_by_a_reload(page, monkeypatch):
+    """With nothing of his open, the page that gave up on a chart says so, and loads itself again at the first answer,
+    which follows the chart; with a spot half typed in Your charts it follows it without that."""
+    b = page.open()
+    page.chart("Glass Harbour", "Moth Parade")
+    page.end("Glass Harbour")
+    page.ended("Glass Harbour")
+    b.wait("state.job.upload.name.includes('Moth') && state.running && state.charts.length === 1")
+    b.js("window.first = true")
+    page.cut(monkeypatch)
+    b.wait("document.getElementById('done-title').innerText === 'songcharter is not answering'")
+    page.back()
+    b.wait("window.first === undefined && state.status !== null && state.running")
+    assert b.js(SCREENS) == ["progress-screen"]
+    b.js("window.first = true")
+    spot(b, "#charts-list .feedback")
+    b.js("document.activeElement.blur()")
+    page.cut(monkeypatch)
+    b.wait("document.getElementById('done-title').innerText === 'songcharter is not answering'")
+    page.back()
+    b.wait("state.running && document.title.includes('Guitar')")
+    assert b.js("window.first") is True and b.js(SCREENS) == ["progress-screen"] and b.js("state.drafts.size") == 1
+
+
+def test_a_paused_queue_does_not_say_the_next_song_starts(page):
+    """Two songs in a row that do not finish pause the list: the card says Paused, as the list does, not that the next
+    song starts; at the very end it says so too."""
+    b = page.open()
+    for name in ("Glass Harbour", "Moth Parade"):
+        page.end(name, "stop")
+    page.chart("Glass Harbour", "Moth Parade", "Tin Lanterns")
+    b.wait("!document.getElementById('queue-paused').hidden && !state.running")
+    assert b.text("#progress-title") == "Paused" and b.text("#done-title") == "It did not finish"
+    assert b.text("#queue-paused-text").startswith("Two songs in a row did not finish")
+    page.end("Tin Lanterns", "stop")
+    b.click("#carry-on")
+    page.charting()
+    b.wait("!state.running")
+    assert b.text("#progress-title") == "Stopped"
+
+
+def test_an_answer_for_another_song_is_dropped(page, tmp_path, monkeypatch):
+    """Two Looks, the first one's answer the later; a Look, its results held back, then another; a Songs folder
+    refused, an Install (done, and asking to replace) and a zip answered once another song is shown; a Look answered
+    once a dropped song's form is there: each time the screen stays the one he went to last, with nothing of the other
+    song's on it."""
+    songs = tmp_path / "Clone Hero" / "Songs"
+    songs.mkdir(parents=True)
+    b = page.open()
+    (page.control / "run").touch()
+    page.chart("Glass Harbour", "Moth Parade")
+    b.wait("!document.getElementById('results').hidden && !state.running && "
+           "entries().every((e) => e.state === 'ready')")
+    # a folder refused, and the stems' zip refused, once another song is shown
+    page.look("Glass Harbour")
+    b.wait("document.getElementById('ch-form').checkVisibility()")
+    b.click("#ch-form input")
+    b.type("not a folder")
+    page.hold("POST", "/api/clonehero")
+    b.click("#ch-save")
+    b.wait("held.length === 1")
+    b.js("window.holding = ['POST', '/export/stems']")
+    b.js("void exportStems()")
+    b.wait("held.length === 2")
+    page.look("Moth Parade")
+    b.wait("document.getElementById('ch-form').checkVisibility()")
+    page.let_go()
+    assert not b.shown("#ch-error") and b.js("document.getElementById('stems-msg').textContent") == ""
+    b.js("void exportStems()")   # refused on its own song's screen, it is said
+    b.wait("document.getElementById('stems-msg').textContent.length > 30")
+    b.click("#ch-form input")
+    b.type("not a folder")
+    b.click("#ch-save")
+    b.wait("document.getElementById('ch-error').checkVisibility()")
+    assert b.js(f"api('POST', '/api/clonehero', {{ folder: {json.dumps(str(songs))} }}).then((r) => r.status)") == 200
+    glass, moth = page.entry("Glass Harbour")["job"], page.entry("Moth Parade")["job"]
+
+    def shows_moth():
+        assert b.text("#done-text").startswith("Moth Parade?")
+        assert b.js(f"state.shown === {json.dumps(moth)} && state.listen.job === {json.dumps(moth)}")
+        assert not b.shown("#install-msg") and not b.shown("#replace") and not b.shown("#export-msg")
+
+    page.hold("GET", glass)
+    b.js(f"void look({json.dumps(glass)})")
+    b.wait("held.length === 1")
+    page.look("Moth Parade")
+    page.let_go()
+    shows_moth()
+    page.hold("GET", f"{glass}/results")
+    b.js(f"void look({json.dumps(glass)})")
+    b.wait("held.length === 1")
+    page.look("Moth Parade")
+    page.let_go()
+    shows_moth()
+    for path, button in (("/install", "#install"), ("/install", "#install"), ("/export/zip", "#zip")):
+        page.look("Glass Harbour")
+        b.wait("document.getElementById('install').checkVisibility()")
+        page.hold("POST", path)
+        b.click(button)
+        b.wait("held.length === 1")
+        page.look("Moth Parade")
+        b.wait("document.getElementById('install').checkVisibility()")
+        page.let_go()
+        shows_moth()
+        assert b.js("['install', 'replace', 'zip'].every((id) => !document.getElementById(id).disabled)")
+    assert [p.name for p in songs.iterdir()] == ["The Placeholders - Glass Harbour"]
+    b.click("#install")   # and Moth Parade's own answers are there
+    b.wait("document.getElementById('install-text').innerText.startsWith('Done.')")
+    page.hold("GET", glass)
+    b.js(f"void look({json.dumps(glass)})")
+    b.wait("held.length === 1")
+    b.drag([page.song("Tin Lanterns")])
+    b.wait("adding() && !state.up")
+    page.let_go()
+    assert b.js(SCREENS) == ["options-screen"] and b.js("state.uploads.length") == 1
+
+
+def test_a_song_dropped_while_chart_it_is_sent_is_not_lost(page):
+    """A song dropped as he presses Chart it, whose upload ends while the song is being added, while the list is read
+    after that, or while the chart is asked for: it is on the form each time, and the first song charts."""
+    b = page.open()
+    for method, path, first, dropped in (("POST", "/api/jobs", "Glass Harbour", "Moth Parade"),
+                                         ("GET", "/api/queue", "Tin Lanterns", "Slow Comet"),
+                                         ("GET", "/api/jobs/current", "Paper Tides", "Moth Parade")):
+        b.drag([page.song(first)])
+        b.wait("adding() && !state.up")
+        page.hold(method, path)
+        b.click("#chart-top")
+        b.wait("held.length > 0")
+        b.drag([page.song(dropped)])
+        b.wait(f"state.uploads.some((u) => u.name.includes({json.dumps(dropped)})) && !state.up")
+        page.let_go()
+        b.wait("state.running")
+        assert b.js(SCREENS) == ["options-screen"], path
+        assert b.js("state.uploads.map((u) => u.tags.name)") == [dropped], path
+        assert page.entry(first)["state"] == "charting"
+        page.end(first)
+        page.ended(first)
+        b.wait("!state.running")
+        b.click("#other-song")
+
+
+def test_a_song_dropped_while_songs_join_a_paused_list_is_not_lost(page):
+    """The same with the list paused, where Chart it goes to the start screen: the form with the new song stays."""
+    b = page.open()
+    page.chart("Glass Harbour", "Moth Parade")
+    b.click("#pause")
+    page.end("Glass Harbour")
+    b.wait("!state.running && !document.getElementById('queue-paused').hidden")
+    b.drag([page.song("Tin Lanterns")])
+    b.wait("adding() && !state.up")
+    page.hold("GET", "/api/queue")
+    b.click("#chart-top")
+    b.wait("held.length > 0 && !state.uploads.length")
+    b.drag([page.song("Slow Comet")])
+    b.wait("state.uploads.length === 1 && !state.up")
+    page.let_go()
+    assert b.js(SCREENS) == ["options-screen"]
+    assert b.js("state.uploads.map((u) => u.tags.name)") == ["Slow Comet"]
+    assert page.entry("Tin Lanterns")["state"] == "waiting"
+
+
+def test_another_version_does_not_load_the_page_over_what_he_does(page, monkeypatch):
+    """songcharter of another version answers: the page waits with loading itself again while a spot is half typed on
+    the Done screen (the cursor in it or not), while he listens, while a song uploads, while lyrics are pasted or the
+    Songs folder typed, while "Chart it differently" waits for a song file, and while he types in Your charts; then
+    it does."""
+    b = page.open()
+    page.chart("Glass Harbour")
+    page.end("Glass Harbour")
+    b.wait("!document.getElementById('results').hidden && !state.running && state.charts.length === 1")
+    b.wait("document.getElementById('ch-form').checkVisibility()")
+    b.js("window.first = true")
+    monkeypatch.setattr(S, "__version__", "999.0.0")
+
+    def stays(what):
+        b.js("poll()")
+        time.sleep(0.2)
+        assert b.js("window.first") is True and b.js("state.serves") != "999.0.0", what
+
+    b.js("state.polling = true")   # the page's own reads wait: these are the test's
+
+    def read(what):
+        b.js("state.polling = false")
+        stays(what)
+        b.js("state.polling = true")
+
+    spot(b, "#played")
+    read("the cursor in a spot")
+    b.js("document.activeElement.blur()")
+    read("a spot typed")
+    b.click("#played .spot-reasons input")
+    b.js("void ([...document.querySelectorAll('#played button')].find((x) => x.innerText === 'Mark it').id = 'mark')")
+    b.click("#mark")
+    b.wait("document.querySelector('#played .spots li')")
+    assert b.js("state.drafts.size") == 0
+    b.js("document.activeElement.blur()")
+    b.click("#listen")
+    b.wait(f"{PLAYING} === 1")
+    read("the sound")
+    b.js("stopListening()")
+    b.click("#ch-form input")
+    b.type("C:")
+    b.js("document.activeElement.blur()")
+    read("the Songs folder")
+    b.js("renderCloneHero(false)")
+    b.js("""void document.querySelector("#played .chart-again").append(Object.assign(document.createElement("textarea"),
+         { value: "made-up words" }))""")
+    read("the lyrics")
+    b.js("document.querySelector('#played .chart-again').replaceChildren()")
+    b.js("askForFile('x', { name: 'Glass Harbour?' })")
+    read("the song file asked for")
+    b.js("endAgain()")
+    b.click("#charts-list .feedback summary")
+    b.wait("document.querySelector('#charts-list .spot-at')")
+    b.click("#charts-list .spot-at")
+    read("a field of Your charts")
+    b.js("document.activeElement.blur()")
+    asked, go, real = threading.Event(), threading.Event(), S.Handler._upload
+
+    def slow(handler):
+        asked.set()
+        go.wait(20)
+        return real(handler)
+
+    monkeypatch.setattr(S.Handler, "_upload", slow)
+    b.drag([page.song("Moth Parade")])
+    assert asked.wait(10)
+    read("an upload")
+    go.set()
+    b.wait("adding() && !state.up")
+    read("the form")
+    b.click("#other-song")
+    b.js("state.polling = false")
+    b.js("void poll()")
+    b.wait("window.first === undefined && state.status !== null")
+
+
+def test_a_song_that_ends_during_an_upload_brings_no_screen(page, monkeypatch):
+    """The song he follows ends while the next one's file uploads: no Done screen comes between the two, a line says
+    it is ready."""
+    b = page.open()
+    page.chart("Glass Harbour")
+    go, real = threading.Event(), S.Handler._upload
+    monkeypatch.setattr(S.Handler, "_upload", lambda handler: (go.wait(20), real(handler))[1])
+    b.drag([page.song("Moth Parade")])
+    b.wait("state.up")
+    page.end("Glass Harbour")
+    b.wait("!state.running")
+    screens, line = b.js(SCREENS), b.text("#ready-text")
+    go.set()
+    assert screens == ["progress-screen"] and line == "Glass Harbour? is ready:"
+    b.wait("adding() && !state.up")
+
+
+def test_a_drop_elsewhere_is_not_the_song_file_asked_for(page):
+    """"Chart it differently" asked for a song's file, and he went back to the chart: a song dropped there is a new
+    song, for the form. A folder the browser cannot read is refused in words."""
+    b = page.open()
+    page.chart("Glass Harbour")
+    b.js("askForFile('x', { name: 'Slow Comet?' })")
+    assert b.shown("#again-drop")
+    b.click("#back")
+    b.drag([page.song("Moth Parade")])
+    b.wait("adding() && !state.up")
+    assert b.js("state.again === null") and b.js("state.uploads.map((u) => u.tags.name)") == ["Moth Parade"]
+    b.js("""takeDrop({ files: [new File([], "Shut")], items: [{ kind: "file", webkitGetAsEntry: () => ({ name: "Shut",
+      isDirectory: true, createReader: () => ({ readEntries: (ok, no) => no(new Error("no")) }) }) }] })""")
+    assert b.text("#note-text").startswith("Your browser could not read that folder")
+
+
+def test_the_keyboard_reaches_the_file_choosers(page):
+    """The drop zone is no stop of its own: Tab goes to the file input itself, named by its button, which shows the
+    focus; every chooser is one; and the page has one live region."""
+    b = page.open()
+    b.js("document.getElementById('drop-title').focus()")
+    b.key("Tab", 9)
+    assert b.js("document.activeElement.id") == "file"
+    assert b.js("getComputedStyle(document.querySelector('#drop label')).outlineStyle") == "solid"
+    assert b.js("document.activeElement.labels[0].innerText") == "Choose files"
+    assert b.js("[...document.querySelectorAll('input[type=file]')].every((i) => !i.hidden && i.labels.length === 1)")
+    assert b.js("document.querySelectorAll('[aria-live], [role=status], [role=alert]').length") == 1
+
+
+# ------------------------------------------------------------------------------------------------ the colours
+
+def _colours(css: str, dark: bool) -> dict[str, str]:
+    light, dark_css = re.findall(r":root \{(.*?)\}", css, re.S)
+    found = dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", light))
+    if dark:
+        found.update(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", dark_css))
+    return found
+
+
+def _contrast(a: str, b: str) -> float:
+    def light(c):
+        parts = [int(c[k:k + 2], 16) / 255 for k in (1, 3, 5)]
+        return sum(w * (x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4)
+                   for w, x in zip((0.2126, 0.7152, 0.0722), parts, strict=True))
+
+    hi, lo = sorted((light(a), light(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+@pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
+def test_every_text_colour_reads_on_what_is_under_it(dark):
+    """At least 4.5 to 1 (WCAG AA) in both schemes for each pair the page uses; and no colour of its own beside the
+    scheme's anywhere a text is coloured."""
+    css = S.static_files()["app.css"].decode("utf-8")
+    c = _colours(css, dark)
+    pairs = [(text, under) for text in ("ink", "muted", "accent", "ok", "warn", "bad") for under in ("paper", "page")]
+    pairs += [("on-accent", "accent"), ("warn", "warn-bg"), ("ink", "warn-bg"), ("accent", "warn-bg")]
+    low = {p: round(_contrast(c[p[0]], c[p[1]]), 2) for p in pairs if _contrast(c[p[0]], c[p[1]]) < 4.5}
+    assert low == {}
+    assert _contrast("#000000", "#ffffff") == pytest.approx(21) and _contrast("#777777", "#ffffff") < 4.5
+    assert re.findall(r"[^-]color:(?!\s*var\(--)[^;]*;", css) == []
+
+
+def test_the_page_and_the_server_agree_on_what_a_song_file_is():
+    js = S.static_files()["app.js"].decode("utf-8")
+    html = S.static_files()["index.html"].decode("utf-8")
+    songs = tuple(json.loads(re.search(r"const SONGS = (\[.*?\]);", js, re.S)[1]))
+    images = tuple(json.loads(re.search(r"const IMAGES = (\[.*?\]);", js, re.S)[1]))
+    assert songs == S.AUDIO and sorted(images) == sorted(S.ART.EXTENSIONS)
+    assert html.count(f'accept="{",".join(S.AUDIO)}"') == 2 and html.count(f'accept="{",".join(images)}"') == 2

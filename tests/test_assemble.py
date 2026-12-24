@@ -2555,6 +2555,10 @@ def test_a_level_that_comes_out_empty_is_named_in_a_warning(slow_song):
     warnings = json.loads((result.folder / "report.json").read_text(encoding="utf-8"))["warnings"]
     assert sorted(w for w in warnings if "no notes are left" in w or " level, " in w) == sorted(lines)
     assert {f"  warning: {w}" for w in lines} <= set(_summary(result).splitlines())
+    from songcharter.ui.server import left_out   # the page's words for them, read from these very lines
+    assert sorted(left_out(warnings)) == [
+        "The bass part is not in this chart: too little bass was heard in the song to chart it.",
+        "There is no Medium or Easy level for the drums part: it has too few notes to make them."]
 
 
 def test_a_lost_tempo_map_refuses(slow_song):

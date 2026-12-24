@@ -12,7 +12,10 @@
 // progress screen gives each song's state with Install and Look (its own Done screen, by its job id), and the tab's
 // title, the wake lock, the update notice and the whole queue's estimate go across the songs. M8-14: "How did it
 // play?" (1 to 5, and the spots he marks) on the Done screen and on each chart of "Your charts", and "Chart it
-// differently" (the song again with the next seed: a version 2, 3, ... beside the first).
+// differently" (the song again with the next seed: a version 2, 3, ... beside the first). The page keeps what he is
+// looking at (DESIGN.md 4.5): while a finished song is open, a song's end or the next one's start changes the card and
+// the list only and says so in one line at the foot of the window (`staying`); only his own press brings a screen to
+// the top (`goTo`). A song or a folder of them can be dropped anywhere on the page (`takeDrop`).
 "use strict";
 
 const HEADER = { "X-Songcharter": "1" };
@@ -29,6 +32,9 @@ const UPDATE_ASKS = [2000, 6000, 15000];
 // the job's events asked for again this many times in a row, 2 s apart, before the page says songcharter has stopped
 // (M7-10's review: a closed songcharter window stops the chart, and the page went on holding the screen awake)
 const FOLLOW_TRIES = 10;
+// the list is read this often (ms), one read at a time, a read given up after POLL_MAX: LOST_AFTER reads in a row
+// without an answer put the banner up, and the first answer takes it down
+const POLL_MS = 5000, POLL_MAX_MS = 20000, LOST_AFTER = 2;
 
 const APP = "songcharter";   // the tab's title, after what the page is doing
 const $ = (id) => document.getElementById(id);
@@ -37,16 +43,87 @@ const state = { status: null, upload: null, job: null, stages: {}, offset: 0, ti
   listen: { parts: {}, job: null }, running: false, wake: null, remaining: null, asking: false,
   box: { items: [], at: 0 }, queue: null, queueKey: null, uploads: [], shown: null, note: "",
   charts: null, chartsKey: null, chartsOwn: false, again: null, feedbackRows: new Map(), feedbackDone: null,
-  chartRows: new Map() };
+  chartRows: new Map(),
+  up: null, left: "", form: null, ready: null, said: null,   // the upload under way, the form's song, the foot's lines
+  drafts: new Map(), listenAsk: 0, lookAsk: 0, polling: false, missed: 0, lost: false, serves: null,
+  toldAt: 0, waits: null, folder: "" };   // `waits`: gone()'s line, `folder`: the Songs folder's box as filled in
 // the Listen control's names for the parts and levels the chart has (the results' `listen`)
 const PART_NAMES = { guitar: "Guitar", bass: "Bass", drums: "Drums" };
 const LEVEL_NAMES = { expert: "Expert", hard: "Hard", medium: "Medium", easy: "Easy" };
 // the pictures' pickers: the option each sets (an image upload's id) and what its line says when none is chosen
 const PICTURES = { album_art: "None chosen: the song file's own picture, if it has one", background: "None chosen" };
 
+// the screens, and the heading of each: where the keyboard and a screen reader land when he goes there
+const SCREENS = { "drop-screen": "drop-title", "options-screen": "options-title", "progress-screen": "progress-title",
+  "done-screen": "done-title" };
+
 function show(screen) {
-  for (const id of ["drop-screen", "options-screen", "progress-screen", "done-screen"]) $(id).hidden = id !== screen;
+  if (screen !== "done-screen") leaveDone();
+  for (const id of Object.keys(SCREENS)) $(id).hidden = id !== screen;
   placeCharts();
+  renderReady();
+}
+
+// his own press (Chart it, Add a song, Look, ...) goes to a screen: its heading at the top of the window, with the
+// focus. Never for a change that comes from the server: that would take the page from under him
+function goTo(screen) {
+  show(screen);
+  toHeading(screen);
+}
+
+function toHeading(screen) {
+  const box = $(screen), heading = $(SCREENS[screen]);
+  if (typeof box.scrollIntoView === "function") box.scrollIntoView({ block: "start" });
+  if (typeof heading.focus === "function") heading.focus({ preventScroll: true });
+}
+
+// the Done screen goes, so its sound and its picture box do too, whichever way he left it
+function leaveDone() {
+  if ($("done-screen").hidden) return;
+  stopListening();
+  closeBox();
+}
+
+// a finished song is open (Look, or the last song's own Done screen) and it is not the one the page follows
+function looking() {
+  return !$("done-screen").hidden && !!state.shown && state.shown !== (state.job && state.job.job);
+}
+
+// the field with the focus, but for a file chooser and the update's line, which hold nothing of his
+function fieldInUse() {
+  const el = document.activeElement;
+  return el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || "") && el.type !== "file" && !el.readOnly ? el : null;
+}
+
+// a field of Your charts has the focus (a spot he is marking, lyrics he is pasting)
+function typing() {
+  const el = fieldInUse(), box = $("charts-box");
+  return !!el && typeof box.contains === "function" && box.contains(el);
+}
+
+// what loading the page again would lose, on any screen: the form, an upload, the song file "Chart it differently"
+// waits for, a field in use, text typed and not sent (a spot, lyrics, the Songs folder), the sound he listens to
+function unsaved() {
+  const form = $("ch-form"), lyrics = document.querySelectorAll ? document.querySelectorAll(".chart-again textarea") : [];
+  return adding() || !!state.up || !!state.again || !!fieldInUse() || state.drafts.size > 0 ||
+    [...lyrics].some((x) => x.value.trim()) || $("listen-audio").paused === false ||
+    (!$("done-screen").hidden && !form.hidden && !!form.elements && form.elements.folder.value !== state.folder);
+}
+
+// what he is at, which no change from the server takes away: the form, a finished song, an upload, the song file
+// "Chart it differently" asks for
+function staying() {
+  return adding() || looking() || !!state.up || (!!state.again && !$("drop-screen").hidden);
+}
+
+// said once to a screen reader: the page's one live region (a stage's start, a song's end, a refusal), never a clock.
+// The next song's first stages (`stage`) come within a second of a song's end: they wait for the words before them,
+// and are not said while he is at something else
+function tell(message, stage) {
+  const now = Date.now();
+  if (stage && (staying() || now < state.toldAt + 5000)) return;
+  if (!stage) state.toldAt = now;
+  text($("said"), message);
 }
 
 function text(el, value) { el.textContent = value == null ? "" : String(value); return el; }
@@ -58,8 +135,9 @@ function make(tag, cls, value) {
   return el;
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, signal) {
   const init = { method, headers: { ...HEADER }, cache: "no-store" };
+  if (signal) init.signal = signal;
   if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
@@ -124,7 +202,7 @@ function renderStatus(st) {
 function renderUpdate(up, have) {
   const box = $("update");
   // while a chart runs, its line ("close the songcharter window") would stop the chart: shown again at its end
-  if (!up || state.later || state.running || waitingCount() > 0) { box.hidden = true; return; }
+  if (!up || state.later || state.running || queueCharting() || waitingCount() > 0) { box.hidden = true; return; }
   const yours = have ? ` (you have ${have})` : "";
   if (up.line) {
     text($("update-text"), `songcharter ${up.version} is out${yours}. To update: close the songcharter window, open Ubuntu from the Start menu, paste this line and press Enter:`);
@@ -185,28 +263,86 @@ function askForUpdate() {
 
 // ------------------------------------------------------------------------------------------------ drop and upload
 
+// what a drop could not do: on the start screen under the drop zone, elsewhere at the foot of the window (`notice`)
 function dropError(message) {
+  const here = !message || !$("drop-screen").hidden;
   const el = $("drop-error");
-  el.hidden = !message;
-  text(el, message);
+  el.hidden = !message || !here;
+  text(el, here ? message : "");
+  noteLine(here ? "" : message);
+  if (message) tell(message);
 }
 
-// The song files, each uploaded in turn (`rest` the ones after this one; `got` the answers so far, `failed` the
-// refusals): one gets the options form as before, several share one (M8-10)
+// The lines at the foot of the window, there on every screen and wherever he has scrolled to, so nothing above them
+// moves: the upload's progress, a song that ended while he was elsewhere (with Look), and what a drop did not do
+function renderNotice() {
+  $("notice").hidden = $("upload").hidden && $("ready-line").hidden && $("note-line").hidden;
+}
+
+function noteLine(message) {
+  state.said = message || null;
+  text($("note-text"), message);
+  $("note-line").hidden = !message;
+  renderNotice();
+}
+
+const READY_WORDS = { ready: "is ready", check_failed: "did not pass its check", not_finished: "did not finish" };
+
+// "<song> is ready: Look", for a song that ended while he stays where he is. Over the form there is no Look, which
+// would drop what he has filled in: the song is in the list under it
+function readyLine(c, job) {
+  const words = READY_WORDS[c.outcome];
+  if (!words) return;   // he cancelled it himself
+  const name = c.name || (state.job && state.job.upload && state.job.upload.name) || "The song";
+  state.ready = { job: job || null, says: `${name} ${words}` };
+  renderReady();
+  tell(`${name} ${words}.`);
+}
+
+function renderReady() {   // again with each screen: Look comes once the form is left
+  if (state.ready) {
+    const link = !!state.ready.job && !adding();
+    text($("ready-text"), `${state.ready.says}${link ? ":" : ". It is in your songs below."}`);
+    $("ready-look").hidden = !link;
+  }
+  $("ready-line").hidden = !state.ready;
+  renderNotice();
+}
+
+function endReady() {
+  state.ready = null;
+  renderReady();
+}
+
+const SONGS = [".mp3", ".wav", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wma", ".aiff", ".aif"];   // server.AUDIO
+const IMAGES = [".jpg", ".jpeg", ".png", ".webp"];
+const KINDS = "MP3, WAV, FLAC, OGG, Opus, M4A, AAC, WMA or AIFF";
+const NOT_A_FILE = "songcharter charts song files, and what you are dragging is a link or text, not a file. Drop the " +
+  "song's own file here, from a folder on this PC.";
+const NOT_A_FILE_MS = 10000;   // that line goes by itself: a link is often dragged across by accident
+
+function endsWith(name, kinds) {
+  const low = String(name || "").toLowerCase();
+  return !low.startsWith(".") && kinds.some((k) => low.endsWith(k));
+}
+
+function someNames(names) {
+  return names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
+}
+
+// The song files, each uploaded in turn (`rest` the ones after this one, which a later drop adds to; `got` the
+// answers so far, `failed` the refusals): one gets the options form as before, several share one (M8-10)
 function upload(file, rest, got, failed) {
-  rest = rest || [];
-  got = got || [];
-  failed = failed || [];
-  if (!got.length && !failed.length) dropError("");
-  $("upload").hidden = false;
-  const total = got.length + failed.length + rest.length + 1, n = got.length + failed.length + 1;
-  text($("upload-name"), total > 1 ? `Uploading ${file.name} (${n} of ${total})…` : `Uploading ${file.name}…`);
+  const up = { file, rest: rest || [], got: got || [], failed: failed || [] };
+  if (!state.up) { dropError(""); $("upload-bar").value = 0; }
+  state.up = up;
+  uploadLine();
   const bar = $("upload-bar");
   bar.value = 0;
-  const who = total > 1 ? `${file.name}: ` : "";
+  const who = () => (up.got.length + up.failed.length + up.rest.length > 0 ? `${file.name}: ` : "");
   const next = () => {
-    if (rest.length) upload(rest[0], rest.slice(1), got, failed);
-    else uploaded(got, failed);
+    if (up.rest.length) upload(up.rest[0], up.rest.slice(1), up.got, up.failed);
+    else uploaded(up.got, up.failed);
   };
   const xhr = new XMLHttpRequest();
   xhr.open("POST", "/api/upload");
@@ -216,70 +352,185 @@ function upload(file, rest, got, failed) {
   xhr.addEventListener("load", () => {
     let data = {};
     try { data = JSON.parse(xhr.responseText); } catch (e) { data = {}; }
-    if (xhr.status === 200) got.push(data);
-    else if (xhr.status === 415) failed.push(`${who}That is not a song file songcharter takes. ${data.error || ""}`);
-    else failed.push(`${who}${data.error || `The upload failed (${xhr.status}).`}`);
+    if (xhr.status === 200) up.got.push(data);
+    else if (xhr.status === 415) up.failed.push(`${who()}That is not a song file songcharter takes. ${data.error || ""}`);
+    else up.failed.push(`${who()}${data.error || `The upload failed (${xhr.status}).`}`);
     next();
   });
-  xhr.addEventListener("error", () => { failed.push(`${who}The upload failed: is songcharter still running?`); next(); });
+  xhr.addEventListener("error", () => { up.failed.push(`${who()}The upload failed: is songcharter still running?`); next(); });
   xhr.send(file);
 }
 
+function uploadLine() {
+  const up = state.up, n = up.got.length + up.failed.length + 1, total = n + up.rest.length;
+  text($("upload-name"), total > 1 ? `Uploading ${up.file.name} (${n} of ${total})…` : `Uploading ${up.file.name}…`);
+  $("upload").hidden = false;
+  renderNotice();
+}
+
 function uploaded(got, failed) {
+  const left = state.left;   // what the drop left out: said again where he is now
+  state.up = null;
+  state.left = "";
   $("upload").hidden = true;
-  if (!got.length) { dropError(failed.join("\n")); return; }
+  renderNotice();
+  if (!got.length) { dropError([left, ...failed].filter(Boolean).join("\n")); return; }
   if (state.again) { againDropped(got); return; }   // the song file "Chart it differently" asked for (M8-14)
-  state.upload = got[0];
-  state.uploads = got;
-  if (got.length === 1) fillOptions(got[0]);
-  else fillMany(got);
-  if (failed.length) text($("options-error"), failed.join("\n")).hidden = false;
-  show("options-screen");
+  if (adding()) {   // the form is open: the songs join it, and what he has typed stays
+    const have = new Set(state.uploads.map((u) => u.id));
+    const more = got.filter((u) => !have.has(u.id) && have.add(u.id));
+    if (!more.length) failed = [...failed, got.length > 1 ? "Those songs are here already." : "That song is here already."];
+    else setSongs([...state.uploads, ...more]);
+  } else {
+    state.upload = got[0];
+    state.uploads = got;
+    if (got.length === 1) fillOptions(got[0]);
+    else fillMany(got);
+    goTo("options-screen");
+  }
+  dropError([left, ...failed].filter(Boolean).join("\n"));
+}
+
+// the song files he dropped or chose (`others`: the names of the rest; `from`: the folders they came out of): the
+// songs the list has room for go up, one after the other, and what is left out is said
+function addSongs(songs, others, from) {
+  state.note = "";   // the last drop's refusals go with the next drop
+  dropError("");
+  renderQueue();
+  if (state.again && $("drop-screen").hidden) endAgain();   // he left the screen that asked for one song's file
+  const said = [];
+  if (!songs.length) {
+    if (from && from.length) {
+      said.push(`There is no song file in the folder ${from[0].name}.` + (from.some((f) => f.inner) ?
+        " songcharter does not look in the folders inside it: open the one that holds the songs, and drop them from there." :
+        ` songcharter takes ${KINDS}.`));
+    } else if (others.length && others.every((n) => endsWith(n, IMAGES))) {
+      said.push("That is a picture, not a song. " + (adding() && state.uploads.length === 1 ?
+        "To put it with this song, open Pictures (optional) below and choose it there." :
+        "Drop the song first; its picture can then be chosen under Pictures (optional)."));
+    } else if (others.length) {
+      said.push(`${someNames(others)}: that is not a song file songcharter takes. It takes ${KINDS}.`);
+    }
+    dropError(said.join("\n"));
+    return;
+  }
+  if (others.length) said.push(`Left out, as ${others.length === 1 ? "it is not a song file" : "they are not song files"}: ${someNames(others)}.`);
+  if (state.again && songs.length > 1) { dropError(`Drop only the song file of ${state.again.name}.`); return; }
+  let take = songs;
+  if (!state.again) {
+    const max = (state.queue && state.queue.max) || 20;
+    const up = state.up, here = waitingCount() + (adding() ? state.uploads.length : 0) +
+      (up ? up.rest.length + up.got.length + 1 : 0);
+    const room = Math.max(0, max - here);
+    take = songs.slice(0, room);
+    if (!room) {
+      said.push(`The list is full (${max} ${max === 1 ? "song" : "songs"}): drop ${songs.length === 1 ? "it" : "them"} ` +
+        "again once some are charted.");
+    } else if (take.length < songs.length) {
+      const left = songs.slice(room).map((f) => f.name);
+      said.push(`The list takes ${max} songs at a time, so ${take.length === 1 ? "only the first one is" :
+        `only the first ${take.length} are`} here. Drop the other ${left.length === 1 ? "one" : left.length} again ` +
+        `once some are charted: ${someNames(left)}.`);
+    }
+  }
+  const words = said.join("\n");
+  if (take.length) state.left = state.up ? [state.left, words].filter(Boolean).join("\n") : words;
+  if (take.length && state.up) {   // a drop during an upload joins it
+    state.up.rest.push(...take);
+    uploadLine();
+  } else if (take.length) {
+    upload(take[0], take.slice(1));
+  }
+  if (words) dropError(words);
 }
 
 function uploadFiles(files) {
   const list = [...(files || [])];
-  state.note = "";   // the last drop's refusals go with the next drop
-  renderQueue();
-  if (list.length) upload(list[0], list.slice(1));
+  if (!list.length) return;
+  addSongs(list.filter((f) => endsWith(f.name, SONGS)), list.filter((f) => !endsWith(f.name, SONGS)).map((f) => f.name));
 }
 
+// the song files right inside a dropped folder, in their names' order (a track 2 before a track 10): a folder is read
+// one level deep, before anything is uploaded; `inner`: whether it holds folders, which stay closed
+async function readFolder(dir) {
+  const all = [], reader = dir.createReader();
+  for (;;) {   // a hundred or so at a time, until none come
+    const some = await new Promise((ok, no) => reader.readEntries(ok, no));
+    if (!some.length) break;
+    all.push(...some);
+  }
+  const songs = all.filter((e) => e.isFile && endsWith(e.name, SONGS))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  return { name: dir.name, inner: all.some((e) => e.isDirectory),
+    songs: await Promise.all(songs.map((e) => new Promise((ok, no) => e.file(ok, no)))) };
+}
+
+async function takeDrop(dt) {
+  closeBox();
+  const files = [...((dt && dt.files) || [])];
+  // read now: the browser empties the drop once its event is over
+  const found = [...((dt && dt.items) || [])].filter((i) => i.kind === "file")
+    .map((i) => (typeof i.webkitGetAsEntry === "function" ? i.webkitGetAsEntry() : null));
+  const dirs = found.length === files.length ? found : [];
+  const folders = dirs.filter((e) => e && e.isDirectory);
+  const loose = files.filter((f, i) => !(dirs[i] && dirs[i].isDirectory));
+  if (!folders.length) { uploadFiles(loose); return; }
+  let read;
+  try {
+    read = await Promise.all(folders.map(readFolder));
+  } catch (e) {
+    dropError("Your browser could not read that folder: open it, and drop the songs from inside it.");
+    return;
+  }
+  addSongs([...loose.filter((f) => endsWith(f.name, SONGS)), ...read.flatMap((f) => f.songs)],
+    loose.filter((f) => !endsWith(f.name, SONGS)).map((f) => f.name), read);
+}
+
+// One handler for the whole window, on every screen: files anywhere on the page are songs to chart, with an overlay
+// that says so while they are over it; anything else (a link, a piece of text) gets the pointer that says no, and
+// why. What he drags out of the page itself, and text dropped into a field, are left to the browser.
 function setupDrop() {
-  const zone = $("drop");
-  for (const kind of ["dragenter", "dragover"]) {
-    zone.addEventListener(kind, (e) => { e.preventDefault(); zone.classList.add("over"); });
-  }
-  for (const kind of ["dragleave", "drop"]) zone.addEventListener(kind, () => zone.classList.remove("over"));
-  zone.addEventListener("drop", (e) => {
-    e.preventDefault();
-    uploadFiles(e.dataTransfer && e.dataTransfer.files);
-  });
-  // the zone takes the keyboard's focus (tabindex 0): Enter or Space opens the file chooser, as a click on its button
-  zone.addEventListener("keydown", (e) => {
-    if ((e.key === "Enter" || e.key === " ") && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-      e.preventDefault();   // Space would scroll the page
-      $("file").click();
-    }
-  });
-  // a file dropped beside the zone must not navigate away from the page
-  window.addEventListener("dragover", (e) => e.preventDefault());
-  window.addEventListener("drop", (e) => e.preventDefault());
-  $("file").addEventListener("change", (e) => { uploadFiles(e.target.files); e.target.value = ""; });
-  // the progress screen's Add songs strip (M8-10): the drop screen, for the upload's progress, then the options
-  const strip = $("add-drop");
-  const adding = (files) => { show("drop-screen"); $("back-row").hidden = !state.running; uploadFiles(files); };
-  for (const kind of ["dragenter", "dragover"]) {
-    strip.addEventListener(kind, (e) => { e.preventDefault(); strip.classList.add("over"); });
-  }
-  for (const kind of ["dragleave", "drop"]) strip.addEventListener(kind, () => strip.classList.remove("over"));
-  strip.addEventListener("drop", (e) => { e.preventDefault(); adding(e.dataTransfer && e.dataTransfer.files); });
-  strip.addEventListener("keydown", (e) => {
-    if ((e.key === "Enter" || e.key === " ") && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+  let own = false, timer = null, away = null;
+  const over = (on) => { $("drop-over").hidden = !on; };
+  const isFiles = (e) => !own && [...((e.dataTransfer && e.dataTransfer.types) || [])].includes("Files");
+  const inField = (e) => !!e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName || "") && e.target.type !== "file";
+  document.addEventListener("dragstart", () => { own = true; });
+  document.addEventListener("dragend", () => { own = false; });
+  const move = (e) => {
+    if (isFiles(e)) {
       e.preventDefault();
-      $("add-file").click();
+      e.dataTransfer.dropEffect = "copy";
+      over(true);
+      clearTimeout(away);   // a drag given up (Escape) sends no last event everywhere: the overlay goes by itself
+      away = setTimeout(() => over(false), 2000);
+      return;
+    }
+    if (inField(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+    if (!own) notAFile();
+  };
+  const notAFile = () => {
+    if (state.said !== NOT_A_FILE) { noteLine(NOT_A_FILE); tell(NOT_A_FILE); }
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (state.said === NOT_A_FILE) noteLine(""); }, NOT_A_FILE_MS);
+  };
+  window.addEventListener("dragenter", move);
+  window.addEventListener("dragover", move);
+  window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) over(false); });   // out of the window
+  window.addEventListener("drop", (e) => {
+    over(false);
+    if (isFiles(e)) {
+      e.preventDefault();   // or the browser opens the file, and the page is gone
+      takeDrop(e.dataTransfer);
+    } else if (!inField(e)) {
+      e.preventDefault();
+      if (!own) notAFile();
     }
   });
-  $("add-file").addEventListener("change", (e) => { adding(e.target.files); e.target.value = ""; });
+  for (const id of ["file", "add-file"]) {   // the choosers: the drop zone's, and the progress screen's (M8-10)
+    $(id).addEventListener("change", (e) => { uploadFiles(e.target.files); e.target.value = ""; });
+  }
 }
 
 // ------------------------------------------------------------------------------------------------ options
@@ -339,13 +590,20 @@ function fillOptions(up, many) {
   const form = $("options");
   form.reset();
   for (const id of ["more", "lyrics-box", "pictures-box"]) $(id).open = false;
-  fillChoice(up.choices, many);
-  // a song's own fields only for a drop of one; lyrics only for a song that starts at once (M8-10)
-  for (const id of ["song-box", "lyrics-box", "pictures-box"]) $(id).hidden = !!many;
-  $("song-names").hidden = !many;
-  for (const id of ["chart", "chart-top"]) text($(id), many ? "Chart them" : "Chart it");
-  lockLyrics();
-  text($("song-name"), `${up.name} (${(up.bytes / 1e6).toFixed(1)} MB)`);
+  const d = (state.status && state.status.defaults) || {};
+  for (const box of form.querySelectorAll("input[name=instruments]")) {
+    box.checked = !d.instruments || d.instruments.includes(box.value);
+  }
+  soloNames();
+  fillSong(up);
+  songsOf([up], many);
+  text($("options-error"), "").hidden = true;
+}
+
+// the fields that are one song's own: its title and the rest from its tags or its file's name, no lyrics, no pictures
+function fillSong(up) {
+  const form = $("options");
+  state.form = up.id;
   const tags = up.tags || {}, origin = up.origin || {};
   for (const [field, key] of Object.entries(META)) {
     const input = form.elements[field];
@@ -354,15 +612,40 @@ function fillOptions(up, many) {
     input.value = value != null && origin[key] !== "default" ? String(value) : "";
     input.placeholder = origin[key] === "default" && value != null ? String(value) : "";
   }
-  const d = (state.status && state.status.defaults) || {};
-  for (const box of form.querySelectorAll("input[name=instruments]")) {
-    box.checked = !d.instruments || d.instruments.includes(box.value);
-  }
-  soloNames();
+  if (form.elements.lyrics) form.elements.lyrics.value = "";
   for (const key of Object.keys(PICTURES)) clearPicture(key);
-  stemsSize([up]);
-  editedLine([up]);
-  text($("options-error"), "").hidden = true;
+}
+
+// what the form says of its songs, one or several; nothing he has typed or ticked changes
+function songsOf(ups, many) {
+  const up = ups[0];
+  fillChoice(up.choices, many);
+  // a song's own fields only for a drop of one; lyrics only for a song that starts at once (M8-10)
+  for (const id of ["song-box", "lyrics-box", "pictures-box"]) $(id).hidden = !!many;
+  $("song-names").hidden = $("song-many").hidden = !many;
+  for (const id of ["chart", "chart-top"]) text($(id), many ? "Chart them" : "Chart it");
+  lockLyrics();
+  text($("song-name"), many ? `${ups.length} songs, charted one after the other with these options:` : named(up));
+  $("song-names").replaceChildren(...(many ? ups.map(songItem) : []));
+  stemsSize(ups);
+  editedLine(ups);
+}
+
+function named(up) { return `${up.name} (${(up.bytes / 1e6).toFixed(1)} MB)`; }
+
+function songItem(up) {
+  const li = make("li", null, named(up));
+  li.append(" ", smallButton("Remove", () => setSongs(state.uploads.filter((u) => u !== up))));
+  return li;
+}
+
+// a song joined the form he is filling, or was taken out of it: what he typed stays, but for one song's own fields
+// once the song left is another one
+function setSongs(ups) {
+  state.uploads = ups;
+  state.upload = ups[0];
+  if (ups.length === 1 && state.form !== ups[0].id) fillSong(ups[0]);
+  songsOf(ups, ups.length > 1);
 }
 
 // how much disk the stems take (pipeline.stems_bytes: six stems of 24-bit stereo at 44.1 kHz, about half of it as
@@ -394,10 +677,7 @@ function adding() { return state.uploads.length > 0 && !$("options-screen").hidd
 // several songs (M8-10): one form, shared; each song takes its own tags, as a chart with the Song fields blank does
 function fillMany(ups) {
   fillOptions(ups[0], true);
-  text($("song-name"), `${ups.length} songs, charted one after the other with these options:`);
-  $("song-names").replaceChildren(...ups.map((u) => make("li", null, `${u.name} (${(u.bytes / 1e6).toFixed(1)} MB)`)));
-  stemsSize(ups);
-  editedLine(ups);
+  songsOf(ups, true);
 }
 
 // a song whose chart folder somebody changed since songcharter made it (the notes, the cover, song.ini, a file added
@@ -527,16 +807,19 @@ async function chartIt(e) {
     formError(refused.map((x) => (many && x.name ? `${x.name}: ` : "") + x.error).join("\n"));
     return;
   }
-  state.uploads = [];
+  const more = state.uploads.filter((u) => !ups.includes(u));   // dropped while these were being added
+  if (more.length) setSongs(more);
+  else state.uploads = [];
   await refreshQueue();
   // some were added and some refused (the list full, say): said where the page lands, above the list (the review's
   // P-F1), until the next drop
   state.note = refusedNote(refused);
   renderQueue();
+  if (adding()) toHeading("options-screen");   // the form, with the songs that came meanwhile
   if (started || queueCharting()) {
-    attach();
-  } else {   // the list is paused (after a restart, say): the songs wait in it, on the drop screen
-    show("drop-screen");
+    attach(true);
+  } else if (!adding()) {   // the list is paused (after a restart, say): the songs wait in it, on the drop screen
+    goTo("drop-screen");
     $("back-row").hidden = true;
   }
 }
@@ -680,6 +963,7 @@ function handle(ev) {
       setRow(row, "running", "◐");
       text(row.detail, ev.detail);
       progressTitle(stageLabel(ev.stage));
+      if (serverNow() - ev.at < 10) tell(stageLabel(ev.stage), true);   // not the ones a reload reads again
       break;
     }
     case "stage_end": {
@@ -723,8 +1007,8 @@ function handle(ev) {
 // text, the build's report, how the stages fold, whether there are results, and the song's state in the list
 function closing(ev) {
   if (ev.event === "result") {
-    const name = songName(ev.folder);
-    return { title: ev.ok ? "Ready" : "The check failed",
+    const name = byArtist(ev.title || songName(ev.folder), ev.title && ev.artist);
+    return { name: ev.title || songName(ev.folder), title: ev.ok ? "Ready" : "The check failed",
       message: ev.ok ? `${name} is charted and passed its check.` :
         `${name} did not pass the check, so it is kept for a look (Open folder), not for Clone Hero.`,
       summary: ev.summary, how: { at: ev.at, line: "Charted in", report: !ev.ok }, results: true,
@@ -740,18 +1024,28 @@ function closing(ev) {
 }
 
 // A chart's end: with more songs to come (the list as last read: songs waiting, not paused) the page waits for the
-// server to start the next and follows it, the screen kept awake; else the Done screen, as for one song
+// server to start the next and follows it, the screen kept awake; else the Done screen, as for one song. While he is
+// at something else (`staying`, or typing in Your charts) his screen stays, and one line says the song is ready
 function closed(c) {
   if (moreToCome()) between(c);
   else closedNow(c);
 }
 
-function closedNow(c) {
+function closedNow(c, told) {
   const was = state.job && state.job.job;
-  finish(c.title, c.message, c.summary, { ...c.how, tab: endTitle(c.outcome) || c.how.tab });
-  // the results of the chart that ended, by its id: after a gap that spanned the whole next song, "current" is that
-  // song's (the v0.5.0 review fixes, F2)
-  if (c.results) loadResults(was);
+  const open = !$("done-screen").hidden && !!was && state.shown === was;   // he has pressed Look on it already
+  const keep = open || staying() || typing();
+  const head = state.queue && state.queue.paused ? "Paused" : c.results ? "Finished" : "Stopped";
+  finish(c.title, c.message, c.summary, { ...c.how, tab: endTitle(c.outcome) || c.how.tab, head, keep });
+  if (keep) {
+    if (!open && !told) readyLine(c, was);
+  } else {
+    state.shown = was || null;
+    tell(`${c.title}. ${String(c.message || "").split("\n", 1)[0]}`);
+    // the results of the chart that ended, by its id: after a gap that spanned the whole next song, "current" is that
+    // song's (the v0.5.0 review fixes, F2)
+    if (c.results) loadResults(was);
+  }
   settleQueue(was);
 }
 
@@ -771,27 +1065,31 @@ async function between(c) {
   state.ticker = null;
   $("cancel").hidden = true;
   text($("progress-title"), "Starting the next song…");
+  const told = staying() || typing();
+  if (told) readyLine(c, was);
+  else if (READY_WORDS[c.outcome]) tell(`${c.name || "The song"} ${READY_WORDS[c.outcome]}.`);
   for (let i = 0; i < 30; i++) {
     await refreshQueue();
     const q = state.queue;
-    if (q && q.entries.some((e) => e.state === "charting" && e.job && e.job !== was)) { attach(adding()); return; }
+    if (q && q.entries.some((e) => e.state === "charting" && e.job && e.job !== was)) { attach(); return; }
     if (!q || q.paused || !q.entries.some((e) => e.state === "waiting")) break;
     await new Promise((ok) => setTimeout(ok, 1000));
   }
-  closedNow(c);
+  closedNow(c, told);
 }
 
 // The end (M7-10): the stages folded into one line ("Charted in 12 min 43 s"; the rows stay open after an error,
 // to show where it stopped), the tab's title, the screen let go to sleep, the update notice back, and the Done
 // screen scrolled to the top of the window: "Ready", then "Install into Clone Hero". `how`: the closing event's
-// time (`at`), the folded line's words (`line`), whether the rows stay open (`open`), the build's report (`report`)
-// and the tab's title when it is not `title` (`tab`).
+// time (`at`), the folded line's words (`line`), whether the rows stay open (`open`), the build's report (`report`),
+// the tab's title when it is not `title` (`tab`), the card's heading (`head`), and whether the screen he is on stays
+// (`keep`): then the card, the title and the wake lock change, and the Done screen is not touched.
 function finish(title, message, summary, how) {
   how = how || {};
-  $("results").hidden = true;
   clearInterval(state.ticker);
   state.ticker = null;
   $("cancel").hidden = true;
+  text($("progress-title"), how.head);
   const started = state.job && state.job.started;
   const took = how.at != null && started != null ? how.at - started : null;
   const line = took != null && took >= 0 && how.line ? `${how.line} ${seconds(took)}` : "The stages";
@@ -806,12 +1104,19 @@ function finish(title, message, summary, how) {
   letSleep();
   lockLyrics();
   renderUpdate(state.update, state.version);
-  showDone(title, message, summary, how);
+  if (how.keep) labelAgain();
+  else showDone(title, message, summary, how);
+}
+
+// the Done screen's two buttons, at its top and at its end: back to the chart that runs, or a new song
+function labelAgain() {
+  for (const id of ["again", "again-top"]) text($(id), state.running ? "Back to the chart" : "Add a song");
 }
 
 // the Done screen's own part: for the chart that just ended, and for a finished song's Look (M8-10)
 function showDone(title, message, summary, how) {
   $("results").hidden = true;
+  $("left-out").hidden = true;
   $("built-row").hidden = $("earlier-row").hidden = true;   // shown with the results, for a chart that has a folder
   text($("built-msg"), "").hidden = true;
   text($("done-title"), title);
@@ -819,7 +1124,7 @@ function showDone(title, message, summary, how) {
   text($("summary"), summary || "");
   $("summary-box").hidden = !summary;
   $("summary-box").open = !!(how && how.report);   // the engines' lines, for a look; open when the check failed
-  text($("again"), state.running ? "Back to the chart" : "Add a song");
+  labelAgain();
   if (adding()) return;   // under the form he is filling: in the list, with Look, until he leaves it
   $("done-screen").hidden = false;
   toDone();
@@ -831,6 +1136,9 @@ function songName(folder) {
   const name = String(folder || "").split("/").filter(Boolean).pop() || "The song";
   return name.endsWith(".failed") ? name.slice(0, -".failed".length) : name;
 }
+
+// "Title by Artist"; a song whose artist nothing named has "Unknown", which is not said
+function byArtist(title, artist) { return artist && artist !== "Unknown" ? `${title} by ${artist}` : title; }
 
 // the Done screen at the top of the window (as far as the page's height allows: again once the results are in)
 function toDone() {
@@ -941,13 +1249,26 @@ async function gone(down) {
   const kept = "what it had worked out is kept, so it goes faster.";
   const carry = `press Carry on: the song waits at the top of the list, and ${kept}`;
   const listed = down || await waitsInList();
+  const keep = staying() || typing();
+  if (keep && !down) {   // with nothing answering, the banner at the top says it already
+    const song = (state.job && state.job.upload && state.job.upload.name) || "a song";
+    const says = `songcharter was closed while it charted ${song}, and has been started again. ` + (listed ?
+      "The song waits in your songs below: press Carry on there." : `Chart it again: ${kept}`);
+    dropError(says);
+    state.waits = listed ? says : null;   // until the list goes on, or lets the song go (`setQueue`)
+  }
+  if (!keep) {
+    state.shown = null;
+    tell(down ? "songcharter is not answering" : "songcharter stopped");
+  }
+  state.lost = down;   // the first answer loads the page again, as the text below asks, or follows the chart (`answered`)
   finish(down ? "songcharter is not answering" : "songcharter stopped", down ?
     "songcharter is not answering. If the songcharter window is still open, reload this page (press F5) to " +
     "follow the chart. If the window was closed, which stops the chart, start songcharter again from the Start " +
     `menu, then reload this page and ${carry}` :
     "songcharter was closed while it charted (closing its window stops the chart) and has been started again. " +
     (listed ? `Reload this page (press F5) and ${carry}` : `Chart the song again: ${kept}`), null,
-    { open: true, tab: down ? "Not answering" : "Stopped" });
+    { open: true, tab: down ? "Not answering" : "Stopped", head: down ? "Not answering" : "Stopped", keep });
 }
 
 // whether the list (a songcharter started since: it answers) has this chart's song waiting
@@ -962,21 +1283,30 @@ async function waitsInList() {
   }
 }
 
-// `quiet` (the next song, or one started elsewhere, while he fills the options form): followed without taking the
-// form away; it shows once he sends or leaves the form
-async function attach(quiet) {
+// Follow the job that charts now. `own`: his own press started it (Chart it, Carry on, Chart it differently), which
+// goes to its screen, but never over the form (Carry on under it, or a drop whose upload ended just now); the next song
+// of the list, or one started elsewhere, shows its screen only when he is not at something else (`staying`), and never
+// moves the page
+async function attach(own) {
   const r = await api("GET", "/api/jobs/current");
   if (r.status !== 200) return;
   const job = r.data;
   state.job = job;
   state.offset = (job.now || Date.now() / 1000) - Date.now() / 1000;
+  watch(own && !adding(), job.state === "running");   // a finished job's events end it again at once
+}
+
+// follow state.job from its first event
+function watch(own, running) {
+  const job = state.job;
+  state.lost = false;
   resetProgress(job);
-  if (!quiet) {
-    $("done-screen").hidden = true;
-    show("progress-screen");
-  }
+  if (own) goTo("progress-screen");
+  else if (!staying()) show("progress-screen");
   progressTitle("Charting");
-  state.running = job.state === "running";   // a finished job's events end it again at once
+  state.running = running;
+  labelAgain();
+  if (!$("drop-screen").hidden) $("back-row").hidden = !state.running;
   renderUpdate(state.update, state.version);
   holdAwake();
   clearInterval(state.ticker);
@@ -1002,10 +1332,7 @@ async function cancel() {
 function again() {
   state.uploads = [];   // the form, if any, is left
   if (state.running) {   // a finished song's Look while the next charts: back to the chart (M8-10)
-    stopListening();
-    closeBox();
-    $("done-screen").hidden = true;
-    show("progress-screen");
+    goTo("progress-screen");
     return;
   }
   if (state.job) {
@@ -1014,12 +1341,10 @@ function again() {
   state.follow += 1;
   state.job = null;
   state.upload = null;
-  state.running = false;
+  state.running = state.lost = false;
   letSleep();
-  stopListening();
-  closeBox();
   dropError("");
-  show("drop-screen");
+  goTo("drop-screen");
   $("back-row").hidden = true;
   setTitle(null);
   refreshStatus();   // a session of charts fills the disk: the header measures it again for the next song
@@ -1102,17 +1427,69 @@ function pausedText(q) {
 
 function setQueue(q) {
   state.queue = q && Array.isArray(q.entries) ? q : null;
+  if (state.waits && !(state.queue && state.queue.paused)) {   // carried on, or cleared: gone()'s line is not so any more
+    if ([state.said, $("drop-error").textContent].includes(state.waits)) dropError("");
+    state.waits = null;
+  }
   renderQueue();
+  renderUpdate(state.update, state.version);
 }
 
-async function refreshQueue() {
+// the list read again; true when songcharter answered
+async function refreshQueue(signal) {
   let r;
-  try { r = await api("GET", "/api/queue"); } catch (e) { return; }
-  if (r.status !== 200) return;
+  try { r = await api("GET", "/api/queue", undefined, signal); } catch (e) { return false; }
+  answered(r.data);
+  if (r.status !== 200) return true;
   setQueue(r.data);
   // a song the server started while this page followed none (Carry on in another tab, say): followed
   const c = queueCharting();
-  if (c && c.job && !state.running && (!state.job || state.job.job !== c.job)) attach(adding());
+  if (c && c.job && !state.running && (!state.job || state.job.job !== c.job)) attach();
+  return true;
+}
+
+// The list read every POLL_MS, one read at a time. Two in a row without an answer: one banner at the top of the page,
+// whatever screen he is on, until the first answer
+async function poll() {
+  if (state.polling) return;
+  state.polling = true;
+  const stop = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = stop ? setTimeout(() => stop.abort(), POLL_MAX_MS) : null;
+  let ok = false;
+  try {
+    ok = await refreshQueue(stop ? stop.signal : undefined);
+  } finally {
+    if (stop) clearTimeout(timer);
+    state.polling = false;
+  }
+  if (ok) return;
+  state.missed += 1;
+  if (state.missed < LOST_AFTER || !$("lost").hidden) return;
+  $("lost").hidden = false;
+  tell($("lost").textContent);
+}
+
+// songcharter answers (again): the banner goes and the page reads what it missed. A songcharter of another version
+// (an update, with this tab still open) has a page of its own, so this one is loaded again, once he is not in the
+// middle of something it would lose. A chart the page had given up on (`gone`): loaded again too, or, while he is at
+// something, followed again where he is: it may have run on, or ended; one that stopped with its songcharter is said
+function answered(q) {
+  const back = !$("lost").hidden;
+  state.missed = 0;
+  $("lost").hidden = true;
+  const version = q && q.version;
+  if (version && !state.serves) state.serves = version;
+  const other = !!version && version !== state.serves;
+  if ((other || (state.lost && !looking())) && !unsaved()) { reload(); return; }
+  if (state.lost && state.job) watch(false, true);
+  if (back) {
+    refreshStatus();
+    refreshCharts();
+  }
+}
+
+function reload() {
+  if (window.location && typeof window.location.reload === "function") window.location.reload();
 }
 
 function smallButton(label, f, cls) {
@@ -1124,7 +1501,10 @@ function smallButton(label, f, cls) {
 
 function queueRow(e) {
   const li = make("li", e.state);
-  li.append(make("span", "queue-name", (e.chart || e.name) + (e.version > 1 ? ` (version ${e.version})` : "")), " ");
+  const name = make("span", "queue-name", (e.title || e.chart || e.name) + (e.version > 1 ? ` (version ${e.version})` : ""));
+  if (e.chart) name.title = e.chart;   // its folder's name
+  li.append(name, " ");
+  if (e.title && e.artist && e.artist !== "Unknown") li.append(make("span", "chart-artist", e.artist), " ");
   let word = STATE_WORDS[e.state] || e.state;
   if (e.state === "not_finished" && e.error) word += `: ${e.error}`;
   if (e.state === "waiting" && e.estimate && e.estimate.low_min > 0) {
@@ -1149,11 +1529,16 @@ function renderQueue() {
   const q = state.queue;
   const list = entries();
   $("queue-box").hidden = !list.length;
-  const key = JSON.stringify(list);
+  const key = JSON.stringify([q && q.run, list]);
   if (key !== state.queueKey) {   // the rows made again only when a song changed (a click is not lost)
     if (state.queueKey != null) refreshCharts();   // a song that ended is a chart in the library (M8-13)
     state.queueKey = key;
-    $("queue-list").replaceChildren(...list.map(queueRow));
+    // the finished songs of earlier evenings, folded under this evening's
+    const before = list.filter((e) => e.run !== q.run && FINISHED.has(e.state));
+    $("queue-list").replaceChildren(...list.filter((e) => !before.includes(e)).map(queueRow));
+    $("queue-earlier-list").replaceChildren(...before.map(queueRow));
+    $("queue-earlier").hidden = !before.length;
+    text($("queue-earlier-title"), `Earlier songs (${before.length})`);
   }
   const paused = q && q.paused;
   $("queue-paused").hidden = !paused;
@@ -1182,9 +1567,9 @@ async function queueAction(path, body) {
 function removeEntry(e) { return queueAction("/api/queue/remove", { entry: e.id }); }
 function pauseQueue() { return queueAction("/api/queue/pause"); }
 
-async function carryOn() {
+async function carryOn() {   // the form, when it is open, stays (`attach`)
   const r = await queueAction("/api/queue/carry-on");
-  if (r && r.status === 200 && queueCharting()) attach();
+  if (r && r.status === 200 && queueCharting()) attach(true);
 }
 
 async function clearList() {
@@ -1204,7 +1589,7 @@ async function installFrom(e, msg, replace) {
     if (r.status === 200) {
       text(msg, "Installed. In Clone Hero, open Settings > General and press Scan Songs.");
     } else if (r.status === 409 && d.exists && d.ours) {
-      if (window.confirm(replaceQuestion(d, e.chart || e.name))) {
+      if (window.confirm(replaceQuestion(d, e.title || e.chart || e.name))) {
         return installFrom(e, msg, true);
       }
       text(msg, "Not installed: the older chart stays.");
@@ -1245,18 +1630,21 @@ function replaceQuestion(d, name, where) {
 
 // Look: a finished song's own Done screen (its result, preview and flags, Listen, the zip), by its job id
 async function look(job) {
+  const ask = state.lookAsk += 1, form = state.uploads;
   let r;
   try { r = await api("GET", `/api/jobs/${encodeURIComponent(job)}`); } catch (e) { return; }
-  if (r.status !== 200) return;
+  if (r.status !== 200 || ask !== state.lookAsk) return;   // he has pressed another Look since
+  if (adding() && state.uploads !== form) return;   // a song he dropped has come since: its form stays
   const ev = (r.data.events || []).filter((x) => CLOSING.has(x.event)).pop();
   if (!ev) return;
-  stopListening();
-  closeBox();
+  if (state.ready && job === state.ready.job) endReady();
+  leaveDone();
   state.uploads = [];   // the form, if any, is left: the Look's own screen (the review's P-F2)
   show(state.running ? "progress-screen" : null);
   const c = closing(ev);
   state.shown = job;
   showDone(c.title, c.message, c.summary, c.how);
+  toHeading("done-screen");
   if (c.results) await loadResults(job);
 }
 
@@ -1266,13 +1654,15 @@ async function look(job) {
 function jobPath(rest) { return `/api/jobs/${encodeURIComponent(state.shown || "current")}${rest}`; }
 
 async function loadResults(job) {
+  const at = state.shown;
   let r;
   try { r = await api("GET", `/api/jobs/${encodeURIComponent(job || "current")}/results`); } catch (e) { return; }
-  if (r.status !== 200) return;
+  if (r.status !== 200 || state.shown !== at) return;   // the screen shows another song by now
   const res = r.data;
   state.shown = res.job || job || null;
+  renderLeftOut(res.left_out);
   renderBuilt(res);
-  renderArt(res.art, res.name, res.job);
+  renderArt(res.art, res.title ? byArtist(res.title, res.artist) : res.name, res.job);
   renderLyrics(res.lyrics);
   renderListen(res.listen, res.job);   // before the preview, whose flags offer Listen for the parts it has
   renderPreview(res.preview, res.job);
@@ -1284,6 +1674,12 @@ async function loadResults(job) {
   $("results").hidden = false;
   toDone();
   if (res.installable) loadCloneHero();
+}
+
+// what he asked for and the chart does not have (a level or a part with too few notes), in the server's plain words
+function renderLeftOut(lines) {
+  $("left-out").replaceChildren(...(lines || []).map((x) => make("li", null, x)));
+  $("left-out").hidden = !(lines && lines.length);
 }
 
 // Open folder under "Ready" (M8-04): the result's folder, before an install too, by name only (POST /api/open
@@ -1436,10 +1832,15 @@ function option(value, label) {
   return o;
 }
 
+// the sound stops, and one still being made is not waited for: its answer is another song's by the time it comes
 function stopListening() {
+  state.listenAsk += 1;
+  $("listen").disabled = false;
   const player = $("listen-audio");
-  player.pause();
-  player.removeAttribute("src");
+  if (player.src) {
+    player.pause();
+    player.removeAttribute("src");
+  }
   player.hidden = true;
 }
 
@@ -1484,10 +1885,12 @@ async function listenTo(from) {
   const msg = $("listen-msg");
   const player = $("listen-audio");
   stopListening();
+  const ask = state.listenAsk;
   $("listen").disabled = true;
   text(msg, `Making the ${what} into sound: a few seconds…`).hidden = false;
   try {
     const r = await api("POST", jobPath("/listen"), { part, level });
+    if (ask !== state.listenAsk) return;
     if (r.status === 200) {
       text(msg, `${what}, over the song. Listen for a tone that comes late or not at all, ` +
                 "or tones where the song is quiet.");
@@ -1504,9 +1907,9 @@ async function listenTo(from) {
       text(msg, r.data.error || `It could not be made (${r.status}).`);
     }
   } catch (x) {
-    text(msg, "songcharter does not answer: is it still running?");
+    if (ask === state.listenAsk) text(msg, "songcharter does not answer: is it still running?");
   } finally {
-    $("listen").disabled = false;
+    if (ask === state.listenAsk) $("listen").disabled = false;
   }
 }
 
@@ -1549,12 +1952,18 @@ function renderCloneHero(editing) {
   } else {
     text($("ch-where"), "songcharter did not find your Clone Hero Songs folder: give it below.");
   }
-  if (form.hidden === false) form.elements.folder.value = ch.windows_path || ch.folder || ch.guess || "";
+  if (form.hidden === false) form.elements.folder.value = state.folder = ch.windows_path || ch.folder || ch.guess || "";
+}
+
+// asked when a button of the Done screen is pressed, and again at its answer: whether it still shows the same song
+function sameSong() {
+  const at = state.shown;
+  return () => state.shown === at;
 }
 
 async function saveFolder(e) {
   e.preventDefault();
-  const err = $("ch-error");
+  const err = $("ch-error"), here = sameSong();
   err.hidden = true;
   $("ch-save").disabled = true;
   try {
@@ -1562,23 +1971,25 @@ async function saveFolder(e) {
     if (r.status === 200) {
       state.ch = r.data;
       renderCloneHero(false);
-    } else {
+    } else if (here()) {
       text(err, r.data.error || `That folder could not be used (${r.status}).`).hidden = false;
     }
   } catch (x) {
-    text(err, "songcharter does not answer: is it still running?").hidden = false;
+    if (here()) text(err, "songcharter does not answer: is it still running?").hidden = false;
   } finally {
     $("ch-save").disabled = false;
   }
 }
 
 async function install(replace) {
+  const here = sameSong();
   installMessage("");
   $("install").disabled = true;
   $("replace").disabled = true;
   try {
     const r = await api("POST", jobPath("/install"), { replace });
     const d = r.data;
+    if (!here()) return;   // another song's screen by now: not its answer, nor its "Replace it"
     if (r.status === 200) {
       installMessage("Done. In Clone Hero, open Settings > General and press Scan Songs." + (d.note ? `\n(${d.note})` : ""),
                      { open: true });
@@ -1598,7 +2009,7 @@ async function install(replace) {
       installMessage(d.error || `It could not be installed (${r.status}).`, { error: true });
     }
   } catch (x) {
-    installMessage("songcharter does not answer: is it still running?", { error: true });
+    if (here()) installMessage("songcharter does not answer: is it still running?", { error: true });
   } finally {
     $("install").disabled = false;
     $("replace").disabled = false;
@@ -1616,20 +2027,22 @@ function renderStems(st) {
 
 // the Done screen's button, or a chart's in Your charts (M8-13: its path by the chart's id, its own message)
 async function exportStems(path, msg, button) {
+  const here = path ? () => true : sameSong();   // a row's message is its own chart's
   msg = msg || $("stems-msg");
   button = button || $("stems-zip");
   button.disabled = true;
   text(msg, "Making the zip: a few seconds…").hidden = false;
   try {
     const r = await api("POST", path || jobPath("/export/stems"));
+    if (r.status === 200) download(r.data.url, r.data.name);
+    if (!here()) return;
     if (r.status === 200) {
-      download(r.data.url, r.data.name);
       text(msg, `The zip is ${r.data.name}: your browser saves it, into Downloads unless you chose another folder.`).hidden = false;
     } else {
       text(msg, r.data.error || `The zip could not be made (${r.status}).`).hidden = false;
     }
   } catch (x) {
-    text(msg, "songcharter does not answer: is it still running?").hidden = false;
+    if (here()) text(msg, "songcharter does not answer: is it still running?").hidden = false;
   } finally {
     button.disabled = false;
   }
@@ -1645,19 +2058,20 @@ function download(url, name) {
 }
 
 async function exportZip() {
-  const msg = $("export-msg");
+  const msg = $("export-msg"), here = sameSong();
   $("zip").disabled = true;
   try {
     const r = await api("POST", jobPath("/export/zip"));
+    if (r.status === 200) download(r.data.url, r.data.name);
+    if (!here()) return;
     if (r.status === 200) {
-      download(r.data.url, r.data.name);
       text(msg, `The zip is ${r.data.name}: your browser saves it, into Downloads unless you chose another folder.`).hidden = false;
       $("open-exports").hidden = !r.data.windows_path;
     } else {
       text(msg, r.data.error || `The zip could not be made (${r.status}).`).hidden = false;
     }
   } catch (x) {
-    text(msg, "songcharter does not answer: is it still running?").hidden = false;
+    if (here()) text(msg, "songcharter does not answer: is it still running?").hidden = false;
   } finally {
     $("zip").disabled = false;
   }
@@ -1876,7 +2290,11 @@ function feedbackBox(ref, summary, where) {
   const fb = { ref, data: null, line: make("summary", null, feedbackLine(summary)), body: make("div", "feedback-body"),
     box };
   box.append(fb.line, fb.body);
-  box.addEventListener("toggle", () => { if (box.open && !fb.data) loadFeedback(fb); });
+  box.addEventListener("toggle", () => {
+    if (!box.open || fb.form) return;
+    if (fb.data) renderFeedback(fb);   // known from the chart's other box (`syncFeedback`), never shown in this one
+    else loadFeedback(fb);
+  });
   if (where === "row") state.feedbackRows.set(ref, fb);
   else if (where === "done") state.feedbackDone = fb;
   return box;
@@ -1930,10 +2348,19 @@ async function loadFeedback(fb) {
 
 async function sendFeedback(fb, body, msg) {
   text(msg, "").hidden = true;
+  const sent = body.add ? JSON.stringify(typedIn(fb.form)) : null;
   let r;
   try { r = await api("POST", `/api/jobs/${encodeURIComponent(fb.ref)}/feedback`, body); } catch (e) { r = null; }
   if (r && r.status === 200) {
     fb.data = r.data;
+    if (sent) {   // the spot is saved: no draft of it is left, nor the same one in the chart's other box
+      state.drafts.delete(fb.ref);
+      for (const other of [state.feedbackDone, state.feedbackRows.get(fb.ref)]) {
+        if (other && other !== fb && other.ref === fb.ref && other.form && JSON.stringify(typedIn(other.form)) === sent) {
+          other.form = null;
+        }
+      }
+    }
     renderFeedback(fb, !!body.add);   // a spot saved clears the form; a rating or a removal keeps what is typed
     syncFeedback(fb);
     return true;
@@ -1943,15 +2370,27 @@ async function sendFeedback(fb, body, msg) {
   return false;
 }
 
-// `clear`: the spot just typed was saved, so the form starts empty; else what is typed in it (the time, the ticks,
-// the note) is put back into the new form (the review's F2: a rating pressed once wiped a half-typed spot)
+// what is typed in a box's spot form: the time, the note, the ticks
+function typedIn(form) {
+  return { at: form.at.value, note: form.note.value,
+    ticks: form.boxes.filter((x) => x.tick.checked).map((x) => x.tick.value) };
+}
+
+// a spot half typed is kept by its chart's id, for a box made again: the Done screen's goes with each Look
+function keepDraft(fb) {
+  const d = typedIn(fb.form);
+  if (d.at || d.note || d.ticks.length) state.drafts.set(fb.ref, d);
+  else state.drafts.delete(fb.ref);
+}
+
+// `clear`: the spot just typed was saved, so the form starts empty; else what is typed in it is put back into the new
+// form (the review's F2: a rating pressed once wiped a half-typed spot), or the draft kept of an earlier box's
 function renderFeedback(fb, clear) {
   const d = fb.data;
-  const was = fb.form && !clear ? { at: fb.form.at.value, note: fb.form.note.value,
-    ticks: fb.form.boxes.filter((x) => x.tick.checked).map((x) => x.tick.value) } : null;
+  const was = clear ? null : fb.form ? typedIn(fb.form) : state.drafts.get(fb.ref) || null;
   // the field he is typing in goes to its place in the new form, with its caret (the second review's R3 and R4)
   const fields = (f) => [f.at, f.note, ...f.boxes.map((x) => x.tick)];
-  const held = was ? heldFocus() : null, typing = held ? fields(fb.form).indexOf(held.el) : -1;
+  const held = was && fb.form ? heldFocus() : null, typing = held ? fields(fb.form).indexOf(held.el) : -1;
   text(fb.line, feedbackLine(d));
   const msg = make("p", "error feedback-msg");
   msg.hidden = true;
@@ -2008,6 +2447,7 @@ function renderFeedback(fb, clear) {
     for (const x of boxes) x.tick.checked = was.ticks.includes(x.tick.value);
   }
   fb.form = { at, note, boxes };
+  for (const el of [at, note, ...boxes.map((x) => x.tick)]) el.addEventListener("input", () => keepDraft(fb));
   form.append(make("p", "spot-head", "Mark a spot"),
     make("p", "small", `When, as Clone Hero shows it${length}, and what is wrong there (or great):`),
     at, reasons, note, add);
@@ -2060,7 +2500,7 @@ async function chartAgain(ref, o) {
       endAgain();
       await refreshQueue();
       refreshCharts();
-      if (r.data.job) attach();
+      if (r.data.job) attach(true);
     } else if (r.status === 400 && r.data.drop) {
       text(msg, r.data.error);
       askForFile(ref, { ...o, name: r.data.name || o.name });
@@ -2083,9 +2523,7 @@ function askForFile(ref, o) {
     "file for 7 days, and this chart's options are kept.");
   $("again-drop").hidden = false;
   dropError("");
-  stopListening();
-  closeBox();
-  show("drop-screen");
+  goTo("drop-screen");
   $("back-row").hidden = !state.running;
 }
 
@@ -2112,12 +2550,16 @@ function renderPlayed(res) {
   text($("done-version"), v).hidden = !v;
   if (!lib) return;
   state.feedbackDone = null;
-  if (res.ok) box.append(feedbackBox(lib.id, { rating: lib.rating, spots: lib.spots }, "done"));
+  if (res.ok) {
+    const fold = feedbackBox(lib.id, { rating: lib.rating, spots: lib.spots }, "done");
+    box.append(fold);
+    if (state.drafts.has(lib.id)) fold.open = true;   // a spot he had begun to mark is there again
+  }
   if (lib.guitar) {
     const msg = make("p", "small again-msg");
     msg.hidden = true;
     const panel = make("div", "chart-again");
-    const b = smallButton("Chart it differently", () => offerAgain(lib.id, { name: songName(res.folder),
+    const b = smallButton("Chart it differently", () => offerAgain(lib.id, { name: res.title || songName(res.folder),
       lyrics: !!lib.lyrics, msg, button: b, panel }), "plain");
     const row = make("p", "actions");
     row.append(b);
@@ -2141,6 +2583,10 @@ async function start() {
   $("other-song").addEventListener("click", again);
   $("cancel").addEventListener("click", cancel);
   $("again").addEventListener("click", again);
+  $("again-top").addEventListener("click", again);
+  $("ready-look").addEventListener("click", () => { if (state.ready) look(state.ready.job); });
+  $("ready-close").addEventListener("click", endReady);
+  $("note-close").addEventListener("click", () => noteLine(""));
   $("ch-form").addEventListener("submit", saveFolder);
   $("ch-change").addEventListener("click", () => renderCloneHero(true));
   $("install").addEventListener("click", () => install(false));
@@ -2157,7 +2603,7 @@ async function start() {
   $("carry-on").addEventListener("click", carryOn);
   $("queue-clear").addEventListener("click", clearList);
   $("queue-clear-all").addEventListener("click", clearList);
-  $("back").addEventListener("click", () => show("progress-screen"));
+  $("back").addEventListener("click", () => goTo("progress-screen"));
   $("to-charts").addEventListener("click", toCharts);
   $("queue-charts").addEventListener("click", toCharts);
   $("charts-title").addEventListener("click", ownFold);
@@ -2169,6 +2615,8 @@ async function start() {
     st = (await api("GET", "/api/status")).data;
   } catch (e) {
     text($("machine"), "songcharter does not answer: start it again from the Start menu.");
+    state.lost = true;   // the page loads itself again at the first answer
+    setInterval(poll, POLL_MS);
     return;
   }
   state.status = st;
@@ -2176,7 +2624,7 @@ async function start() {
   setQueue(st.queue);
   refreshCharts();
   showUpdate(st.update);
-  setInterval(refreshQueue, 5000);   // the list's states, and a song the server starts by itself
+  setInterval(poll, POLL_MS);   // the list's states, and a song the server starts by itself
   if (!st.update) for (const ms of UPDATE_ASKS) setTimeout(askForUpdate, ms);
   let dismissed = null;
   try { dismissed = sessionStorage.getItem(DISMISSED); } catch (e) { dismissed = null; }

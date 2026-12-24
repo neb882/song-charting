@@ -939,6 +939,24 @@ def test_a_new_evening_and_a_cancel_reset_the_failures_and_the_list_keeps_the_la
     assert queued.queue.dropped_chart(first["job"]) == J.chart_id(Path(first["closing"]["folder"]))
 
 
+def test_the_queue_gives_a_finished_song_its_own_title_and_artist():
+    """GET /api/queue: `title` and `artist` as the song's result event has them (its folder's name loses what
+    Windows does not allow in a name); None for a chart an earlier build made, a song that did not finish or waits."""
+    entry = {"id": "e1", "run": 1, "upload": {"id": "u", "name": "a.mp3"}, "state": "ready",
+             "options": {"instruments": ["guitar"]}, "job": "20990101-000000"}
+    made = {"event": "result", "ok": True, "folder": "/library/k/AC-DB - Wait What", "title": "Wait... What?",
+            "artist": "AC/DB"}
+
+    def named(closing):
+        e = J.Queue._public({**entry, "closing": closing})
+        return e["chart"], e["title"], e["artist"]
+
+    assert named(made) == ("AC-DB - Wait What", "Wait... What?", "AC/DB")
+    old = {k: v for k, v in made.items() if k not in ("title", "artist")}
+    assert named(old) == ("AC-DB - Wait What", None, None)
+    assert named({"event": "error", "message": "x", "title": "t"}) == named(None) == (None, None, None)
+
+
 def test_stop_orphan_stops_only_the_chart_its_file_names(tmp_path):
     """A second advisor's finding 7, the pid file's own rules: a process group whose leader is the process chart.pid
     names (the same start time) is stopped, its members too; a pid whose start time differs (used again since: here

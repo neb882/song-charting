@@ -507,7 +507,8 @@ class Job:
             return None
 
     def result(self) -> dict | None:
-        """The `result` event (chart --events: ok, exit, folder, work, preview, summary), None before or without one."""
+        """The `result` event (chart --events: ok, exit, folder, title, artist, work, preview, summary), None before
+        or without one."""
         with self.cond:
             return next((e for e in reversed(self.events) if e["event"] == "result"), None)
 
@@ -966,8 +967,10 @@ class Queue:
         chart = Path(str(folder)).name if folder else None
         if chart and chart.endswith(".failed"):
             chart = chart[:-len(".failed")]
+        titled = closing if folder else {}   # a result kept by an earlier build has neither: the page says `chart`
         message = (closing.get("plain") or closing.get("message")) if closing.get("event") == "error" else None
-        return {"id": e["id"], "run": e["run"], "name": e["upload"].get("name"), "chart": chart, "state": e["state"],
+        return {"id": e["id"], "run": e["run"], "name": e["upload"].get("name"), "chart": chart,
+                "title": titled.get("title"), "artist": titled.get("artist"), "state": e["state"],
                 "version": entry_seed(e["options"]) + 1, "job": e.get("job"), "estimate": e.get("estimate"),
                 "added": e.get("added"),
                 "started": e.get("started"), "ended": e.get("ended"),
@@ -1321,6 +1324,12 @@ def _song_ini(folder: Path) -> dict[str, str]:
     return out
 
 
+def song_named(folder: Path) -> dict[str, str | None]:
+    """{"title", "artist"} as the chart in that folder has them (its song.ini's); None each when it cannot say."""
+    ini = _song_ini(folder)
+    return {"title": ini.get("name") or None, "artist": ini.get("artist") or None}
+
+
 def _stems(folder: Path) -> Path | None:
     """The stems saved beside the song folder (pipeline.stems_folder: "<its name, without .failed> (stems)"), when
     that folder holds .flac files; else None."""
@@ -1481,6 +1490,7 @@ class Charted:
         preview = self.record.get("preview") if isinstance(self.record.get("preview"), dict) else {}
         stems = _stems(self.folder)
         return {"event": "result", "ok": ok, "exit": 0 if ok else 1, "folder": str(self.folder),
+                "title": self.info["name"], "artist": self.info["artist"],
                 "work": str(self.work) if self.work is not None else None,
                 "preview": str(self.work / "preview") if self.work is not None and preview.get("ok") else None,
                 "stems": str(stems) if stems is not None else None, "summary": None}

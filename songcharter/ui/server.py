@@ -89,9 +89,11 @@ Nothing is downloaded or installed; charting never waits for it.
   * POST /api/jobs/current/cancel: 200 with the job's state after the cancel; 409 when no job runs.
   * The queue (M8-10, DESIGN.md 4.5): GET /api/queue (also /api/status's `queue`): {"paused" (null, "restart",
     "you", "failures" or "disk", only while a song waits), "why" (the disk's), "restarted" (the songs that were
-    waiting when songcharter closed), "run", "max", "entries" ({"id", "run", "name", "chart", "state" (waiting,
+    waiting when songcharter closed), "run", "max", "entries" ({"id", "run", "name", "chart", "title",
+    "artist" (the finished chart's own, from its result event; null for one an earlier build made), "state" (waiting,
     charting, ready, check_failed, not_finished, cancelled), "job", "estimate", "added", "started", "ended",
-    "error"}), "left" ({"low_s", "high_s", "songs"}: the whole queue's time left, or null)}. POST /api/queue/pause
+    "error"}), "left" ({"low_s", "high_s", "songs"}: the whole queue's time left, or null), "version" (this
+    songcharter's: a page that a different version answers loads itself again)}. POST /api/queue/pause
     (after this song; 409 when none waits), /api/queue/carry-on, /api/queue/clear (every song but the charting
     one), /api/queue/remove {"entry"} (409 for the charting one or none): each answers the queue. A cancel ends the
     charting song only, and the next starts.
@@ -144,8 +146,10 @@ install need one that passed its gate (else 400): a .failed folder is for a look
 `result` is out has its chart in place (the chart prints it last), so these routes take it at once, while its process
 is still exiting (a second or more, with its state still `running`): the page asks for the results the moment it
 reads that event (the release gate's finding: the Done screen once hid "Install into Clone Hero" after a normal chart).
-  * GET /api/jobs/current/results: {"job", "state", "ok", "folder", "name", "windows_path", "installable",
-    "preview", "lyrics", "art", "listen", "stems", "earlier"} (`earlier`: whether the chart this one replaced was
+  * GET /api/jobs/current/results: {"job", "state", "ok", "folder", "name", "title", "artist",
+    "windows_path", "installable", "left_out", "preview", "lyrics", "art", "listen", "stems", "earlier"} (`title` and
+    `artist`: the song's own, from its song.ini, where `name` is its folder's; `left_out`: what is not in the chart,
+    a line in plain words each (`left_out`), which the page shows under Ready; `earlier`: whether the chart this one replaced was
     kept, in $SONGCHARTER_HOME/replaced/, and is there; `windows_path`: the folder's, Open folder's hover text): the
     preview's overview and pages as URLs with its flags and remarks, `page_s` (PAGE_S, the seconds a page shows) and
     `at`, for each flag {"part", "start", "page"} (`flag_at`: its start read from its text, its page floor(start / page_s) + 1
@@ -237,7 +241,7 @@ from . import home as default_home
 from .jobs import (CLOSING, LIBRARY_ID, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue, NotRunning, Queue,
                    QueueFull, chart_folders, chart_id, chart_seed, edited_by_hand, entry_seed, find_chart,
                    last_chart_is, library, parse_options,
-                   queued_uploads, read_chart, read_report, rechart, stop_orphan, upload_of, version_of)
+                   queued_uploads, read_chart, read_report, rechart, song_named, stop_orphan, upload_of, version_of)
 
 APP = "songcharter"
 PORTS = range(8765, 8785)          # 8765-8784
@@ -751,7 +755,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/status":
             return self._json(200, app.status())
         if path == "/api/queue":
-            return self._json(200, app.queue.snapshot())
+            return self._json(200, {**app.queue.snapshot(), "version": __version__})
         if path == "/api/library":
             return self._json(200, app.library())
         m = JOB_PATH.match(path)
@@ -1475,17 +1479,48 @@ def stems_of(result: dict) -> Path | None:
         return None
 
 
+# what a chart's warnings say of a part or a level that is not in it: assemble.py's two and pipeline.py's one (the
+# tests hold these to the lines those two write)
+EMPTY_PART = re.compile(r"(\w+): no notes are left in this part, so it is not in the chart")
+EMPTY_LEVEL = re.compile(r"(\w+): no (\w+) level, none of the part's notes fit it")
+SILENT_PART = re.compile(r"(\w+): the engine found no notes \(")
+
+
+def left_out(warnings: Iterable[object]) -> list[str]:
+    """What is not in a chart though it was asked for, in plain words, a line for each part: from its report.json's
+    and pipeline.json's warnings (the rest of them are for the details, not for here). In their order."""
+    lines: dict[str, str] = {}
+    levels: dict[str, list[str]] = {}
+    for w in warnings:
+        text = str(w)
+        if m := SILENT_PART.match(text):
+            lines[m[1]] = f"The {m[1]} part is not in this chart: songcharter heard no {m[1]} in the song."
+        elif m := EMPTY_PART.fullmatch(text):
+            lines[m[1]] = f"The {m[1]} part is not in this chart: too little {m[1]} was heard in the song to chart it."
+        elif m := EMPTY_LEVEL.fullmatch(text):
+            named = levels.setdefault(m[1], [])
+            if m[2] not in named:
+                named.append(m[2])
+            names = " or ".join([", ".join(named[:-1]), named[-1]] if len(named) > 1 else named)
+            lines[m[1]] = (f"There is no {names} level for the {m[1]} part: it has too few notes to make "
+                           f"{'one' if len(named) == 1 else 'them'}.")
+    return list(lines.values())
+
+
 def results(job, ref: str = "current") -> dict:
     """GET /api/jobs/<ref>/results (the module docstring), from the job's result event and its pipeline.json; its
     URLs name the job as the request did (`current`, or its id)."""
     result = job.result()
     out: dict[str, Any] = {"job": job.id, "state": job.state, "ok": None, "folder": None, "name": None,
+                           "title": None, "artist": None, "left_out": [],
                            "windows_path": None, "installable": False, "preview": None, "lyrics": None, "art": None,
                            "listen": None, "stems": None, "earlier": False}
     if result is None:
         return out
     folder = Path(str(result.get("folder")))
+    named = song_named(folder)
     out.update(ok=bool(result.get("ok")), folder=str(folder), name=folder.name,
+               title=named["title"] or result.get("title"), artist=named["artist"] or result.get("artist"),
                windows_path=clonehero.windows_path(folder),   # Open folder's hover text
                installable=bool(result.get("ok")) and folder.is_dir(),   # its state may still be running: exiting
                earlier=bool(result.get("earlier")) and Path(str(result["earlier"])).is_dir())
@@ -1493,6 +1528,9 @@ def results(job, ref: str = "current") -> dict:
     later = later_chart(result, pipeline)   # its work folder's record is a later chart's (M8-14's versions)
     if later:   # read as if there were none, as the library does: not that chart's preview, lyrics, art or stems
         pipeline = {}
+    report = read_report(folder)
+    out["left_out"] = left_out([w for record in (pipeline, report) if isinstance(record, dict)
+                                and isinstance(record.get("warnings"), list) for w in record["warnings"]])
     pv = pipeline.get("preview")
     where = Path(result["preview"]) if result.get("preview") and not later else None
     if where is not None and (where / "overview.png").is_file():

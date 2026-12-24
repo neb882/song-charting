@@ -3365,16 +3365,17 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     "This song is already in the list: it is charting now." (or "it is charted in its turn.", or, paused, "press
     Carry on to chart it."); a finished song may be charted again. The form's errors sit under it, a screen below
     the top "Chart it" at 700 px, so they are scrolled into view (centred) when shown.
-  - **The drop zone** opens the file chooser on Enter or Space (it had a tab stop and no key handler), and **the
-    update notice** is hidden while a chart runs (its line says to close the songcharter window, which would stop
-    the chart) and shown again at its end.
+  - **The drop zone** opened the file chooser on Enter or Space (it had a tab stop and no key handler; since then its
+    button is the keyboard's stop: "The page keeps what he is looking at", below), and **the update notice** is hidden
+    while a chart runs (its line says to close the songcharter window, which would stop the chart) and shown again at
+    its end.
   - Left for a UI pass after v0.4 (M5-99): the review's items 5-10 (the quick or best choice among them), and a
     finer estimate from the last charts' stage times. Items 5-8 and 10 and the gate's two notes are M8-04 (below);
     item 9, the queue, is M8-10 after its design note (docs/work-orders/M8-10-queue.md, "Design").
 - **The UI pass after v0.4** (M8-04: the second model's review's items 5-8 and 10, and the v0.4.0 gate's two notes)
   [code]:
-  - **The built folder:** the Done screen's sentence names the song by its folder's name ("Made-Up Band - A Song is
-    charted and passed its check."), not the Linux path he cannot open; a build that failed its check is named
+  - **The built folder:** the Done screen's sentence names the song by its folder's name (since then by its own
+    title and artist, below), not the Linux path he cannot open; a build that failed its check is named
     without its ".failed". Under it, **Open folder** (`POST /api/open {"what": "built"}`: the server opens its own
     current result's folder, a failed one too, which is for a look; no path is read from the request), before an
     install too, with the folder's Windows form (`\\wsl.localhost\...`) only as the button's hover text. A folder
@@ -3700,6 +3701,51 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     Install asked "Version 1 of this song is in Clone Hero now (...). Replace it with version 2?"; with the song file
     gone, the drop screen asked for it again. No horizontal scroll at 700 px; the console lines were Chromium's own
     for the 400 and 409 answers; no script error.
+- **The page keeps what he is looking at** (audit order 3, from an audit of the page in a real browser)
+  [tests/test_ui_browser.py]. While the list charts on, a song's end and the next one's start replaced the Done screen
+  he had open: the sound played on with nothing to stop it, and a half-typed spot was gone.
+  - **Two kinds of change.** His own press (Chart it, Add a song, Look, Back, Carry on, Chart it differently, a drop
+    that gives the options) goes to a screen: `goTo` puts its heading at the top of the window with the focus. A
+    change from the server never takes the focus, and while he is at something (`staying`: the form, a finished
+    song's screen, an upload; or typing in Your charts) it changes the card and the lists only, and one line at the
+    foot of the window says "<song> is ready: Look". Carry on never takes the options form away, which stays with its
+    songs and what he typed, and neither does an answer that comes after a song he has just dropped (Chart it's, a
+    Look's). The card's heading says "Finished", "Stopped" or "Paused" once nothing more starts. Only the end of a
+    chart he is following on the progress screen still brings its Done screen to the top (M7-10). Over the options
+    form the line has no Look, which would drop the form: the song is in the list under it. The lines are at the foot,
+    stuck to the window, so that they are seen wherever he has scrolled to and nothing above them moves.
+  - **The sound** stops on every way out of the Done screen (`leaveDone`, called by `show`), and a Listen, a result, a
+    Look, an install or a zip's message answered after he went to another song is dropped (the zip itself is saved).
+    **A half-typed spot** is kept by its chart's id for as long as the page is loaded, and is there again when he
+    comes back to that chart.
+  - **One drop for the whole page.** Files can be dropped anywhere on any screen; an overlay says so while they are
+    over the page. A link or a piece of text gets the pointer that says no and a line that says why (from a browser,
+    dragging a song's link is the usual mistake); text dropped into a field is left to the browser. A folder is read
+    one level deep, before anything is uploaded: its song files in their names' order ("2" before "10"), up to the
+    room the list has (20 songs); what was left out is named. Folders inside it are not read, so an artist's whole
+    collection is never uploaded by accident. A drop during an upload joins it, and one onto the open form joins that:
+    what he has typed stays. The kinds of song file are listed in app.js as in `server.AUDIO` (a test compares them),
+    so a text file is refused at once.
+  - **Add a song** is at the top of the Done screen too, and the finished songs of earlier evenings are folded in
+    "Your songs" as "Earlier songs (n)".
+  - **One banner** when two reads of the list in a row get no answer (every 5 s, each given up after 20 s), at the top
+    of the window on every screen, gone at the first answer. When the songcharter that answers has another version
+    (`/api/queue` carries it), the page loads itself again, as its own code is the old one's; so does a page that
+    had given up on its chart. Never over something it would lose (`unsaved`: the form, an upload, a field in use, text
+    typed and not sent, the sound he listens to): another version's page waits for the end of that, and a chart given
+    up on is followed again where he is, as it may have run on while the PC slept.
+  - **The song's own name:** a folder's name cannot hold every character of a title, so the build's `result` event
+    carries `title` and `artist`, as the song.ini has them, and every screen shows them; the folder's name is the
+    hover text. A finished song of an older version has them from its song.ini on its Done screen.
+  - **What is not in the chart** is said under "Ready": the build's lines for a level or a part with too few notes
+    (`server.left_out`, from the report's warnings) as "There is no Easy level for the drums part: it has too few
+    notes to make it." The technical warnings stay in the fold.
+  - **Colours and the keyboard:** the words on a filled button have a colour of their own (`--on-accent`), as white on
+    the dark scheme's light blue was 2.5 to 1; every text colour is now at least 4.5 to 1 on what is under it. The
+    file inputs are out of sight but not `hidden`, so Tab reaches them. One polite live region says what happened,
+    never a clock.
+  - **The browser checks** run in CI's suite with the runner's own Chrome, driven over its debugging pipe by
+    tests/chrome.py (no package added): the real server and its Listen, with a stand-in for the chart program.
 - **Status** [code]: screens 1 to 3 built in M4-04; in M4-06 the Done screen (the preview's overview and pages, "Worth a look" from its flags, the zip, Install into Clone Hero, Another folder, Open folder), the "Paste lyrics" box (the text handed to the chart through a memory file, never written to disk or logged; the lyrics rule allows the app's state folder until the song is charted, never the diagnostics, a log or a report), and the diagnostics bundle (`diagnostics.py`, `songcharter diagnostics --out PATH`, `/api/diagnostics`: logs, `doctor.json`, settings and a MANIFEST.txt, every file checked by name, size and first bytes; no audio, chart, image or pasted text). In M4-11 the "Album art" and "Background image" pickers and the album art on the Done screen (§2.16). In M6-09 the Done screen's "Listen" (§2.17). In M7-10 the estimate, the folded stages, the install first, the tab's title, the wake lock, the drop zone's keys and the update notice put away while a chart runs (above). Quick fixes, Preview in Clone Hero and the polish workspace are not built.
 
 ### 4.6 CI (with the Windows build)

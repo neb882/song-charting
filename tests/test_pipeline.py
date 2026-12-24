@@ -453,6 +453,9 @@ def test_an_engine_without_notes_leaves_its_part_out(tmp_path, own_cache, monkey
                  "drums,bass", "--album", "A", "--year", "2001", "--artist", "  "])
     out, err = capsys.readouterr()
     assert code == 0, err
+    from songcharter.ui.server import left_out   # the page's words for it, read from this very line
+    said = [x.split("warning: ", 1)[1] for x in err.splitlines() if "bass: the engine found no notes" in x]
+    assert left_out(said) == ["The bass part is not in this chart: songcharter heard no bass in the song."]
     assert "bass: the engine found no notes" in err and "[6/7] assemble" in err and "] guitar:" not in err
     work = default_work(own_cache, tmp_path / "song.flac")
     cfg = json.loads((work / "assemble.json").read_text(encoding="utf-8"))
@@ -1095,6 +1098,7 @@ def test_chart_events(charted, tmp_path, monkeypatch, capsys):
     assert [e["text"] for e in events if e["event"] == "warning"] == report["warnings"]
     assert kinds.index("fallback") < kinds.index("stage_end:separate")   # as it happens
     assert events[-1] == {"event": "result", "ok": True, "exit": 0, "folder": str(tmp_path / "Sóng ♫"),
+                          "title": report["metadata"]["name"], "artist": report["metadata"]["artist"],
                           "work": str(work), "preview": str(work / "preview"), "stems": None, "earlier": None,
                           "summary": out.rstrip("\n")}
     assert EVENT not in out and "Sóng ♫" in out

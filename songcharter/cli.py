@@ -464,7 +464,8 @@ def main(argv: list[str] | None = None) -> int:
     code = 0 if result.ok else 1
     if events:
         sys.stdout.flush()   # the summary before the result in a stream that merges the two
-        _event({"event": "result", "ok": result.ok, "exit": code, "folder": str(result.folder), "work": str(done.work),
+        _event({"event": "result", "ok": result.ok, "exit": code, "folder": str(result.folder),
+                "title": done.metadata.get("name"), "artist": done.metadata.get("artist"), "work": str(done.work),
                 "preview": str(done.work / "preview") if done.preview else None,
                 "stems": str(done.stems) if done.stems is not None else None,
                 "earlier": str(result.earlier) if result.earlier is not None else None,
