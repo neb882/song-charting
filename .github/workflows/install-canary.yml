@@ -6,8 +6,8 @@
 # deleted, and nothing said so for weeks.
 #
 # A red run means that nobody can install songcharter, or that a file it downloads is gone from an address: the install
-# then went on from another address, or without allin1 or the new engine, and says so in its log. A red scheduled run opens an issue in
-# this repository, or adds a comment to the one still open. A run started by hand never does.
+# then went on from another address, or without allin1 or the new engine, and says so in its log. A red scheduled run
+# opens an issue in this repository, or adds a comment to the one still open. A run started by hand never does.
 name: install canary
 
 on:
@@ -114,7 +114,9 @@ jobs:
       - name: The new engine, and the clip with it
         if: matrix.lane == 'cpu'
         run: |
-          docker exec -u friend -e HOME=/home/friend -w /home/friend pc bash -euo pipefail -c '
+          docker exec -u friend pc bash -euo pipefail -c '
+            export HOME=~friend
+            cd
             home=~/.local/share/songcharter
             state=$("$home/runtime/env/bin/python" -c "import json, sys; got = json.load(open(sys.argv[1])).get(\"engine3\"); print(\"none\" if got is None else \"whole\" if got[\"ready\"] else \"missing: \" + \", \".join(got[\"missing\"]))" "$home/runtime/runtime.json")
             echo "the new engine: $state"
@@ -126,8 +128,8 @@ jobs:
             ~/.local/bin/songcharter chart /clip.wav --out ~/Songs/Clip3 --device cpu --engine fretformer3
             "$home/runtime/env/bin/python" /ci/check_gate.py ~/Songs/Clip3 /clip.wav.json'
 
-      # an install that found its file elsewhere, or went on without allin1 or the new engine, ends well: this says so before the last
-      # address goes too
+      # an install that found its file elsewhere, or went on without allin1 or the new engine, ends well: this says so
+      # before the last address goes too
       - name: Nothing it downloads is gone
         run: |
           docker exec pc bash -c 'cat ~friend/install.log' > "$RUNNER_TEMP/install.log"
