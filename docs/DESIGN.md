@@ -3711,8 +3711,11 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     one form, as before.
   - **What is no longer offered** falls back to the default, never an error: a value this version does not know, a
     damaged file, Best on a PC whose guitar charts on the CPU (which leaves the Best kept, for when the card is back).
+    Best with instruments that leave the guitar out starts as Quick too: it is more guitar takes, and is refused there.
   - **A song file charted before** gets the title and artist of its last chart in the library back in the form, when
     they are not what songcharter makes of the file by itself (`server.corrected`): a title you corrected once.
+    Renaming the file corrects it too: upload.json keeps every name the file was dropped under (`names`), and a title
+    that came from one of them is not a correction. An upload no song has used for 7 days is pruned, its names with it.
 - **How it played, and Chart it differently** (M8-14, the owner's approval of 2026-11-09 after two advisors found the
   project's success measure, whether the friend enjoys playing the charts, resting on one sentence of his) [code]:
   - **How did it play?** On the Done screen of a chart that passed and under each such chart in Your charts, one

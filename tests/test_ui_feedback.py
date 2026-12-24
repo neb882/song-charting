@@ -1031,6 +1031,22 @@ def test_a_damaged_spot_is_left_out_and_the_rest_still_works(lib, tmp_path):
         "spots"]] == [{**good, "part": "not said"}]
 
 
+@pytest.mark.parametrize("part", [{"a": 1}, ["drums"], "kazoo", "Drums", 3, True])
+def test_a_damaged_part_is_not_said(lib, part):
+    """A saved spot whose instrument is none songcharter knows: the spot is kept and its instrument reads as not said,
+    on the page and in the zip, with the guitar's notes as for any such spot (breaks: the saved value sent on as it
+    is; a TypeError on one that cannot be looked up)."""
+    (lib.first / "notes.chart").write_text(DRUM_NOTES, encoding="utf-8", newline="")
+    path = FB.path_for(lib.home, V1)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"chart": V1, "rating": 3, "notes_sha": FB.notes_id(lib.first), "spots": [
+        {"id": "0a0b0c0d", "at": 8, "part": part, "reasons": ["great"], "note": None}]}), encoding="utf-8")
+    status, fb = get(lib, by_id(V1, "/feedback"))
+    assert status == 200 and [(x["id"], x["part"]) for x in fb["spots"]] == [("0a0b0c0d", None)]
+    (spot,) = sent_feedback(lib)["charts"][0]["spots"]
+    assert (spot["part"], spot["around"]["part"]) == ("not said", "guitar")
+
+
 def test_a_saved_time_too_long_for_a_float_is_left_out(lib):
     """The second review's R2: a saved spot whose `at` is a whole number too long for a float is left out where it is
     read, as any damaged spot; the record, the library and a rating still answer 200 (break: math.isfinite on it, an
@@ -1729,9 +1745,11 @@ def test_a_feedback_json_too_big_goes_without_the_notes(tmp_path, monkeypatch):
 
 # ------------------------------------------------------------------------------------------------ a spot's instrument
 
-# NOTES with an Expert drum part: a kick with a red pad at 8 s, a yellow cymbal, a double kick and a yellow tom after
+# NOTES with an Expert drum part: a kick with a red pad at 8 s, a yellow cymbal, a double kick and a yellow tom after,
+# then a blue cymbal, a blue tom, a green cymbal and a green tom
 DRUM_NOTES = NOTES + ("[ExpertDrums]\r\n{\r\n  3072 = N 0 0\r\n  3072 = N 1 0\r\n  3168 = N 2 0\r\n  3168 = N 66 0\r\n"
-                      "  3264 = N 32 0\r\n  3360 = N 2 0\r\n}\r\n")
+                      "  3264 = N 32 0\r\n  3360 = N 2 0\r\n  3456 = N 3 0\r\n  3456 = N 67 0\r\n"
+                      "  3552 = N 3 0\r\n  3648 = N 4 0\r\n  3648 = N 68 0\r\n  3744 = N 4 0\r\n}\r\n")
 
 
 def sent_feedback(ctx, name="spots.zip") -> dict:
@@ -1745,7 +1763,7 @@ def test_a_drum_spot_names_the_drums_and_holds_drum_hits(lib):
     """Order 10's first "done when": a spot marked on the drums is saved and sent as the drums', with the drum hits
     around it (the pad, the cymbal, the double kick), and one on the guitar at the same time has the guitar's notes;
     an instrument with no notes in the notes.chart says so (breaks: the part not saved; the guitar's notes around
-    every spot; a cymbal or a double kick lost)."""
+    every spot; a pad called another's; a cymbal, on any of its three pads, or a double kick lost)."""
     (lib.first / "notes.chart").write_text(DRUM_NOTES, encoding="utf-8", newline="")
     for part, reasons in (("drums", ["pattern_changes", "wrong_drum"]), ("guitar", ["too_many_chords"]),
                           ("bass", ["great"])):
@@ -1761,7 +1779,11 @@ def test_a_drum_spot_names_the_drums_and_holds_drum_hits(lib):
         {"s": 8.0, "tick": 3072, "pad": "red", "cymbal": False, "double_kick": False},
         {"s": 8.25, "tick": 3168, "pad": "yellow", "cymbal": True, "double_kick": False},
         {"s": 8.5, "tick": 3264, "pad": "kick", "cymbal": False, "double_kick": True},
-        {"s": 8.75, "tick": 3360, "pad": "yellow", "cymbal": False, "double_kick": False}]
+        {"s": 8.75, "tick": 3360, "pad": "yellow", "cymbal": False, "double_kick": False},
+        {"s": 9.0, "tick": 3456, "pad": "blue", "cymbal": True, "double_kick": False},
+        {"s": 9.25, "tick": 3552, "pad": "blue", "cymbal": False, "double_kick": False},
+        {"s": 9.5, "tick": 3648, "pad": "green", "cymbal": True, "double_kick": False},
+        {"s": 9.75, "tick": 3744, "pad": "green", "cymbal": False, "double_kick": False}]
     assert spots["guitar"]["part"] == "guitar" and all("frets" in n for n in spots["guitar"]["notes"])
     assert len(spots["guitar"]["notes"]) == 5
     assert spots["bass"] == {"why": "the chart has no Expert bass part"}
@@ -1866,7 +1888,22 @@ def test_an_older_songcharters_spots_still_load(lib):
     assert (new["part"], new["around"]["part"]) == ("drums", "drums")
     assert [x["part"] for x in charts[V1]["earlier"][0]["spots"]] == ["not said"]
     (only,) = charts[drums]["spots"]
-    assert (only["part"], only["around"]["part"], len(only["around"]["notes"])) == ("not said", "drums", 5)
+    assert (only["part"], only["around"]["part"], len(only["around"]["notes"])) == ("not said", "drums", 9)
+
+
+def test_drum_hits_count_in_the_files_notes(lib, monkeypatch):
+    """The cap on a file's notes (AROUND_TOTAL) holds over every instrument: a drum spot's hits are taken from it, so
+    the spot after them has what is left, and the nearest are kept (break: only the guitar's and the bass's counted,
+    and a file past its size)."""
+    (lib.first / "notes.chart").write_text(DRUM_NOTES, encoding="utf-8", newline="")
+    monkeypatch.setattr(FB, "AROUND_TOTAL", 9 + 2)
+    for at, part in (("0:08", "drums"), ("0:09", "guitar"), ("0:10", "drums")):
+        assert post(lib, by_id(V1, "/feedback"), {"add": {"at": at, "part": part, "reasons": ["great"]}})[0] == 200
+    drums, guitar, none = (x["around"] for x in sent_feedback(lib)["charts"][0]["spots"])
+    assert (len(drums["notes"]), drums["left_out"]) == (9, 0)
+    assert [n["s"] for n in guitar["notes"]] == [4.667, 6.0] and guitar["left_out"] == 3
+    assert (none["notes"], none["left_out"]) == ([], 9)
+    assert guitar["why"] == none["why"] == "at most 11 notes in this file, reached"
 
 
 def test_a_charts_instruments_are_those_with_notes():

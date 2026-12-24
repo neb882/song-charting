@@ -23,7 +23,7 @@ import chrome
 import songcharter
 from songcharter import wsl
 from songcharter.audio import ffmpeg_exe
-from songcharter.ui import feedback
+from songcharter.ui import feedback, remembered
 from songcharter.ui import jobs as J
 from songcharter.ui import server as S
 
@@ -747,9 +747,10 @@ DRUMS = ["Wrong drum or cymbal", "Missing notes", "Extra notes", "The pattern ch
 def test_a_spot_says_which_instrument(page):
     """A chart of three instruments: the form asks which, says so when none is chosen, offers the drums their own
     reasons and no chords, and lists the spot with its instrument; a reason that goes with the change of instrument is
-    not sent; a rating saved keeps the instrument chosen; the next chart's form starts with the last one chosen. A
-    chart of one instrument asks nothing. An older songcharter's spots read "Instrument not said" (breaks: the radios
-    missing; a hidden reason still ticked; the old spot called the guitar's)."""
+    not sent; a rating saved keeps the instrument chosen, whatever the last spot's was; the next chart's form
+    starts with the last one chosen. A chart of one instrument asks nothing. An older songcharter's
+    spots read "Instrument not said" (breaks: the radios missing; a hidden reason still ticked; the old spot called the guitar's; the last spot's instrument taken over the
+    one chosen, which sends a drum complaint as the guitar's)."""
     for name, parts, old in (("Three Kites", ("guitar", "bass", "drums"), [(8, ["too_many_chords"], None)]),
                              ("Two Kites", ("guitar", "drums"), ()), ("One Kite", ("drums",), [(5, ["great"], None)])):
         library(page, name, parts, old)
@@ -773,6 +774,7 @@ def test_a_spot_says_which_instrument(page):
     mark(b, "#three")
     assert b.text("#three .feedback-msg") == "Tick at least one reason."
     tick(b, "#three", "Wrong drum or cymbal")
+    remembered.keep_spot_part(page.home, "guitar")   # as a spot marked in another window: the rating's answer has it
     b.js("void ([...document.querySelectorAll('#three button.rate')][3].id = 'four')")
     b.click("#four")
     b.wait("document.querySelector('#three summary').innerText.includes('4 of 5')")
@@ -815,10 +817,10 @@ FIRST_TIME = {"instruments": ["guitar", "bass", "drums"], "levels": ["expert"], 
 def test_a_second_song_starts_as_last_time_and_says_so(page):
     """Order 10's third "done when", in the browser: the first song's form has the defaults and no line; charted with
     other options, the next song's form starts with them and says "As last time: ..." by the top "Chart it"; a change
-    makes it "Last time: ...", in its place; "Back to the defaults" puts every option back, leaves the song's title and
-    lyrics, takes the line away and never lands on "Chart it"; charted so, the next form says nothing; the device is
-    not remembered (breaks: the form not filled in; the line missing, or said of a form he has changed; the title
-    lost; Best ticked with the takes left empty, which charts Quick)."""
+    makes it "Last time: ...", in its place; "Back to the defaults" puts every option back, leaves the song's title,
+    lyrics and picture, takes the line away and never lands on "Chart it"; charted so, the next form says nothing;
+    the device is not remembered (breaks: the form not filled in; the line missing, or said of a form he has
+    changed; the title or the picture lost; Best ticked with the takes left empty, which charts Quick)."""
     b = page.open()
     b.drag([page.song("Glass Harbour")])
     b.wait("!document.getElementById('options-screen').hidden && state.up === null")
@@ -850,7 +852,14 @@ def test_a_second_song_starts_as_last_time_and_says_so(page):
     assert b.text("#last-time") == f"As last time: {line}"
     b.js("""void ((f) => { f.title.value = "My Own Title"; f.lyrics.value = "zib zab"; f.device.value = "cpu"; })(
          document.getElementById("options").elements)""")
+    b.js("""void document.createElement("canvas").toBlob((png) => { const d = new DataTransfer();
+         d.items.add(new File([png], "Made-Up Cover.png", { type: "image/png" }));
+         const file = document.getElementById("album_art-file");
+         file.files = d.files; file.dispatchEvent(new Event("change")); })""")
+    b.wait("state.images.album_art")
+    cover = b.js("state.images.album_art")
     b.click("#to-defaults")
+    assert b.js("readOptions().album_art") == cover   # his picture is the song's, not a habit
     assert ticked(b) == FIRST_TIME and not b.shown("#last-time")
     assert b.js("((f) => [f.title.value, f.artist.value, f.lyrics.value, f.device.value])("
                 "document.getElementById('options').elements)") == ["My Own Title", "The Placeholders", "zib zab", "auto"]

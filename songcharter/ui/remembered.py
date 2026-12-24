@@ -52,6 +52,8 @@ class Choice:
     default: Any                      # one of them, or a tuple of them where several can be ticked
     words: Callable[[Any], str]       # what "As last time: ..." says of a value that is not the default
     sent: Callable[[Mapping[str, Any]], Any] | None = None   # its value in the options sent, when not under its key
+    fits: Callable[[Mapping[str, Any]], bool] | None = None  # whether it can be made with the values of the choices
+    # above it: its default when not, so the form never starts as one that is refused
 
 
 CHOICES = (
@@ -59,7 +61,8 @@ CHOICES = (
     Choice("levels", DIFFICULTIES, ("expert",), listed),
     Choice("one_audio", (False, True), False, lambda v: "one audio file"),
     Choice("stems", (False, True), False, lambda v: "the separated instruments saved too"),
-    Choice("how", ("quick", "best"), "quick", lambda v: "Best chart", _how),
+    Choice("how", ("quick", "best"), "quick", lambda v: "Best chart", _how,
+           lambda values: "guitar" in values["instruments"]),   # Best is more guitar takes
 )
 
 
@@ -104,7 +107,7 @@ def form(home: Path, offered: Mapping[str, Sequence] | None = None) -> dict:
         can = (offered or {}).get(c.key, c.values)
         default = _fit(c, can, list(c.default) if isinstance(c.default, tuple) else c.default)
         defaults[c.key] = can[0] if default is None else default
-        last = _fit(c, can, kept.get(c.key))
+        last = _fit(c, can, kept.get(c.key)) if c.fits is None or c.fits(values) else None
         values[c.key] = defaults[c.key] if last is None else last
         if values[c.key] != defaults[c.key]:
             words.append(c.words(values[c.key]))

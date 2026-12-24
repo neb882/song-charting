@@ -739,6 +739,15 @@ def read_upload(home: Path, upload_id: Any, kind: str = "song") -> dict | None:
     return {**record, "path": str(path)}
 
 
+def upload_names(home: Path, upload_id: str, name: str) -> list[str]:
+    """Every name this song file has been dropped under, `name`, the one it has now, last, from its upload.json as
+    it stands: a file renamed to put its title right is the same upload (`corrected`)."""
+    record = read_upload(home, upload_id) or {}
+    had = record.get("names", [record.get("name")])   # an older songcharter kept the last name alone
+    had = [x for x in had if isinstance(x, str) and x != name] if isinstance(had, list) else []
+    return [*had, name]
+
+
 def prune_uploads(home: Path, days: float = UPLOAD_DAYS, now: float | None = None,
                   keep: Iterable[str] = ()) -> list[str]:
     """Delete the uploads (and stray partial uploads) last touched more than `days` ago, but those in `keep` (the
@@ -1583,11 +1592,16 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(415, audio.unreadable(name))
         tags = pipeline.read_tags(dest)
         meta, origin = pipeline.song_metadata(Path(name), tags, {})   # the name as dropped, not its safe form
-        self._keep(target, dest, {"id": target.name, "name": name, "file": dest.name, "bytes": n, "sha256": key,
-                                  "metadata": meta, "origin": origin, "seconds": seconds, "uploaded": time.time()})
+        names = upload_names(self.app.home, target.name, name)
+        self._keep(target, dest, {"id": target.name, "name": name, "names": names, "file": dest.name, "bytes": n,
+                                  "sha256": key, "metadata": meta, "origin": origin, "seconds": seconds,
+                                  "uploaded": time.time()})
         self.app.log(f"upload {target.name}: {name} ({n} bytes" + (f", {seconds} s)" if seconds else ")"))
-        # what songcharter itself would call it, whoever named the file: the pipeline sees its safe, shorter name
-        made = [meta, pipeline.song_metadata(dest, tags, {})[0], {"name": Path(name).stem}, pipeline.DEFAULTS]
+        # what songcharter itself would call it under each name it has had; the pipeline sees the safe, shorter one
+        made = [pipeline.DEFAULTS]
+        for x in map(Path, names):
+            made += [pipeline.song_metadata(x, tags, {})[0], {"name": x.stem},
+                     pipeline.song_metadata(Path(cache.safe_name(x.stem) + x.suffix.lower()), tags, {})[0]]
         meta, origin = pipeline.song_metadata(Path(name), tags, corrected(self.app.home, target.name, made))
         return {"id": target.name, "name": name, "bytes": n, "tags": meta, "origin": origin, "seconds": seconds}
 
@@ -1649,7 +1663,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def corrected(home: Path, upload: str, made: Iterable[dict]) -> dict[str, str]:
     """The title and artist ("name", "artist") that this song file's last chart in the library was given, where they
-    are not what songcharter makes of the file by itself (`made`): a title somebody corrected, for the form."""
+    are not what songcharter makes of the file by itself (`made`, under each name it has had): a title somebody
+    corrected, for the form."""
     charts = [(f, read_report(f)) for f in chart_folders(home) if upload_of(f) == upload]
     charts = [(f, r["config"]["metadata"]) for f, r in charts if r is not None and isinstance(r.get("config"), dict)
               and isinstance(r["config"].get("metadata"), dict)]

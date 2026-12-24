@@ -79,11 +79,23 @@ def test_a_pc_without_a_gpu_does_not_offer_best(tmp_path):
     R.keep(tmp_path, {"takes": 4})
     cpu = {"how": ("quick",)}
     assert R.form(tmp_path, cpu) == {"values": DEFAULTS, "defaults": DEFAULTS, "words": ""}
-    R.keep(tmp_path, {"instruments": ["bass"]}, cpu)
-    assert R.form(tmp_path, cpu)["words"] == "Bass only"
-    assert R.form(tmp_path)["words"] == "Bass only, Best chart"
+    R.keep(tmp_path, {"instruments": ["guitar", "bass"]}, cpu)
+    assert R.form(tmp_path, cpu)["words"] == "Guitar and Bass"
+    assert R.form(tmp_path)["words"] == "Guitar and Bass, Best chart"
     # what a later engine's "how" might drop for good: a default no longer offered is the first that is
     assert R.form(tmp_path, {"how": ("best",)})["defaults"]["how"] == "best"
+
+
+def test_best_is_not_filled_in_without_the_guitar(tmp_path):
+    """Best is more guitar takes: remembered with instruments that leave the guitar out (a song charted while the
+    graphics card was away), the form starts with Quick and the line says nothing of it; Best is back with the guitar
+    (break: a form that is refused as it was filled in)."""
+    R.keep(tmp_path, {"takes": 4})
+    R.keep(tmp_path, {"instruments": ["drums"], "stems": True}, {"how": ("quick",)})
+    assert R.form(tmp_path) == {"values": {**DEFAULTS, "instruments": ["drums"], "stems": True}, "defaults": DEFAULTS,
+                                "words": "Drums only, the separated instruments saved too"}
+    R.keep(tmp_path, {}, {"how": ("quick",)})
+    assert R.form(tmp_path)["words"] == "Best chart"
 
 
 def test_a_number_of_takes_typed_is_neither_quick_nor_best(tmp_path):
@@ -172,6 +184,24 @@ def test_best_is_remembered_where_the_guitar_charts_on_the_gpu(named):
     assert named.app.last()["values"]["how"] == "quick" and named.app.last()["words"] == ""
 
 
+def test_the_form_as_filled_in_is_taken(named):
+    """The graphics card there, away for a song without the guitar, then back: the next form, sent as it stands, is
+    taken (break: Best with the drums only, a 400)."""
+    options = {"instruments": ["drums"], "levels": ["expert"]}
+    named.app.doctor = lambda: GPU
+    named.app.remember({"takes": 4})
+    named.app.doctor = lambda: DOCTOR
+    named.app.remember(options)
+    named.app.doctor = lambda: GPU
+    up = upload_song(named, wav_bytes(named.tmp), "One.wav")
+    values = up["last"]["values"]
+    assert (values["instruments"], values["how"]) == (["drums"], "quick")
+    takes = {"quick": {}, "best": {"takes": 4}}[values["how"]]   # as app.js's choose() sends it
+    status, answer = post(named, "/api/jobs", {"upload": up["id"], "options": {
+        "instruments": values["instruments"], "levels": values["levels"], **takes}})
+    assert status == 202, answer
+
+
 def test_a_song_charts_though_its_options_cannot_be_remembered(named, monkeypatch):
     """A full disk while the choices are written: logged, and the song is in the queue all the same, answered 202
     (break: a 500 for a song that charts)."""
@@ -215,3 +245,35 @@ def test_a_file_charted_before_gets_its_corrected_title_back(named):
     assert (other["tags"]["name"], other["tags"]["artist"]) == ("Another", "Somebody Made Up")
     record = json.loads((named.home / "uploads" / plain["id"] / "upload.json").read_text(encoding="utf-8"))
     assert record["metadata"]["name"] == own["name"][0]   # the file's own stays what the folder's name comes from
+
+
+def test_a_renamed_file_gets_its_new_name(named):
+    """A wrong title put right by renaming the song file: charted with the form as the page fills it (every field sent,
+    so the chart cannot say which was typed), then dropped again under its new name, and again under a third: the new
+    name's title and artist each time, though the last chart has the old name's; a title he typed is still given back
+    under any name; and an upload.json an older songcharter wrote says what its name was (break: the old automatic
+    title back over his new one, marked as given)."""
+    data = wav_bytes(named.tmp)
+
+    def drop(name):
+        up = upload_song(named, data, name)
+        return up["id"], (up["tags"]["name"], up["tags"]["artist"]), (up["origin"]["name"], up["origin"]["artist"])
+
+    def chart(upload, title, artist):
+        assert post(named, "/api/jobs", {"upload": upload, "options": {"title": title, "artist": artist}})[0] == 202
+        wait_idle(named.app)
+
+    wrong = "Wrong Made Up Band - A Wrong Made Up Song Title Longer Than Forty Characters.wav"   # its safe name is cut
+    upload, first, _ = drop(wrong)
+    record = named.home / "uploads" / upload / "upload.json"
+    before = json.loads(record.read_text(encoding="utf-8"))
+    del before["names"]
+    record.write_text(json.dumps(before), encoding="utf-8")   # as songcharter 0.5 wrote it
+    chart(upload, *first)
+    auto = ("file name", "file name")
+    assert drop("Right Band - Right Title.wav")[1:] == (("Right Title", "Right Band"), auto)
+    assert drop("Right Band - Righter Title.wav")[1:] == (("Righter Title", "Right Band"), auto)
+    assert drop(wrong)[1:] == (first, auto)
+    chart(upload, "My Own Title", "Right Band")
+    assert drop("Right Band - Right Title.wav")[1:] == (("My Own Title", "Right Band"), ("given", "file name"))
+    assert drop("Third Band - Third Title.wav")[1:] == (("My Own Title", "Third Band"), ("given", "file name"))
