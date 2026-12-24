@@ -6,16 +6,20 @@
 # <version> is HEAD's __version__, which pyproject.toml's version matches, optionally with a suffix (CI's
 # <version>-ci-<sha>); another is refused (exit 2) before anything is written.
 # Writes into <out>:
-#   songcharter-<version>.tar.gz   `git archive` of HEAD (committed files only), with the prefix songcharter-<version>/,
-#                                  and HEAD's packaging/NOTICE.txt added at its root (beside LICENSE);
-#                                  check_no_audio.py checks every member before it counts
+#   songcharter-<version>.tar.gz   `git archive` of HEAD's files on the list below ($app_files; committed files only),
+#                                  with the prefix songcharter-<version>/, and HEAD's packaging/NOTICE.txt added at its
+#                                  root (beside LICENSE); check_no_audio.py checks every member before it counts
 #   install.sh                     packaging/linux/install.sh with its @...@ values filled in: the version, the
 #                                  tarball's SHA-256, the release URL prefix, NOTICE.txt at the release's tag (the
 #                                  guide's link, which the licence prompt names on a first install), and uv's release
 #                                  tarball with the SHA-256 published beside it (which must be the one pinned here)
 #   SHA256SUMS                     both files'
 #   GUIDE.md                       docs/guide/windows-wsl.md with {{VERSION}} and {{INSTALL_SHA256}} (install.sh's
-#                                  SHA-256) filled in: the friend's guide, and the release's notes
+#                                  SHA-256) filled in, its line that calls it a template left out, and "What's new"
+#                                  (docs/CHANGES.md's newest entry) before its first section: the friend's guide, and
+#                                  the release's notes, whose "What's new" the page shows (songcharter/updates.py)
+# docs/CHANGES.md's newest entry must be <version>'s, else it is refused too (exit 2). For a version with a suffix, which
+# is never published, "Next" (work that is not out yet) will do.
 # Needs git, curl and Python 3 ($PYTHON, default python3). The guide's line fetches install.sh from
 # https://github.com/neb882/song-charting/releases/download/v<version>/ and checks it by SHA-256.
 set -euo pipefail
@@ -44,6 +48,24 @@ if [ -z "$want" ] || [ "$(base "$version")" != "$want" ] || [ "$(base "$head_pro
     "(then uv lock) and commit first" >&2
   exit 2
 fi
+# What's new: the newest entry of HEAD's docs/CHANGES.md, whose head says how to write one. A line there is one line,
+# "- " and plain words; none may hold what the check of the guide's one install line counts (linux.d/70-release.sh)
+changes=$(git -C "$root" cat-file blob HEAD:docs/CHANGES.md)
+entry=$(sed -n 's/^## //p' <<<"$changes" | head -n 1)
+news=$(awk '/^## / { n++; next } n == 1 && NF' <<<"$changes")
+if [ "$entry" != "$want" ] && { [ "$entry" != Next ] || [ "$version" = "$want" ]; }; then
+  echo "build.sh: docs/CHANGES.md's newest entry is '$entry', not $want: say there what is new in $want (rename the" \
+    "entry Next, if that is it) and commit first" >&2
+  exit 2
+fi
+if [ -z "$news" ] || grep -qv '^- [^ ]' <<<"$news" || grep -qE 'curl|wget|\| *(ba)?sh|\{\{|\}\}' <<<"$news"; then
+  echo "build.sh: docs/CHANGES.md's entry $entry is not a list of plain lines, each \"- \" and one line, with no" \
+    "command in it:" "$news" >&2
+  exit 2
+fi
+# What the installed program needs, and nothing else: a new folder is in no release until it is on this list
+# (tests/test_install.py: every path the install and the program read is in the tarball)
+app_files=(songcharter packaging tools eval/tools/autochart LICENSE README.md pyproject.toml uv.lock)
 python=${PYTHON:-python3}
 UV_VERSION=0.13.5
 UV_URL=https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz
@@ -67,7 +89,7 @@ if [ -n "$dirty" ]; then
   printf 'build.sh: built from HEAD; these uncommitted changes are not in the release:\n%s\n' "$dirty" >&2
 fi
 git -C "$root" archive --format=tar.gz --prefix="songcharter-$version/" --add-file="$notice/NOTICE.txt" \
-  -o "$out/$tarball.part" HEAD
+  -o "$out/$tarball.part" HEAD -- "${app_files[@]}"
 "$python" "$root/packaging/ci/check_no_audio.py" "$out/$tarball.part"
 mv -f "$out/$tarball.part" "$out/$tarball"
 app_sha=$(sha256sum "$out/$tarball" | cut -d' ' -f1)
@@ -90,8 +112,18 @@ fi
 mv -f "$out/install.sh.part" "$out/install.sh"
 (cd "$out" && sha256sum install.sh "$tarball" >SHA256SUMS)
 install_sha=$(sha256sum "$out/install.sh" | cut -d' ' -f1)
-sed -e "s|{{VERSION}}|$version|g" -e "s|{{INSTALL_SHA256}}|$install_sha|g" "$notice/windows-wsl.md" \
-  >"$out/GUIDE.md.part"
+printf '%s\n' "## What's new" "" "$news" "" >"$notice/news.md"
+# the template's own line goes, up to the empty one after it; the news comes before the first section
+awk -v news="$notice/news.md" '
+  /^> \*\*This is a template/ { skip = 1; next }
+  skip { if (!NF) skip = 0; next }
+  /^## / && !done { while ((getline line < news) > 0) print line; done = 1 }
+  { print }' "$notice/windows-wsl.md" |
+  sed -e "s|{{VERSION}}|$version|g" -e "s|{{INSTALL_SHA256}}|$install_sha|g" >"$out/GUIDE.md.part"
+if grep -n 'This is a template' "$out/GUIDE.md.part"; then
+  echo "build.sh: the guide still says it is a template (above)" >&2
+  exit 1
+fi
 if grep -n '{{\|}}' "$out/GUIDE.md.part"; then
   echo "build.sh: the guide still has a value to fill in (above)" >&2
   exit 1

@@ -52,8 +52,9 @@ Nothing is downloaded or installed; charting never waits for it.
   * GET /api/hello: {"app", "version", "token", "url"}.
   * GET /api/status: the doctor summary ({"device", "gpu", "guitar_device", "guitar_reason", "notes", "ok", "source"}:
     $SONGCHARTER_HOME/doctor.json, else device.report(full=False) made once, at startup), the current job (no
-    events), the defaults with threads_default, and `update`: {"version", "line", "url"} once the update check found
-    a newer release (`line` null when its SHA256SUMS could not be read), else null (before the check has run too).
+    events), the defaults with threads_default, and `update`: {"version", "line", "url", "news"} once the update
+    check found a newer release (`line` null when its SHA256SUMS could not be read; `news` its "What's new" lines,
+    maybe none), else null (before the check has run too).
   * POST /api/upload: the raw file as the body, X-Filename its name (percent-encoded). An extension not in AUDIO: 415;
     over 1 GB: 413; no Content-Length: 411. Streamed to uploads/<16 hex of its SHA-256>/<cache.safe_name(stem)><ext>,
     with upload.json beside it; answers {"id", "name", "bytes", "tags", "origin", "seconds", "choices", "edited"}: the
@@ -351,7 +352,7 @@ class App:
         self._documents_lock = threading.Lock()
         self._updates = updates
         self._update_asked = False
-        self.update: dict | None = None        # what the update check found: {"version", "line", "url"}
+        self.update: dict | None = None        # what the update check found: {"version", "line", "url", "news"}
         self.listen_lock = threading.Lock()    # one render at a time (M6-09)
         self.listened: dict[str, dict[str, Path]] = {}   # job id -> {"<part>-<level>.ogg": its render}
         self.again_lock = threading.Lock()     # one "Chart it differently" at a time: each gets its own seed (M8-14)
@@ -404,7 +405,8 @@ class App:
             self.log(f"update check: internal error:\n{traceback.format_exc()}", console=False)
             return
         if isinstance(r, dict) and r.get("latest") and r.get("url"):
-            self.update = {"version": r["latest"], "line": r.get("line"), "url": r["url"]}
+            self.update = {"version": r["latest"], "line": r.get("line"), "url": r["url"],
+                           "news": r.get("news") or []}
 
     # --- Clone Hero
     def documents(self) -> Path | None:

@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # 20-device.sh (M4-02): the device checks on ubuntu-latest, with the cpu lane's torch and no GPU.
-#   1. wsl.py's and device.py's tests (stand-in Windows programs; no GPU needed);
-#   2. `songcharter doctor --quick --json` with a stand-in nvidia-smi first on PATH (an RTX 4070 on driver 581.57):
-#      the GPU is parsed, and the device stays on the CPU because this torch has no CUDA, which doctor says.
+# `songcharter doctor --quick --json` with a stand-in nvidia-smi first on PATH (an RTX 4070 on driver 581.57): the GPU
+# is parsed, and the device stays on the CPU because this torch has no CUDA, which doctor says. (wsl.py's and device.py's
+# own tests run in the suite.)
 # Run by packaging/ci/run-hooks.sh with bash -euo pipefail; uses CI_PY, CI_TMP and CI_ART (M4-05a's hook contract).
 # doctor may exit 1 here (no autochart engine in this job is a problem): only 2 and 3 fail the hook.
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
-
-"$CI_PY" -m pytest -q -p no:cacheprovider --basetemp="$CI_TMP/pt-device" tests/test_wsl.py tests/test_device.py
 
 fake="$CI_TMP/fake-gpu"
 mkdir -p "$fake" "$CI_ART"

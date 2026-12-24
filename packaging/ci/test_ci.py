@@ -1,6 +1,6 @@
-"""Tests of the CI tools in packaging/ci: the two hook runners and the helpers. They live here, not in tests/, because
-they test CI itself; both CI jobs run them before the suite (`python -m pytest packaging/ci/test_ci.py`), the Windows
-job with Windows' own pwsh.
+"""Tests of the CI tools in packaging/ci: the two hook runners, the helpers, and what a docs-only push leaves out. They
+live here, not in tests/, because they test CI itself; CI runs them before the suite (`python -m pytest
+packaging/ci/test_ci.py`) and on Windows, with Windows' own pwsh.
 
 Each test runs the scripts beside this file as programs, in throwaway folders: the bash runner's tests skip on Windows,
 and the pwsh runner's tests skip where no pwsh is found ($PWSH, or pwsh on PATH). Only synthetic bytes are used: a
@@ -12,6 +12,7 @@ import gzip
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,9 @@ from pathlib import Path
 import pytest
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import scope as S  # noqa: E402  beside this file
+
 PWSH = os.environ.get("PWSH") or shutil.which("pwsh")
 BASH = None if sys.platform == "win32" else shutil.which("bash")
 need_bash = pytest.mark.skipif(BASH is None, reason="the bash runner's tests run on Linux")
@@ -423,3 +427,210 @@ def test_make_clip_writes_a_30_s_stereo_wav(tmp_path):
     code, out = run([sys.executable, HERE / "make_clip.py", tmp_path / "clip.wav", "30"])
     info = sf.info(str(tmp_path / "clip.wav"))
     assert code == 0 and (info.channels, info.samplerate, info.frames) == (2, 44100, 30 * 44100), out
+
+
+# ------------------------------------------------------------------------------------------------ scope.py
+
+PUSH = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF_TYPE": "branch", "GITHUB_RUN_ATTEMPT": "1"}
+
+
+class Repo:
+    """A made-up repository in the working folder; commit() writes files (None deletes one) and gives the commit."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.git("init", "-q", "-b", "work")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-c", "user.name=Made Up", "-c", "user.email=made-up@example.invalid", *args],
+                              cwd=self.folder, capture_output=True, encoding="utf-8", check=True).stdout.strip()
+
+    def commit(self, **files: str | None) -> str:
+        for name, text in files.items():
+            path = self.folder / FILES[name]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.unlink() if text is None else path.write_text(text, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "made up")
+        return self.git("rev-parse", "HEAD")
+
+
+FILES = {"code": "songcharter/cli.py", "design": "docs/DESIGN.md", "report": "docs/reports/M9-made-up.md",
+         "guide": "docs/guide/windows-wsl.md", "changes": "docs/CHANGES.md", "readme": "README.md",
+         "umlaut": "docs/größe und mehr.md",
+         "workflow": ".github/workflows/ci.yml", "test": "tests/test_cli.py", "measure": "eval/stress.py",
+         "hook": "packaging/ci/linux.d/30-made-up.sh", "scan": "tools/scan-chart/scan.cjs"}
+
+
+@pytest.fixture
+def made_up(tmp_path, monkeypatch):
+    folder = tmp_path / "scope"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    return Repo(folder)
+
+
+def scope(*green: str, **env: str) -> tuple[bool, str]:
+    return S.scope({**PUSH, **{f"GITHUB_{k}": v for k, v in env.items()}}, lambda env: set(green))
+
+
+def test_a_push_of_docs_after_a_green_commit_takes_the_short_path(made_up):
+    green = made_up.commit(code="1", design="1", guide="1", changes="1", readme="1")
+    made_up.commit(design="2", report="new", umlaut="new")
+    short, why = scope(green)
+    assert short and green[:7] in why and "docs/größe und mehr.md" in why
+    made_up.commit(design="3")   # a second docs push: from the first one's green run, or from the code's
+    assert scope(green)[0] and scope(green, made_up.git("rev-parse", "HEAD~1"))[0]
+    assert scope(green, made_up.git("rev-parse", "HEAD"))[0]   # passed on another branch: still a docs push here
+
+
+@pytest.mark.parametrize("name", ["code", "guide", "changes", "readme", "workflow", "test", "hook", "scan", "measure"])
+def test_a_file_that_is_no_doc_runs_everything(made_up, name):
+    green = made_up.commit(code="1", design="1", guide="1", changes="1", readme="1")
+    made_up.commit(design="2", **{name: "2"})
+    short, why = scope(green)
+    assert not short and f"1 files that are not docs differ from {green[:7]}" in why and FILES[name] in why
+
+
+def test_docs_on_top_of_code_that_did_not_pass_run_everything(made_up):
+    """The push's own `before` would say "only docs": the red or cancelled commit under it was never tested."""
+    green = made_up.commit(code="1", design="1")
+    made_up.commit(code="2")   # red, or cancelled by the next push
+    made_up.commit(design="2")
+    short, why = scope(green)
+    assert not short and "songcharter/cli.py" in why
+
+
+def test_a_doc_deleted_or_moved_runs_everything(made_up):
+    """tests/test_docs.py looks for the docs the README names."""
+    green = made_up.commit(design="1", report="1")
+    made_up.commit(design=None)
+    assert not scope(green)[0]
+    made_up.git("reset", "-q", "--hard", green)
+    made_up.git("mv", "docs/DESIGN.md", "docs/OTHER.md")
+    made_up.commit()
+    assert not scope(green)[0]
+
+
+def test_what_is_not_a_first_push_to_a_branch_runs_everything(made_up):
+    green = made_up.commit(code="1", design="1")
+    made_up.commit(design="2")
+    assert scope(green)[0]
+    for env in ({"REF_TYPE": "tag"}, {"EVENT_NAME": "workflow_dispatch"}, {"EVENT_NAME": "pull_request"},
+                {"RUN_ATTEMPT": "2"}, {"REF_TYPE": ""}):
+        assert not scope(green, **env)[0], env
+    assert not scope()[0] and not scope("0" * 40)[0]                       # nothing here is known to have passed
+    assert not scope(made_up.git("rev-parse", "HEAD"))[0]                  # this commit's own run is no base
+    made_up.commit()
+    assert not scope(made_up.git("rev-parse", "HEAD~1"))[0]                # nothing differs: not a docs push either
+
+
+def test_a_diff_that_cannot_be_worked_out_runs_everything(made_up, monkeypatch, capsys):
+    green = made_up.commit(code="1", design="1")
+    made_up.commit(design="2")
+    output = made_up.folder / "output.txt"
+    for key, value in {**PUSH, "GITHUB_OUTPUT": str(output)}.items():
+        monkeypatch.setenv(key, value)
+    real = S.scope
+    monkeypatch.setattr(S, "scope", lambda env: real(env, lambda env: {green}))
+    assert S.main() == 0 and output.read_text(encoding="utf-8") == "short=yes\n"
+    assert capsys.readouterr().out.startswith("::notice title=CI scope::short: only docs differ")
+    output.unlink()
+
+    def failing(what):
+        def f(*args, **kw):
+            raise what
+        return f
+    for what in (OSError("the network is down"), KeyError("workflow_runs"), ValueError("not JSON")):
+        monkeypatch.setattr(S, "scope", lambda env, what=what: real(env, failing(what)))
+        assert S.main() == 0 and not output.exists()
+        assert "could not be worked out" in capsys.readouterr().out
+    monkeypatch.setattr(S, "scope", lambda env: real(env, lambda env: {green}))
+    monkeypatch.setattr(S, "git", failing(subprocess.CalledProcessError(128, "git")))
+    assert S.main() == 0 and not output.exists()
+
+
+def test_only_passed_runs_of_the_commit_itself_count(monkeypatch):
+    runs = [{"head_sha": "a", "event": "push", "conclusion": "success"},
+            {"head_sha": "b", "event": "workflow_dispatch", "conclusion": "success"},
+            {"head_sha": "c", "event": "pull_request", "conclusion": "success"},   # GitHub's merge of it was tested
+            {"head_sha": "d", "event": "push", "conclusion": "failure"}]
+    asked = []
+
+    def urlopen(request, timeout):
+        asked.append((request.full_url, request.get_header("Authorization")))
+        return io.BytesIO(json.dumps({"workflow_runs": runs}).encode())
+    monkeypatch.setattr(S.urllib.request, "urlopen", urlopen)
+    env = {"GITHUB_API_URL": "https://api.invalid", "GITHUB_REPOSITORY": "made/up", "GITHUB_TOKEN": "t"}
+    assert S.passed(env) == {"a", "b"}
+    assert asked == [("https://api.invalid/repos/made/up/actions/workflows/ci.yml/runs?status=success&per_page=100",
+                      "Bearer t")]
+
+
+def test_no_test_hook_or_build_reads_what_counts_as_docs():
+    """A docs-only push runs no test, so nothing that CI runs may read such a file: the paths written as code are found
+    in the tests, the hooks, the release build, the program and eval/, which the tests import (a mention in a comment is
+    not quoted, and "docs/x.md's ..." is prose)."""
+    root, read = HERE.parents[1], {}
+    for folder, pattern in (("tests", "*.py"), ("packaging", "*.py"), ("packaging", "*.sh"), ("songcharter", "*.py"),
+                            ("eval", "*.py")):
+        for path in (root / folder).rglob(pattern):
+            if path in (Path(__file__).resolve(), HERE / "scope.py"):   # the rule itself, and its tests
+                continue
+            text = path.read_text(encoding="utf-8")
+            found = re.findall(r"""(?:["']|HEAD:)(docs/[\w./-]++)(?!'s )""", text)
+            for chain in re.findall(r"""["']docs["']((?:\s*/\s*["'][^"']+["'])+)""", text):
+                found.append("/".join(["docs", *re.findall(r"""["']([^"']+)["']""", chain)]))
+            for name in found:
+                read.setdefault(name, path.name)
+    assert {"docs/guide/windows-wsl.md", "docs/CHANGES.md"} <= set(read)   # the search finds those there are
+    assert not {n: by for n, by in read.items() if S.docs_only(n)}
+
+
+def test_ci_yml_leaves_out_only_what_scope_py_allows():
+    """Every step of the Linux jobs after scope.py's runs unless its answer is `yes`, so no answer runs them all; the
+    suite and the hooks each have a part of their own, and the Windows job knows nothing of it."""
+    text = (HERE.parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    linux, windows = text.split("\n  linux:\n")[1].split("\n  windows:\n")
+    assert "part: [suite, hooks]" in linux and "scope" not in windows
+    steps = re.split(r"\n      - ", linux.split("\n    steps:\n")[1])
+    assert "uses: actions/checkout@v4" in steps[0] and "fetch-depth: 100" in steps[0] and " if:" not in steps[0]
+    assert "id: scope" in steps[1] and "continue-on-error: true" in steps[1] and " if:" not in steps[1]
+    full = "steps.scope.outputs.short != 'yes'"
+    conditions = {}
+    for step in steps[2:]:
+        name = step.split("\n", 1)[0].split(": ", 1)[1]
+        conditions[name] = re.findall(r"^        if: (.*)$", step, re.M)
+    assert conditions.pop("Check the repository holds no audio") == []   # no condition: on the short path too
+    assert conditions.pop("Suite") == conditions.pop("Test the CI tools") == [f"matrix.part == 'suite' && {full}"]
+    assert conditions.pop("Hooks") == [f"matrix.part == 'hooks' && {full}"]
+    assert conditions.pop("Check the artifacts hold no audio") == [
+        "always() && matrix.part == 'hooks' && env.CI_ART != ''"]
+    assert conditions.pop("Upload the artifacts") == ["always() && steps.no_audio.outcome == 'success'"]
+    assert len(conditions) == 6 and all(c == [full] for c in conditions.values()), conditions
+
+
+@need_bash
+@pytest.mark.parametrize("name, data", [("docs/reports/take.ogg", b"made up"), ("tests/data/clip.ogg", b"made up"),
+                                        ("docs/reports/take.bin", HEADERS["id3"]), ("eval/clip.json", HEADERS["wav"])])
+def test_ci_yml_fails_on_audio_committed_anywhere(made_up, tmp_path, name, data):
+    """ci.yml's own step, run as it is written, in a repository that holds `name`: outside the release's folders."""
+    text = (HERE.parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    step = text.split("      - name: Check the repository holds no audio\n")[1].split("\n\n")[0]
+    script = step.removeprefix("        run: |\n")
+    assert script != step and "continue-on-error" not in step
+    tool = made_up.folder / "packaging" / "ci" / "check_no_audio.py"
+    tool.parent.mkdir(parents=True)
+    shutil.copy(HERE / tool.name, tool)
+
+    def check():
+        return run([BASH, "-eo", "pipefail", "-c", script], cwd=made_up.folder,
+                   env={**os.environ, "RUNNER_TEMP": str(tmp_path)})
+    made_up.commit(code="1", design="1")
+    code, out = check()
+    assert code == 0 and "3 archive members, no audio" in out, out
+    (made_up.folder / name).parent.mkdir(parents=True, exist_ok=True)
+    (made_up.folder / name).write_bytes(data)
+    made_up.commit()
+    code, out = check()
+    assert code == 1 and "FAIL, 1 found" in out and f"repository.tar!{name}: " in out, out

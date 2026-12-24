@@ -1,3 +1,5 @@
+> **This is a template.** The guide itself is on the [releases page](https://github.com/neb882/song-charting/releases).
+
 # songcharter {{VERSION}} on Windows
 
 songcharter turns a song file into a Clone Hero chart. It runs in WSL, the Linux that comes with Windows (here,
@@ -166,10 +168,10 @@ page.
 - **Turn off any VPN while installing:** it can block or slow the downloads.
 - **If downloads keep failing with certificate errors**, usually after the PC slept and WSL's clock went wrong: in
   Terminal (right-click Start), type `wsl --shutdown`, then open Ubuntu and paste the install line again.
-- The "Diagnostics" link at the bottom of songcharter's page saves a zip to your Downloads folder (logs and settings,
-  your ratings and marked spots with your notes as you wrote them, and the chart's guitar notes around each spot, as
-  numbers; no audio and no lyrics; your user name is taken out of the folder paths, which read `~` and
-  `C:\Users\<user>` instead). Send it. Or, in Ubuntu, type `songcharter diagnostics --out diagnostics.zip`: the line that
+- The "Diagnostics" link at the bottom of songcharter's page saves a zip to your Downloads folder. This file holds
+  logs and settings, the names of the songs you charted lately or rated, your ratings and notes, and the guitar notes
+  around each spot you marked; no audio, no lyrics and no pictures. Your notes are in it as you wrote them. Your user
+  name is taken out of the folder paths, which read `~` and `C:\Users\<user>` instead. Send it. Or, in Ubuntu, type `songcharter diagnostics --out diagnostics.zip`: the line that
   starts "in Windows:" says where the zip is.
 
 ## 7. Remove it

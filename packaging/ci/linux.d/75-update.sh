@@ -127,15 +127,16 @@ echo "75-update: serving $root at $url"
 # and v<HEAD's __version__>, the release this build is (not newer: no notice, and nothing asked of it)
 mkdir -p "$root/$base/v9.9.9"
 cp "$work/dist-new/SHA256SUMS" "$root/$base/v9.9.9/SHA256SUMS"
-"$CI_PY" - "$root" "$url$base" "$head_version" <<'PY'
+"$CI_PY" - "$root" "$url$base" "$head_version" "$work/dist-new/GUIDE.md" <<'PY'
 import json, sys
 from pathlib import Path
 root, download, head = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+notes = Path(sys.argv[4]).read_text(encoding="utf-8")   # a release's notes are its GUIDE.md, "What's new" among it
 
 
 def release(version, prerelease):
     return {"tag_name": f"v{version}", "name": f"songcharter {version} (WSL)", "draft": False,
-            "prerelease": prerelease, "html_url": f"https://github.com/neb882/song-charting/releases/tag/v{version}",
+            "prerelease": prerelease, "body": notes, "html_url": f"https://github.com/neb882/song-charting/releases/tag/v{version}",
             "assets": [{"name": n, "browser_download_url": f"{download}/v{version}/{n}"}
                        for n in ("install.sh", "SHA256SUMS")]}
 
@@ -144,9 +145,12 @@ def release(version, prerelease):
 (root / "releases-010.json").write_text(json.dumps([release(head, True), release("0.1.0", True)], indent=1))
 PY
 cp "$root"/releases-*.json "$art/"
+# the notice's "What's new": the newest entry of docs/CHANGES.md, by way of GUIDE.md
 expect_999=$("$CI_PY" -c 'import json, sys; from songcharter import updates
+entry = open("docs/CHANGES.md", encoding="utf-8").read().split("\n## ")[1]
 print(json.dumps({"version": "9.9.9", "line": updates.install_line("9.9.9", sys.argv[1]),
-                  "url": "https://github.com/neb882/song-charting/releases/tag/v9.9.9"}))' "$new_sha")
+                  "url": "https://github.com/neb882/song-charting/releases/tag/v9.9.9",
+                  "news": [x[2:] for x in entry.splitlines()[1:] if x]}))' "$new_sha")
 echo "75-update: the notice for v9.9.9 should be $expect_999"
 
 docker run -d --init --name "$name" --network host -v "$PWD/packaging/ci:/ci:ro" ubuntu:26.04 sleep infinity >/dev/null

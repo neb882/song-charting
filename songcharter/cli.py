@@ -251,7 +251,7 @@ def _diagnostics(args) -> int:
     winpath = clonehero.windows_path(path)
     if winpath:
         print(f"in Windows: {winpath}")
-    print("It holds logs and settings, no audio.")
+    print(diagnostics.HOLDS)
     return 0
 
 

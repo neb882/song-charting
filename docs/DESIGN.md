@@ -3257,7 +3257,9 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
        - **The same song under another name** (M5-13) [code]: our older chart of the song counts as the existing one too, as each folder at the top of Songs with our marks (charter `songcharter` and a `report.json`) whose song.ini has the same name and artist (compared without case, runs of spaces as one; `clonehero.older_charts`). M5-06 raised the library folder's name from 40 to 80 characters, so a song charted under v0.1.0 whose "Artist - Title" runs longer sits in Songs under v0.1.0's cut, and its re-chart would have been a second folder beside it, the song listed twice in Clone Hero [here, the release gate's advisor, reproduced on a made-up name]; a folder of ours the friend renamed is one too. The 409 names it (the page asks to replace the older chart), and the replace moves it to `replaced/` once the new chart is in place; one Windows will not let go stays, with a note that Clone Hero lists the song twice until it is deleted. A folder without our marks, a link, a hidden folder and another song of ours (a v0.1.0 cut two songs share) are never touched. The cost is a look at each folder in Songs, unmeasured on a large library under drvfs.
      - **Preview in Clone Hero:** `"Clone Hero.exe" --song <folder> --player Guitar,Expert` (documented CLI [doc, untested]). Not in v0.1.
      - **Open polish workspace:** the stems under non-reserved names (not `guitar.ogg`, `bass.ogg`, `drums.ogg` or any other name Clone Hero loads), kept out of the install and the zip (critique G11), plus a one-page Moonscraper guide and a "Re-check & re-install" button. Not in v0.1.
-     - **Diagnostics bundle:** logs and `doctor.json`, with no audio (critique G11). Without the user's name (v0.5.0's
+     - **Diagnostics bundle:** logs and `doctor.json`, with no audio (critique G11). One sentence says what is in it,
+       the names of the songs charted lately among them, the same in the page's footer, the guide, the README and the
+       command's last line (`diagnostics.HOLDS`). Without the user's name (v0.5.0's
        gate: the owner's check found it in the zip's paths, and the friend sends this zip to be read elsewhere): every
        file written into it, MANIFEST.txt too, has the Linux home (`Path.home()`) as `~` and a Windows profile's name
        as `<user>` in each spelling (`C:\Users\<user>`, its backslashes doubled as JSON writes them, forward slashes,
@@ -3271,9 +3273,10 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
   its User-Agent. A release counts when it is not a draft and its tag is `v` and dotted integers: a pre-release
   counts (the friend is on one), a CI tag such as `-ci-<sha>` does not. When the newest is newer, the line is the
   guide's own, with install.sh's SHA-256 from that release's SHA256SUMS (without one, only the release page's link):
-  `/api/status` carries `update` {"version", "line", "url"}, and the page shows a box under the header with the line
-  in a read-only box, a Copy button (`navigator.clipboard`, which localhost allows; on the fallback address it
-  selects the line instead) and the release page; "Later" hides it for that page load. Nothing is downloaded or
+  `/api/status` carries `update` {"version", "line", "url", "news"}, and the page shows a box under the header with
+  what is new (`news`: the lines under "What's new" in the release's notes, at most six, which `build.sh` puts there
+  from `docs/CHANGES.md`; written as text, never as HTML), the line in a read-only box, a Copy button
+  (`navigator.clipboard`, which localhost allows; on the fallback address it selects the line instead) and the release page; "Later" hides it for that page load. Nothing is downloaded or
   installed by the page, and charting never waits for it. CI's `75-update.sh` runs the update path: v0.1.0 built
   from its tag and installed with its guide's line, a chart, then the new version's line over it (only install.sh
   and the app's tarball fetched; the work cache reused), the notice against a releases JSON of its own, and a
@@ -3281,7 +3284,8 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
 - **The version and the old server, after an update** (M5-12) [code]. The notice compares the release with the
   app's `__version__`, so the two must agree: `packaging/release/build.sh <version>` stops (exit 2, before writing
   anything) unless the version's dotted-integer part is HEAD's `__version__` and pyproject.toml's version (a suffix,
-  CI's `-ci-<sha>`, may follow). A v0.2.0 built from a tree that said 0.1.0 would have told the friend "0.2.0 is
+  CI's `-ci-<sha>`, may follow), and unless the newest entry of `docs/CHANGES.md` is that version's ("Next", work
+  that is not out yet, will do for a suffixed build). A v0.2.0 built from a tree that said 0.1.0 would have told the friend "0.2.0 is
   out (you have 0.1.0)" on every start, and its line would have reinstalled the same build [here, the release
   review]. The notice's words are the guide's, "close the songcharter window" (the page's "this window" read as the
   browser). And `songcharter ui` reuses a running server only of its own version: after an update with the old
@@ -3750,14 +3754,21 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
 
 ### 4.6 CI (with the Windows build)
 **As built for v0.1 (WSL2) [code]:** `.github/workflows/ci.yml` (M4-05a) runs the suite and each order's hooks in
-`packaging/ci/linux.d` and `windows.d`. M4-05's `50-e2e.sh` does what the friend will do, in `ubuntu:26.04` from
+`packaging/ci/linux.d` and `windows.d`. The suite and the Linux hooks are two jobs side by side (order 14; one after
+the other, a push waited for the sum of the two). A push that changes only docs leaves both out and ends green: the
+first step (`packaging/ci/scope.py`) takes the diff from the newest commit before it that CI passed, so docs on top of
+code that was never tested still run everything, and so does any doubt. Every push, docs too, has the whole commit
+checked for audio (`check_no_audio.py`): the release's own check sees only what a release holds.
+M4-05's `50-e2e.sh` does what the friend will do, in `ubuntu:26.04` from
 nothing, as a plain user: the install from the release assets, killed twice and resumed (at uv's first download, and
 mid-file in a model download, which resumes from its `.part`); `doctor`, also with a stand-in `nvidia-smi`; a chart of
 a clip made by code; the page (`ui_guards.py`: the guards, an upload, a cancel at the first guitar take with Node
 running, and no process left); an offline chart and an offline reinstall with the network cut from outside; and both
 uninstalls (after No, the downloads unchanged; after Yes, nothing new left in `~`). 24.04 must install, 22.04 is
 reported. The cpu lane installs 2.8 GB. M4-07's `70-release.sh` builds the release (`build.sh`, from HEAD: the tarball
-with NOTICE.txt and LICENSE at its root, install.sh, SHA256SUMS, GUIDE.md), checks the guide's one fetching line
+with NOTICE.txt and LICENSE at its root, install.sh, SHA256SUMS, GUIDE.md; the tarball holds only what is on
+`build.sh`'s `app_files` list, and `tests/test_install.py` reads from the code every file that the install and the app
+need and looks for each in it), checks the guide's one fetching line
 against install.sh's SHA-256, then runs that line as written, as a plain user in `ubuntu:26.04`, against a local
 server at the release's path: a changed install.sh is stopped by `sha256sum -c`, No fetches nothing, Enter installs;
 then `songcharter`, `songcharter diagnostics --out` and `songcharter uninstall` as the guide has them. What follows

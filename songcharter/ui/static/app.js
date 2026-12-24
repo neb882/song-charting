@@ -197,17 +197,21 @@ function renderStatus(st) {
 
 // ------------------------------------------------------------------------------------------------ the update notice
 
-// The status's `update` ({"version", "line", "url"}): the box under the header with the install line, a Copy button
-// and the release page; "Later" puts it away for this page load. It never stops anything else on the page.
+// The status's `update` ({"version", "line", "url", "news"}): the box under the header with what is new (the release's
+// own lines, from the network: always as text), the install line, a Copy button and the release page; "Later" puts it
+// away for this page load. It never stops anything else on the page.
 function renderUpdate(up, have) {
   const box = $("update");
   // while a chart runs, its line ("close the songcharter window") would stop the chart: shown again at its end
   if (!up || state.later || state.running || queueCharting() || waitingCount() > 0) { box.hidden = true; return; }
   const yours = have ? ` (you have ${have})` : "";
+  text($("update-title"), `songcharter ${up.version} is out${yours}.`);
+  $("update-news-list").replaceChildren(...(up.news || []).map((line) => make("li", null, line)));
+  $("update-news").hidden = !(up.news || []).length;
   if (up.line) {
-    text($("update-text"), `songcharter ${up.version} is out${yours}. To update: close the songcharter window, open Ubuntu from the Start menu, paste this line and press Enter:`);
+    text($("update-text"), "To update: close the songcharter window, open Ubuntu from the Start menu, paste this line and press Enter:");
   } else {
-    text($("update-text"), `songcharter ${up.version} is out${yours}. Its release page has the line to paste in Ubuntu, and the steps:`);
+    text($("update-text"), "Its release page has the line to paste in Ubuntu, and the steps:");
   }
   $("update-copy-row").hidden = !up.line;
   if ($("update-line").value !== (up.line || "")) {   // a new line: the Copy button starts again

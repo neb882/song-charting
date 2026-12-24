@@ -2027,6 +2027,7 @@ SUMS_999 = "https://github.com/neb882/song-charting/releases/download/v9.9.9/SHA
 SHA_999 = "0123456789abcdef" * 4   # made up
 RELEASES_999 = [{"tag_name": "v9.9.9", "draft": False, "prerelease": True,
                  "html_url": "https://github.com/neb882/song-charting/releases/tag/v9.9.9",
+                 "body": "# A guide\n\n## What's new\n\n- A made-up <b>line</b>.\n\n## 1. Before you start\n\n- No.\n",
                  "assets": [{"name": "SHA256SUMS", "browser_download_url": SUMS_999}]}]
 
 
@@ -2084,7 +2085,8 @@ def test_the_update_check_runs_once_after_the_first_page_and_status_carries_it(t
         answer.set()
         got = wait_for(update)
         assert got == {"version": "9.9.9", "line": updates.install_line("9.9.9", SHA_999),
-                       "url": "https://github.com/neb882/song-charting/releases/tag/v9.9.9"}
+                       "url": "https://github.com/neb882/song-charting/releases/tag/v9.9.9",
+                       "news": ["A made-up <b>line</b>."]}
         time.sleep(0.3)
         assert asked == [updates.RELEASES_URL, SUMS_999]   # one check for this server
         assert threads == {("songcharter-updates", True)}   # on a daemon thread of its own, not a request's
@@ -2219,7 +2221,9 @@ const ctx = { document, window: { addEventListener() {} }, XMLHttpRequest: class
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); };
-const box = () => ({ hidden: els.update.hidden, text: els["update-text"].textContent, line: els["update-line"].value,
+const box = () => ({ hidden: els.update.hidden, title: els["update-title"].textContent,
+  news: els["update-news"].hidden ? null : els["update-news-list"].children.map((x) => [x.tag, x.textContent]),
+  text: els["update-text"].textContent, line: els["update-line"].value,
   row: els["update-copy-row"].hidden, href: els["update-url"].href, link: els["update-url"].hidden,
   button: els["update-copy"].textContent, said: els["update-copied"].hidden ? null : els["update-copied"].textContent,
   selected: !!els["update-line"].selected });
@@ -2263,13 +2267,15 @@ const out = {};
 def test_the_page_shows_the_update_notice_copies_the_line_and_later_hides_it(tmp_path):
     """The page (app.js in node with a stand-in DOM and clipboard): no box while the status has no update, and the
     status asked again at 2, 6 and 15 s; once it has one, the box under the header says what is out and what this is
-    (from /api/hello), with the line in its read-only box and the release page's link; Copy writes the line to the
+    (from /api/hello) and what is new in it, HTML in such a line shown as the text it is (it comes from the network),
+    with the line in its read-only box and the release page's link; Copy writes the line to the
     clipboard; with no clipboard (the fallback address) or a refused one, it selects the line and says to copy it;
     Later hides the box for this page load. With no line, the box links the release page only; a link that is not
     https is not shown."""
     from songcharter import updates
     up = {"version": "9.9.9", "line": updates.install_line("9.9.9", SHA_999),
-          "url": "https://github.com/neb882/song-charting/releases/tag/v9.9.9"}
+          "url": "https://github.com/neb882/song-charting/releases/tag/v9.9.9",
+          "news": ["The page is green now.", '<img src="x" onerror="alert(1)"> & <b>bold</b>']}
     files = S.static_files()
     script = tmp_path / "update.cjs"
     script.write_text(UPDATE_PAGE, encoding="utf-8")
@@ -2280,9 +2286,10 @@ def test_the_page_shows_the_update_notice_copies_the_line_and_later_hides_it(tmp
     assert done.returncode == 0, done.stderr
     out = json.loads(done.stdout)
     assert out["none"] == {"box": True, "asked": ["/api/status", "/api/library"], "timers": [2000, 6000, 15000]}
-    text = ("songcharter 9.9.9 is out (you have 0.1.0). To update: close the songcharter window, open Ubuntu from "
-            "the Start menu, paste this line and press Enter:")   # the guide's words: not this page's window
-    assert out["shown"] == {"hidden": False, "text": text, "line": up["line"], "row": False, "href": up["url"],
+    title = "songcharter 9.9.9 is out (you have 0.1.0)."
+    text = ("To update: close the songcharter window, open Ubuntu from the Start menu, paste this line and press "
+            "Enter:")   # the guide's words: not this page's window
+    assert out["shown"] == {"hidden": False, "title": title, "news": [["li", x] for x in up["news"]], "text": text, "line": up["line"], "row": False, "href": up["url"],
                             "link": False, "button": "Copy", "said": None, "selected": False,
                             "asked": ["/api/status", "/api/library", "/api/status", "/api/hello"]}
     assert out["copied"]["copied"] == [up["line"]] and out["copied"]["button"] == "Copied"
@@ -2294,8 +2301,8 @@ def test_the_page_shows_the_update_notice_copies_the_line_and_later_hides_it(tmp
         assert out[case]["said"] == select and out[case]["hidden"] is False, case
     assert out["later"] is True and out["after"] is True
     assert out["noline"]["hidden"] is False and out["noline"]["row"] is True and out["noline"]["link"] is True
-    assert out["noline"]["text"] == ("songcharter 9.9.9 is out (you have 0.1.0). Its release page has the line to "
-                                     "paste in Ubuntu, and the steps:")
+    assert out["noline"]["title"] == title and out["noline"]["news"] is None   # 0.5.1's notes and older have no news
+    assert out["noline"]["text"] == "Its release page has the line to paste in Ubuntu, and the steps:"
     html = files["index.html"].decode()
     assert '<input id="update-line" type="text" readonly spellcheck="false" aria-label="The install line">' in html
     assert html.index("</header>") < html.index('<section id="update" hidden>') < html.index('id="drop-screen"')

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run-hooks.sh: runs the Linux CI hooks (the `linux` job of .github/workflows/ci.yml, after the suite).
+# run-hooks.sh: runs the Linux CI hooks (the `linux (hooks)` job of .github/workflows/ci.yml).
 #
 #   bash packaging/ci/run-hooks.sh linux
 #
