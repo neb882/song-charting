@@ -6,8 +6,8 @@ import pytest
 
 from songcharter.chart import (DRUM_ACTIVATION, OPEN, STAR_POWER, Chart, DrumHit, FretNote, Phrase, SongInfo, Track,
                                write_chart)
-from songcharter.reduce import (FRET_BANDS, check_reductions, hopo_states, onset_ticks, reduce_chart, reduce_level,
-                                reduce_track)
+from songcharter.reduce import (FRET_BANDS, STYLE_NOTES, Issue, check_reductions, hopo_states, onset_ticks,
+                                reduce_chart, reduce_level, reduce_track)
 from songcharter.tempo import Tempo, TempoMap
 
 RES = 192
@@ -625,6 +625,13 @@ def test_check_reductions_reports_broken_ladders():
     bad = Track("Easy", "Drums", [DrumHit(4 * M, 0), DrumHit(4 * M, 1), DrumHit(5 * M, 0, double_kick=True)])
     kinds = {i.kind for i in check_reductions([drums, bad], tm)}
     assert {"easyKickWithPad", "difficultyForbiddenNote"} <= kinds
+
+
+def test_the_style_notes_are_these_six():
+    """A kind added here stops refusing a chart, so adding one is a decision: this list changes with it."""
+    assert STYLE_NOTES == {"isDefaultBPM", "noStarPower", "noDrumActivationLanes", "difficultyNotReduced", "ladder",
+                           "hardNotThinned"}
+    assert not any(Issue("Hard", kind, "").error for kind in STYLE_NOTES)
 
 
 def test_reduce_chart_adds_every_level():

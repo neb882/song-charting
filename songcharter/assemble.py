@@ -1995,6 +1995,12 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
             source_ladder = part.take_difficulties == "all" and i.kind in _SOURCE_LADDER_KINDS
             issues.append(_issue(i, part.instrument, tm, pad, False if source_ladder else None))
         issues += [_issue(i, part.instrument, tm, pad) for i in check_phrases(trs, tm)]
+        # a level (or a part) that comes out empty is not in notes.chart: no error, but the person asked for it
+        if not trs[0].notes:
+            warnings.append(f"{part.instrument}: no notes are left in this part, so it is not in the chart")
+        else:
+            warnings += [f"{part.instrument}: no {t.difficulty} level, none of the part's notes fit it"
+                         for t in trs if not t.notes]
         stem = next((s for s in STEMS_FOR[part.instrument] if s in levels_db), None)
         if stem:
             ex_ticks = sorted({n.tick for n in trs[0].notes})

@@ -234,6 +234,9 @@ def test_a_new_kind_of_gate_issue_is_unexpected(tmp_path):
     assert code == 1 and js["unexpected"] == ["a: the gate finds a new kind of issue: warning:isDefaultBPM"]
     assert "**UNEXPECTED: the gate finds a new kind of issue: warning:isDefaultBPM.**" in md
     assert diff(tmp_path, old, with_kinds({"warning:share": 3}), "none")[0] == 0
+    code, md, js = diff(tmp_path, with_kinds({}), with_kinds({"warning:share": 1}), "none")   # recorded: it had none
+    assert code == 1 and js["unexpected"] == ["a: the gate finds a new kind of issue: warning:share"]
+    assert "not compared" not in md
     code, md, js = diff(tmp_path, with_kinds(None), old, "none")
     assert code == 0 and "The old summary does not record the gate's kinds of issue: not compared." in md
 

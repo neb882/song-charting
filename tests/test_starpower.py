@@ -147,6 +147,12 @@ def test_a_part_of_one_onset_a_measure_gets_star_power_only_as_a_fallback():
     assert [p.tick for p in place_star_power(Track("Expert", "Single", pair), tm, record=record)] == [30 * M]
     assert record["rules"]["min_onsets"] == 2
     assert place_star_power(Track("Expert", "Single", held[:50]), tm) == []
+    rests = [n for n in held if n.tick // M % 7 != 3]          # a measure in seven holds nothing: never a phrase
+    sp = place_star_power(Track("Expert", "Single", rests), tm)
+    assert len(sp) >= 4 and {p.tick for p in sp} <= {n.tick for n in rests}
+    fast = TempoMap.from_beats(np.arange(1200) * 0.25)         # a measure a second: over 50 onsets, under 60 s
+    assert place_star_power(Track("Expert", "Single", held[:59]), fast) == []
+    assert place_star_power(Track("Expert", "Single", held + [FretNote(m * M, (0,)) for m in (61, 62)]), fast)
     assert place_star_power(Track("Expert", "Drums", [DrumHit(n.tick, 1) for n in held]), tm) == []
 
 

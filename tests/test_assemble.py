@@ -4,6 +4,7 @@ the config and the command line on their own. Only synthetic audio and charts ar
 import io
 import json
 import math
+import re
 import shutil
 import sys
 from dataclasses import asdict, replace
@@ -24,7 +25,7 @@ from songcharter.assemble import (CLIP_MARGIN_S, HOPO_RULES, OCTAVE_MAX_BPM, OCT
 from songcharter.beatgrid import ONSET_TO_BEAT_MS, BeatGrid, OnsetFeatures
 from songcharter.chart import (DRUM_ACTIVATION, STAR_POWER, Chart, DrumHit, FretNote, Phrase, SongInfo, Track,
                                write_chart)
-from songcharter.cli import main
+from songcharter.cli import _summary, main
 from songcharter.errors import InputError, ToolError
 from songcharter.importers import read_chart, read_song
 from songcharter.quantize import RUN_CHORD_S, SnapGrid, play_states, quantize_part
@@ -2498,6 +2499,81 @@ def test_sparse_parts_pass_with_every_level(slow_song):
     assert onsets["bass"]["hard"] == onsets["bass"]["expert"] == 182
     assert onsets["drums"]["medium"] == onsets["drums"]["hard"] and len(onsets["drums"]) == 4
     assert {(i, "ladder") for i in ("guitar", "bass", "drums")} <= _gate_kinds(result, False)
+
+
+def test_a_level_that_comes_out_empty_is_named_in_a_warning(slow_song):
+    """Three off-beat kicks: Medium and Easy keep no kick off the beat, so both are missing from notes.chart. The song
+    passes and says so, in report.json and on the summary. So does a part with nothing left (a bass past the end)."""
+    result = slow_song("empty", [Track("Expert", "Drums", [DrumHit(slow_tick(4 * m + 1.5), 0) for m in (6, 20, 40)]),
+                                 Track("Expert", "DoubleBass", [FretNote(slow_tick(400 + k), (1,)) for k in range(3)])])
+    assert result.ok, _gate_kinds(result, True)
+    assert set(read_chart(result.folder / "notes.chart").parts) == {("drums", "expert"), ("drums", "hard")}
+    lines = ["bass: no notes are left in this part, so it is not in the chart",
+             "drums: no Medium level, none of the part's notes fit it",
+             "drums: no Easy level, none of the part's notes fit it"]
+    warnings = json.loads((result.folder / "report.json").read_text(encoding="utf-8"))["warnings"]
+    assert sorted(w for w in warnings if "no notes are left" in w or " level, " in w) == sorted(lines)
+    assert {f"  warning: {w}" for w in lines} <= set(_summary(result).splitlines())
+
+
+def test_a_lost_tempo_map_refuses(slow_song):
+    """isDefaultBPM only warns, so the self-check is what refuses a chart whose tempo map was lost: a song at 100 BPM
+    whose written file holds one 120 BPM marker."""
+    result = slow_song("lost", [Track("Expert", "Single", HELD_CHORDS)])
+    assert result.ok
+    path = result.folder / "notes.chart"
+    lost, n = re.subn(r"\[SyncTrack\]\r\n\{.*?\}", "[SyncTrack]\r\n{\r\n  0 = TS 4\r\n  0 = B 120000\r\n}",
+                      path.read_bytes().decode("utf-8"), flags=re.DOTALL)
+    assert n == 1
+    path.write_text(lost, encoding="utf-8", newline="")
+    issues = verify_folder(result.folder, result.chart, result.lead.pad_seconds)
+    assert {i.kind for i in issues if i.error} == {"selfCheck"}
+    assert ("isDefaultBPM", False) in {(i.kind, i.error) for i in issues}
+
+
+def test_a_scan_chart_that_fails_refuses(built, monkeypatch):
+    """scan-chart is there and does not finish: nothing it checks was checked."""
+    _, result, _ = built
+
+    def fails(folder, command):
+        raise RuntimeError("made up")
+
+    monkeypatch.setattr(assemble_module, "find_scan_chart", lambda: (["node", "scan.cjs"], "8.0.3"))
+    monkeypatch.setattr(assemble_module, "run_scan_chart", fails)
+    record = {}
+    issues = verify_folder(result.folder, result.chart, result.lead.pad_seconds, record=record)
+    assert [(i.kind, i.message) for i in issues if i.error] == [
+        ("scanChartFailed", "scan-chart did not finish: made up")]
+    assert record["scan_chart"] == {"ran": False, "version": "8.0.3", "reason": "made up"}
+
+
+def test_an_onset_expert_does_not_have_refuses_on_our_ladder_and_warns_on_a_sources(built, tmp_path, monkeypatch):
+    """notNested: a chart's own Hard may hold a note its Expert does not; one our reducer made may not."""
+    root, *_ = built
+    song = read_chart(root / "tool" / "notes.chart")
+    hard = sorted(song.parts["guitar", "hard"].notes, key=lambda n: n.time)
+    tm = TempoMap(480, [Tempo(0, 60000)])
+    extra = round(tm.sec_to_tick(hard[40].time)) + 60   # a 16th after a Hard note: Expert has 8ths there
+    text = (root / "tool" / "notes.chart").read_bytes().decode("utf-8")
+    source = tmp_path / "notes.chart"
+    source.write_text(_edit_track(text, "HardSingle", lambda lines: [*lines, f"{extra} = N 1 0"]), encoding="utf-8",
+                      newline="")
+    real = assemble_module.reduce_level
+
+    def adds_an_onset(upper, level, tempo, **kwargs):
+        out = real(upper, level, tempo, **kwargs)
+        if level == "Hard" and out.instrument == "DoubleBass":
+            out.notes.append(FretNote(out.notes[-1].tick + 2 * tempo.resolution, (1,)))
+        return out
+
+    monkeypatch.setattr(assemble_module, "reduce_level", adds_an_onset)
+    guitar, bass, drums = CONFIG["parts"]
+    result = assemble(parse_config({**CONFIG, "parts": [{**guitar, "source": str(source)}, bass, drums],
+                                    "output": str(tmp_path / "out")}, root))
+    found = {(i.instrument, i.difficulty, i.error) for i in result.issues if i.kind == "notNested"}
+    assert {("guitar", "hard", False), ("bass", "hard", True)} <= found
+    assert {inst for inst, _, error in found if error} == {"bass"}
+    assert not result.ok and result.folder == failed_folder(tmp_path / "out")
 
 
 def test_an_unknown_scan_chart_issue_refuses(built, monkeypatch):

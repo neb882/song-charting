@@ -217,7 +217,7 @@ input file ──ffmpeg (bundled), gapless──► mix: 44.1 kHz stereo float32
 | `beatgrid.py` | The grid of §2.3: an internal Ellis-style DP tracker (`track_beats`, `TRACKER_MARGIN`) on local 20-s tempo periods (`local_periods`), a check for missed tempo changes (`stats["tempo_check"]`), an opt-in second stem for beats without drum evidence (`secondary=`, `onset_phase`) and a flag for uncertain downbeats (margin < 0.15). |
 | `importers.py` | `read_chart`, `read_mid`, `read_song`, `read_ini_modifiers`, following scan-chart's rules (HOPO thresholds and forcing, sustain cut-off, cymbal and tom markers, phrase overlaps); `hopo_forced` marks the notes the source forced. The parser-equivalence check passed, as a scratchpad script rather than a repo test: autochart 4, chartgen 4 and STRUM 12 tracks; worst onset difference 2.9·10⁻¹¹ ms; 0 flag, lane or sustain mismatches; sections and solos equal; STRUM's beats start at 0.0697 s with `time_offset=0.0697` [here, importer check]. |
 | `quantize.py` | Offset estimate per instrument; 1/16 plus 1/12 slots only, with a 1/32-grid source's odd 1/32s sent to the coarser slot (`odd_32nds`, §2.6); merge, separation and minimum spacing; per-difficulty chord limits; sustain rules (Easy floor 2 beats); HOPO policies (`source_hopo`, `forced_only`; §2.6 step 4); drums: one hit per pad per tick, a tom that collides with a cymbal moves to a free tom pad or is dropped; spans snapped and kept non-empty; taps kept. `QuantizeReport` counts the notes moved more than 25 ms (`moved_25ms`), information only. |
-| `reduce.py` | Nested Hard/Medium/Easy for 5-fret and drums; minimum gaps from time floors (no Standard/Dense preset); a thinning ladder; a below-Expert HOPO rule; Easy sustain floor 1.25 beats (2 for bass); star-power and solo coverage; `check_reductions` (5-fret Hard ≥ 0.90 of Expert onsets is an error). |
+| `reduce.py` | Nested Hard/Medium/Easy for 5-fret and drums; minimum gaps from time floors (no Standard/Dense preset); a thinning ladder; a below-Expert HOPO rule; Easy sustain floor 1.25 beats (2 for bass); star-power and solo coverage; `check_reductions` (5-fret Hard ≥ 0.90 of Expert onsets is a warning, §2.13, style notes). |
 | `starpower.py` | Star power, drum activation lanes (at section changes, in star-power gaps, then every 4 measures) and solos (on the "Solo" sections, or those of them a caller's test confirms, e.g. `stem_confirm`, or exactly the sections a person names; none unless asked), placed on Expert and fitted to every level (`fit_chart`); `check_phrases` (scan-chart's phrase checks, our rules, a `fillNoCrash` warning) (§2.10). |
 | `sections.py` | allin1 segments, or an imported chart's sections, on measure starts: merged, split and named (§2.5). |
 | `separate.py` | `separate`: one Demucs pass on the decoded array (htdemucs_6s by default, htdemucs_ft for M2), weights at a pinned Hugging Face revision with every file's SHA-256 checked, `random` and torch seeded right before the call; device auto takes CUDA only when a CUDA kernel runs (`cuda_works`: `is_available()` is also true on a GPU the torch build has no kernels for), else the CPU (reported); CUDA out of memory retried on the CPU (reported); a float32 WAV stem cache keyed by the samples and settings, a hit only when every stem its `info.json` lists is there and reads (§2.2). Optional dependency `songcharter[separate]`. |
@@ -2240,7 +2240,7 @@ later than Expert.
       ≥ 0.90 of Expert's onsets (critique E3);
     - **warnings:** Hard outside 0.63–0.90, Medium outside 0.36–0.65, Easy outside 0.23–0.49.
 
-    Harmonix averages 0.75 / 0.47 / 0.28. Human guitar ladders run Easy 0.23–0.49, Medium 0.36–0.52, Hard 0.63–1.0; a human Hard can equal Expert (All the Small Things, 680 / 680), and whether that part is 8th-dominated is unverified [here, guitar audit]. Human bass ladders average 0.889 / 0.609 / 0.453 [here, drums/bass audit], so the human bass Hard sits just under the 0.90 error. An earlier draft's carve-out (fail only on 8th-dominated parts at ≥ 0.95) is dropped: no source supports it, and it was not checked against All the Small Things. Tuned in M2.
+    Harmonix averages 0.75 / 0.47 / 0.28. Human guitar ladders run Easy 0.23–0.49, Medium 0.36–0.52, Hard 0.63–1.0; a human Hard can equal Expert (All the Small Things, 680 / 680), and whether that part is 8th-dominated is unverified [here, guitar audit]. Human bass ladders average 0.889 / 0.609 / 0.453 [here, drums/bass audit], so the human bass Hard sits just under the 0.90 of `hardNotThinned`. An earlier draft's carve-out (fail only on 8th-dominated parts at ≥ 0.95) is dropped: no source supports it, and it was not checked against All the Small Things. Tuned in M2.
 
 **Drums:**
 1. **Collisions first** (§2.9).
@@ -2339,9 +2339,12 @@ later than Expert.
     `hardNotThinned`. They break nothing in the game, and as errors they cost the person the whole song: one at a steady
     120 BPM, one whose guitar holds a chord a measure, one with a sparse part and a lower level ticked [here, the audit
     of v0.5.0, made-up songs through scan-chart]. A kind the table does not name stays an error, so one a new
-    scan-chart adds refuses the chart until it is looked at. A level that cannot be thinned is written as it is, equal
-    to the one above. Star power falls back to measures with one onset on a guitar or bass part that would get no
-    phrase and is long enough for `noStarPower` (`place_star_power`); every other part's phrases are as before.
+    scan-chart adds refuses the chart until it is looked at. A level whose notes cannot be thinned further is written
+    as it is, equal to the one above. One whose rules leave no note at all (three off-beat kicks on Medium and Easy) is
+    not in notes.chart: the song passes, and a line in report.json's `warnings` names the part and the level. The
+    summary repeats it, on the command line and on the page's Done screen under "What the build reported". Star power
+    falls back to measures with one onset on a guitar or bass part that would get no phrase and is long enough for
+    `noStarPower` (`place_star_power`); every other part's phrases are as before.
     `golden diff` and `stress.py compare` flag a kind of issue the old run's gate did not find, warnings included, so a
     developer still sees them.
   - Without node or `node_modules`, the gate warns `scanChartNotRun` and the Python re-implementation of scan-chart's

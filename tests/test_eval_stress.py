@@ -699,6 +699,10 @@ def test_compare_exits_1_on_a_new_kind_of_gate_issue():
     new["songs"]["aaa"]["gate_kinds"] = {"warning:ladder": 1, "warning:share": 2}
     text, code, bad = S.compare_scores(old, new)   # scores made before they were recorded
     assert code == 0 and "were not compared (the old scores do not record them): aaa." in text
+    old["songs"]["aaa"]["gate_kinds"] = {}   # recorded: it had none
+    text, code, bad = S.compare_scores(old, new)
+    assert code == 1 and "were not compared" not in text
+    assert bad == ["aaa: the gate finds a new kind of issue: warning:ladder, warning:share"]
     old["songs"]["aaa"]["gate_kinds"] = {"warning:share": 1, "warning:noStarPower": 1}
     text, code, bad = S.compare_scores(old, new)
     assert code == 1 and bad == ["aaa: the gate finds a new kind of issue: warning:ladder"] and bad[0] in text
