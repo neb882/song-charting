@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from songcharter import __version__, runtime
+from songcharter.cli import _error_kind
 from songcharter.engines import fretformer3 as F
 from songcharter.ui import estimate, feedback, remembered
 from songcharter.ui import jobs as J
@@ -26,7 +27,7 @@ OLD, NEW = remembered.ENGINES
 CREDIT = re.compile(r'<a class="credit" href="https://github\.com/dvar0/autochart" target="_blank" rel="noopener">'
                     r"Built with Autochart</a>")
 # the stand-in chart: a song folder whose report says which engine made it, as pipeline.folder_record does. Beside
-# the program, a file "fail" holds the words it fails with, and it waits while a file "hold" is there
+# the program, a file "fail" holds the words it fails with (a file "kind" the error's kind, else "input"), and it waits while a file "hold" is there
 CHART = r'''
 import json, os, sys, time
 out = sys.argv[1]
@@ -34,11 +35,11 @@ args = dict(a[2:].split("=", 1) for a in sys.argv[2:] if a.startswith("--") and 
 def ev(**e):
     sys.stderr.write("@@songcharter " + json.dumps(e) + "\n"); sys.stderr.flush()
 ev(event="plan", stages=["guitar"])
-fail, hold = (os.path.join(os.path.dirname(sys.argv[0]), n) for n in ("fail", "hold"))
+fail, hold, kind = (os.path.join(os.path.dirname(sys.argv[0]), n) for n in ("fail", "hold", "kind"))
 while os.path.exists(hold):
     time.sleep(0.02)
 if os.path.exists(fail):
-    ev(event="error", kind="input", exit=2, message=open(fail).read())
+    ev(event="error", kind=open(kind).read() if os.path.exists(kind) else "input", exit=2, message=open(fail).read())
     sys.exit(2)
 os.makedirs(out, exist_ok=True)
 open(os.path.join(out, "notes.chart"), "w").write("[Song]\n{\n}\n// " + json.dumps(args) + "\n")
@@ -394,6 +395,28 @@ def test_a_failed_song_can_go_to_the_other_engine(two, why, other):
     [entry] = wait_idle(two.app)["entries"]
     assert (entry["state"], entry["other"], entry["version"]) == ("ready", None, 3)
     assert engines(two.home) == {1: OLD, 2: OLD, 3: OLD}
+
+
+@pytest.mark.parametrize("why, paused", [("no beat", None), ("no notes", None), ("failed", "failures")])
+def test_songs_it_hears_nothing_in_do_not_stop_the_list(two, why, paused):
+    """Two songs in a row that the new engine finds no beat, or no notes, in are those songs' own fault: the third is
+    still tried, and each row has the words and the way on. Two that failed for another reason pause the list (break: the
+    list stopped for the night by two quiet recordings)."""
+    (two.tmp / "hold").write_text("")
+    (two.tmp / "fail").write_text(str(ERRORS[why]))
+    (two.tmp / "kind").write_text(_error_kind(ERRORS[why]))   # what the chart itself says of this error
+    for k in range(3):
+        song_upload(two.home, f"{k:016x}", f"Quiet {k}.wav")
+        assert send(two, NEW, f"{k:016x}")[0] == 202
+    (two.tmp / "hold").unlink()
+    deadline = time.monotonic() + 20
+    while (q := two.app.queue.snapshot())["paused"] is None and any(e["state"] in ("charting", "waiting") for e in q["entries"]):
+        assert time.monotonic() < deadline, q
+        time.sleep(0.05)
+    assert q["paused"] == paused
+    ended = q["entries"][:2 if paused else 3]
+    assert [(e["state"], e["other"], e["gpu"]) for e in ended] == [("not_finished", OLD, False)] * len(ended)
+    assert all(e["error"].startswith(str(ERRORS[why]).split(". ")[0]) for e in ended)
 
 
 def test_the_other_engine_never_replaces_a_good_chart(two):

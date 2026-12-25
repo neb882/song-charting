@@ -952,7 +952,8 @@ class Queue:
       * **Pause** ("you"): the charting song finishes and none starts until Carry on.
       * **Two songs in a row that do not finish** (exit 2 or 3, killed, or a song that cannot start) pause the queue
         ("failures"); a failed check (exit 1) is a finished chart, "check_failed".
-        A song file that cannot be charted (the error's kind "song") is not counted: the next song has its own.
+        A song that cannot be charted (the error's kind "song": its file cannot be read, or the new engine finds no beat
+        or no notes in it) is not counted: the next song has its own.
       * **The disk** under device.MIN_FREE before a song: paused ("disk", with why).
       * **A bug** while the next song starts: paused ("problem"), so the page says so and Carry on goes on; never a
         list that stands still without a word.
@@ -1360,7 +1361,7 @@ class Queue:
             self.failures = 0
         else:
             entry["state"] = "not_finished"
-            if (closing or {}).get("kind") != "song":   # an unreadable file says nothing about the next one
+            if (closing or {}).get("kind") != "song":   # a bad song says nothing about the next one
                 self.failures += 1
         self.log(f"queue: {entry['upload'].get('name')}: {entry['state']}")
         self._pause_on_failures()

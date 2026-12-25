@@ -438,6 +438,9 @@ def test_no_notes_at_all_has_its_own_sentence(new, monkeypatch, capsys, tmp_path
     said = last(capsys)
     assert said == (f"songcharter: error: The new engine found {words} in this song, so there is nothing to chart. Add "
                     "--engine fretformer2 and chart it again.")
+    assert run(new, tmp_path, "--instruments", instruments, "--events") == 2
+    [error] = [e for e in map(J.parse_line, capsys.readouterr().err.splitlines()) if e and e["event"] == "error"]
+    assert error["kind"] == "song"   # not the machine's: the page's list goes on
 
 
 # ------------------------------------------------------------------------------------------------ what a person reads
@@ -454,7 +457,7 @@ def last(capsys) -> str:
 
 
 FAILS = {
-    "no beat": ({"beats": 0, "error": "No beat was found"}, "input", "found no beat", True),
+    "no beat": ({"beats": 0, "error": "No beat was found"}, "song", "found no beat", True),
     "failed": ({**TUNE, "error": "it broke", "failedStage": "transcription"}, "tool", "failed while it made the guitar",
                True),
     "stopped": ({**TUNE, "kill": "SIGKILL"}, "tool", "ran out of memory", False),
@@ -785,4 +788,4 @@ def test_a_failed_job_in_the_page_says_what_the_module_says(new, tmp_path):
     _, job = page_job(new, tmp_path)
     assert job.wait_end(120) and job.state == "failed"
     [error] = [e for e in job.events if e["event"] == "error"]
-    assert error["kind"] == "input" and error["message"] == str(F.NoBeatFound())
+    assert error["kind"] == "song" and error["message"] == str(F.NoBeatFound())

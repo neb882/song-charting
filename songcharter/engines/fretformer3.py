@@ -135,7 +135,9 @@ class EngineError(ToolError):
 
 
 class NoBeatFound(InputError):
-    """A song the engine finds no beat in: silence, or a second of sound."""
+    """A song the engine finds no beat in: silence, or a second of sound. The song's own fault, as an audio.SongError
+    is (`kind`, cli._error_kind): the page's list goes on past it."""
+    kind = "song"
 
     def __init__(self) -> None:
         super().__init__(f"The new engine found no beat in this song, so it cannot chart it. Choose {OLD_ENGINE} and "
@@ -143,7 +145,9 @@ class NoBeatFound(InputError):
 
 
 class NoNotesFound(InputError):
-    """A song in which the engine hears beats and writes no note for any part asked for, such as one long tone."""
+    """A song in which the engine hears beats and writes no note for any part asked for, such as one long tone.
+    The song's own fault too (`kind`)."""
+    kind = "song"
 
     def __init__(self, parts: Sequence[str]) -> None:
         super().__init__(f"The new engine found no {' and no '.join(parts)} notes in this song, so there is nothing to "
