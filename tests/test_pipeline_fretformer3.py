@@ -425,8 +425,35 @@ def test_no_guitar_and_no_bass_leaves_the_drums(new):
     said = "The new engine found no guitar and no bass notes in this song, so only the drums are charted."
     assert said in result.warnings
     asked_again(result, ["drums"], "labels")
-    drums = {"config": {"parts": [{"instrument": "drums"}]}}
-    assert J.silent_parts({**drums, "warnings": [said]}) == ["guitar", "bass"] and J.silent_parts(drums) == []
+
+
+def test_the_library_knows_what_the_songs_other_versions_were_asked_for(new):
+    """Two versions of a song by the real pipeline, in the library's folders. The engine from 0.5 heard no bass, and version
+    2 was asked for the parts version 1 had, as 0.5.1 did it and recorded it (without `song` and `asked`: its report's own
+    fields): the bass is missing from both. Then each engine left the drums alone: neither can try the other's (breaks: the
+    earlier version not looked at; an engine's try in another version not counted)."""
+    def library(second, *versions):
+        home = new.song.parent / "out" / second
+        for n, options in enumerate(versions, 1):
+            engines = standins(empty=options.pop("empty", ()))()
+            new.chart(f"{second}/library/{'a' * 16}/{f'v{n}/' if n > 1 else ''}Song", engines=engines, **options)
+        return home, lambda: {c["version"]: c for c in J.library(home, None)}
+
+    old = {"engine": "fretformer2", "solos": "off"}
+    home, rows = library("old", {**old, "empty": ("bass",)}, {**old, "instruments": ("guitar", "drums"), "seed": 1})
+    for folder in J.chart_folders(home):
+        report = J.read_report(folder)
+        for later in ("song", "asked"):
+            del report["pipeline"][later]
+        assert sorted(report["pipeline"]) == ["device", "engines", "fallbacks", "seed", "takes", "threads"]
+        (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    assert {n: (c["parts"], c["silent"]) for n, c in rows().items()} == {1: (["guitar"], ["bass"]), 2: (["guitar"], ["bass"])}
+    new.behave(**TUNE, empty=True)
+    _, rows = library("both", {"solos": "off"}, {**old, "empty": ("guitar", "bass"), "seed": 2})   # seed 1's take is cached
+    both = ["fretformer2", "fretformer3"]
+    assert {n: (c["parts"], c["heard_none"]) for n, c in rows().items()} == {
+        n: ([], {"guitar": both, "bass": both}) for n in (1, 2)}
+    assert [J.offered_engines(c, True) for c in rows().values()] == [[], []]
 
 
 def test_the_same_engines_next_version_keeps_what_was_asked_for(new, monkeypatch):

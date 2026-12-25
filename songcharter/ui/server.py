@@ -176,10 +176,12 @@ Nothing is downloaded or installed; charting never waits for it.
     file; 400 {"error", "drop": true, "name"} when its song file is no longer among the uploads (kept 7 days): the
     page asks for it to be dropped again, then sends its upload id. `lyrics` as /api/jobs takes them (a chart made
     with lyrics had them pasted again: they are never kept). The results (GET .../results) carry `library`: {"id",
-    "version", "guitar", "lyrics", "engine", "again", "parts", "silent", "rating", "spots"} of the chart, or null. `engine`: the
-    one that charts it, else the one that made the chart. A chart's `again` lists those it can be charted with now, its
+    "version", "guitar", "lyrics", "engine", "again", "parts", "silent", "heard_none", "rating",
+    "spots"} of the chart, or null. `engine`: the one that charts it, else the one that made the chart. A chart's `again` lists those it can be charted with now, its
     own first (the new one changes the bass too, so a chart with either part can be; App.engines). `parts`:
-    which of the guitar and the bass it has; `silent`: which of them were asked for and its engine heard nothing in.
+    which of the guitar and the bass it has; `silent`: which of them were asked for and its engine heard nothing in;
+    `heard_none`: of each silent one, the engines that heard nothing in it in any version of the song. A chart of the drums
+    alone that both engines were asked for more is offered none in `again` (jobs.offered_engines), and not refused either.
 
 **After the build** (M4-06). The routes on "the chart" use the job's `result` event (the current one's, or by id); those that export or
 install need one that passed its gate (else 400): a .failed folder is for a look, not for Clone Hero. A job whose
@@ -289,11 +291,11 @@ from ..errors import InputError, ToolError
 from ..timed import DIFFICULTIES, INSTRUMENTS
 from . import estimate, feedback, remembered
 from . import home as default_home
-from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, SILENT_PART, VERSIONS, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
+from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, VERSIONS, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
                    NotRunning, Queue, QueueFull, again_engines, chart_folders, chart_id, chart_seed, charts_of,
-                   edited_by_hand, entry_seed, find_chart, form_key, form_seed, last_chart_is, library, parse_options,
-                   queued_uploads, read_chart, read_report, rechart, song_named, stop_orphan, upload_of, version_of,
-                   versions_kept)
+                   edited_by_hand, entry_seed, find_chart, form_key, form_seed, last_chart_is, library, offered_engines,
+                   parse_options, queued_uploads, read_chart, read_report, rechart, song_named, stop_orphan, upload_of,
+                   version_of, versions_kept)
 
 APP = "songcharter"
 PORTS = range(8765, 8785)          # 8765-8784
@@ -713,10 +715,10 @@ class App:
         return {"charts": charts}
 
     def engines(self, charts: list[dict]) -> None:
-        """Into each of `charts` (read_chart's): `again`, the engines it can be charted again with (again_engines)."""
+        """Into each of `charts` (read_chart's): `again`, the engines it is offered again with (offered_engines)."""
         new = bool(charts) and self.new_engine() is None
         for c in charts:
-            c["again"] = again_engines(c, new)
+            c["again"] = offered_engines(c, new)
 
     def made(self, upload: str) -> list[tuple[int, str | None]]:
         """The song's (seed, engine) pairs: its charts in the library, and its songs that wait or chart, which count as the
@@ -1162,7 +1164,7 @@ class Handler(BaseHTTPRequestHandler):
     def _library_info(self, job) -> dict | None:
         """The results' `library`: the chart's id, version, whether it has a guitar part and pasted lyrics, its engine
         and what it can be charted again with (App.engines), its guitar and bass (`parts`) and those its engine heard
-        nothing in (`silent`), its rating and how many spots it has, or None (no result
+        nothing in (`silent`, with `heard_none`), its rating and how many spots it has, or None (no result
         yet, or not in the library)."""
         try:
             folder = self._library_chart(job)
@@ -1170,8 +1172,8 @@ class Handler(BaseHTTPRequestHandler):
             return None
         c = read_chart(folder, None)
         self.app.engines([c])
-        return {**{k: c[k] for k in ("id", "version", "guitar", "lyrics", "engine", "again", "parts",
-                                      "silent")},
+        return {**{k: c[k] for k in ("id", "version", "guitar", "lyrics", "engine", "again", "parts", "silent",
+                                      "heard_none")},
                 **feedback.summary(feedback.read(self.app.home, c["id"], folder))}
 
     def _feedback(self, job, body: dict | None = None) -> None:
@@ -1226,7 +1228,7 @@ class Handler(BaseHTTPRequestHandler):
         if lost:
             raise Refused(400, lost)
         try:
-            options = {**rechart(report, engine), "engine": engine}
+            options = {**rechart(report, engine, info["silent"]), "engine": engine}
         except InputError as e:
             raise Refused(400, str(e)) from None
         song = upload_of(folder)
@@ -1853,8 +1855,9 @@ def stems_of(result: dict) -> Path | None:
         return None
 
 
-# what a chart's warnings say of a part or a level that is not in it: assemble.py's two and pipeline.py's one,
-# jobs.SILENT_PART (the tests hold these to the lines those two write)
+# what a chart's warnings say of a part or a level that is not in it: assemble.py's two and pipeline.py's one
+# (the tests hold these to the lines those two write)
+SILENT_PART = re.compile(r"(\w+): the engine found no notes \(")
 EMPTY_PART = re.compile(r"(\w+): no notes are left in this part, so it is not in the chart")
 EMPTY_LEVEL = re.compile(r"(\w+): no (\w+) level, none of the part's notes fit it")
 
