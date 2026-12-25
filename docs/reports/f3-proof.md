@@ -182,6 +182,9 @@ https://github.com/neb882/song-charting/actions/runs/51696150550
   partner, but only .03 on f01 (4 of 137), and 15 of 59 on the public kimochi_warui, seed 1. (Counted in the second reading; this note first
   had estimates from the F1s, .85 for f09 and .15 for f01.) A song like those two gets its unsupported notes back, and f01's row falls to about .756. The loss of taking out every note over silence (-0.030) also
   comes mostly from two songs, f03 and f09. A rule to try on other songs: silence in the guitar, other and piano stems together.
+  Added on 2026-12-25: with the trim gone, the joined 0.6.0 code (decb1f1) charts three of the six public songs otherwise (the golden diff, Expert
+  F1@50): kimochi_warui guitar .752 to .745 and bass .522 to .490 (59 and 39 more notes), drunk_drivers guitar .913 to .914, take_me_out bass
+  .931 to .932; pooled, guitar .9029 to .9008 and bass .9154 to .9102. So two songs of the thirty lose from it, f01 and kimochi_warui.
 - The same bars are then read a second time on these songs, and the report will say so. That reading can show that our rules
   take nothing away any more; it cannot be a fresh test of a trim.
 - With this commit the install hook's list of files that a healthy install may change also names `uv-cache.key.part` (a file being replaced),
