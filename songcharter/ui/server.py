@@ -170,14 +170,16 @@ Nothing is downloaded or installed; charting never waits for it.
     the queue has taken the song, so a refusal uses no number: F3), into the queue as POST /api/jobs adds a song,
     with the estimate of a song whose other stages are cached when its work folder is still in the cache: 202
     {"job", "entry", "state", "version", "seed"}; 409 in plain words while a version of the song waits or charts (one
-    at a time: the gate advisor's 2), with no seed used. 400 for a chart without a guitar
-    (only the guitar changes with the seed), one whose report.json cannot be read, an `upload` that is not its song
+    at a time: the gate advisor's 2), with no seed used. 400 for a chart that this engine
+    would make the same again (without a guitar for the old one, without a guitar and a bass for the new one: jobs.
+    again_engines; the parts that an engine heard nothing in are asked of the other one), one whose report.json cannot be read, an `upload` that is not its song
     file; 400 {"error", "drop": true, "name"} when its song file is no longer among the uploads (kept 7 days): the
     page asks for it to be dropped again, then sends its upload id. `lyrics` as /api/jobs takes them (a chart made
     with lyrics had them pasted again: they are never kept). The results (GET .../results) carry `library`: {"id",
-    "version", "guitar", "lyrics", "engine", "again", "rating", "spots"} of the chart, or null. `engine`: the
+    "version", "guitar", "lyrics", "engine", "again", "parts", "silent", "rating", "spots"} of the chart, or null. `engine`: the
     one that charts it, else the one that made the chart. A chart's `again` lists those it can be charted with now, its
-    own first (the new one changes the bass too, so a chart with either part can be; App.engines).
+    own first (the new one changes the bass too, so a chart with either part can be; App.engines). `parts`:
+    which of the guitar and the bass it has; `silent`: which of them were asked for and its engine heard nothing in.
 
 **After the build** (M4-06). The routes on "the chart" use the job's `result` event (the current one's, or by id); those that export or
 install need one that passed its gate (else 400): a .failed folder is for a look, not for Clone Hero. A job whose
@@ -287,7 +289,7 @@ from ..errors import InputError, ToolError
 from ..timed import DIFFICULTIES, INSTRUMENTS
 from . import estimate, feedback, remembered
 from . import home as default_home
-from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, VERSIONS, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
+from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, SILENT_PART, VERSIONS, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
                    NotRunning, Queue, QueueFull, again_engines, chart_folders, chart_id, chart_seed, charts_of,
                    edited_by_hand, entry_seed, find_chart, form_key, form_seed, last_chart_is, library, parse_options,
                    queued_uploads, read_chart, read_report, rechart, song_named, stop_orphan, upload_of, version_of,
@@ -1159,7 +1161,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _library_info(self, job) -> dict | None:
         """The results' `library`: the chart's id, version, whether it has a guitar part and pasted lyrics, its engine
-        and what it can be charted again with (App.engines), its rating and how many spots it has, or None (no result
+        and what it can be charted again with (App.engines), its guitar and bass (`parts`) and those its engine heard
+        nothing in (`silent`), its rating and how many spots it has, or None (no result
         yet, or not in the library)."""
         try:
             folder = self._library_chart(job)
@@ -1167,7 +1170,8 @@ class Handler(BaseHTTPRequestHandler):
             return None
         c = read_chart(folder, None)
         self.app.engines([c])
-        return {**{k: c[k] for k in ("id", "version", "guitar", "lyrics", "engine", "again")},
+        return {**{k: c[k] for k in ("id", "version", "guitar", "lyrics", "engine", "again", "parts",
+                                      "silent")},
                 **feedback.summary(feedback.read(self.app.home, c["id"], folder))}
 
     def _feedback(self, job, body: dict | None = None) -> None:
@@ -1207,17 +1211,22 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, f"{name}'s report cannot be read, so songcharter does not know how it was charted")
         engine = body.get("engine")
         if engine is None:   # a page from before there were two says none: the chart's own
-            engine = info["engine"] or remembered.OLD
+            engine = info["engine"] or info["tried"] or remembered.OLD
         if engine not in remembered.ENGINES:
             raise Refused(400, f"engine is {' or '.join(remembered.ENGINES)}, not {engine!r}")
-        if engine not in again_engines(info, new=True):
-            raise Refused(400, f"{name} has no guitar part: charting it again changes only the guitar, so it would "
-                               "come out the same")
+        if engine not in (can := again_engines(info, new=True)):
+            if can and info["silent"]:   # the other one can hear what this one did not
+                raise Refused(400, f'"{remembered.NAMES[engine]}" heard no {" and no ".join(info["silent"])} in {name}, so '
+                                   "charting it again with that one would come out the same. Choose "
+                                   f'"{remembered.NAMES[can[0]]}".')
+            both = engine == remembered.NEW
+            raise Refused(400, f"{name} has no guitar part{' and no bass part' if both else ''}: charting it again "
+                               f"changes only the guitar{' and the bass' if both else ''}, so it would come out the same")
         lost = app.new_engine() if engine == remembered.NEW else None
         if lost:
             raise Refused(400, lost)
         try:
-            options = {**rechart(report), "engine": engine}
+            options = {**rechart(report, engine), "engine": engine}
         except InputError as e:
             raise Refused(400, str(e)) from None
         song = upload_of(folder)
@@ -1350,6 +1359,9 @@ class Handler(BaseHTTPRequestHandler):
             by = engine or was
             if by != was:
                 options["engine"] = by
+                unheard = options.pop("unheard", None) or []   # by the engine that had it: this one is asked for them
+                options["instruments"] = [i for i in INSTRUMENTS if i in options.get("instruments", INSTRUMENTS)
+                                          or i in unheard]
             if any(s == entry_seed(options) and e not in (by, None) for s, e in app.made(song)):
                 options, fresh = app.placed(song, {k: v for k, v in options.items() if k not in ("seed", "name")})
             entry, job = self._add(upload, options, lyrics if lyrics and lyrics.strip() else None, retry=ref)
@@ -1841,11 +1853,10 @@ def stems_of(result: dict) -> Path | None:
         return None
 
 
-# what a chart's warnings say of a part or a level that is not in it: assemble.py's two and pipeline.py's one (the
-# tests hold these to the lines those two write)
+# what a chart's warnings say of a part or a level that is not in it: assemble.py's two and pipeline.py's one,
+# jobs.SILENT_PART (the tests hold these to the lines those two write)
 EMPTY_PART = re.compile(r"(\w+): no notes are left in this part, so it is not in the chart")
 EMPTY_LEVEL = re.compile(r"(\w+): no (\w+) level, none of the part's notes fit it")
-SILENT_PART = re.compile(r"(\w+): the engine found no notes \(")
 
 
 def left_out(warnings: Iterable[object]) -> list[str]:

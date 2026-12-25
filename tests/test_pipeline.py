@@ -576,6 +576,13 @@ def test_an_engine_without_notes_leaves_its_part_out(tmp_path, own_cache, monkey
     work = default_work(own_cache, tmp_path / "song.flac")
     cfg = json.loads((work / "assemble.json").read_text(encoding="utf-8"))
     assert [p["instrument"] for p in cfg["parts"]] == ["drums"] and cfg["solos"] == "off"
+    from songcharter.ui import jobs as J   # "Chart it differently" asks the other engine for the bass too
+    report = J.read_report(tmp_path / "Song")
+    assert report["pipeline"]["asked"] == {"instruments": ["bass", "drums"], "solos": "labels"}
+    older = {**report, "pipeline": {k: v for k, v in report["pipeline"].items() if k != "asked"}}
+    for rec in (report, older):   # and for a chart from before `asked`, by the engines that ran
+        assert J.silent_parts(rec) == ["bass"] and J.rechart(rec)["instruments"] == ["drums"]
+        assert J.rechart(rec, "fretformer3")["instruments"] == ["bass", "drums"]
     # no guitar, so no autochart scratch folder: the summary names none (pipeline.json and the marker keep its path,
     # for a later run with the guitar)
     scratch = own_cache / "ac" / work.name[-16:-8]
@@ -1520,7 +1527,8 @@ def test_a_guitar_take_that_fails_on_cuda_is_run_again_on_the_cpu(charted, tmp_p
 
     def run_record(planned, made, devices, retries, fallbacks, asked=4):   # chart_it's "Best chart" (--takes 4)
         # the gate advisor's 6: the threads asked for (none), and each take's engine stages and its cached stages
-        return {"threads": None, "device": {"asked": "auto", "chosen": "cuda"},
+        return {"asked": {"instruments": ["guitar"], "solos": "labels"},   # what the other engine is asked for too
+                "threads": None, "device": {"asked": "auto", "chosen": "cuda"},
                 "takes": {"asked": asked, "planned": planned, "made": made, "devices": devices, "cpu_retries": retries,
                           "stage_devices": [{"demucs": d, "transcriber": d} for d in devices],
                           "cached_stages": [[]] + [["demucs", "timing"]] * (len(devices) - 1)},

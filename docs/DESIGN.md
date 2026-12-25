@@ -247,7 +247,7 @@ input file ──ffmpeg (bundled), gapless──► mix: 44.1 kHz stereo float32
 | `pipeline.py` | M3's pipeline (§1, `songcharter chart`): one decode, written as a float32 WAV into the work folder (the song's folder in the per-user cache, pruned after each run, §2; or `--work`) (autochart's input and assemble's audio, rewritten only when the samples change); one seeded separation cached there; the drums, bass, sections and guitar engines, each in a folder of the work folder that is its cache (with the new engine, the default, one stage makes guitar and bass in place of two: §2.7); then an assemble config (`work/assemble.json`) and assemble's build and gate, writing Expert only unless `levels` asks for more (the friend's v1 feedback: only Expert is needed unless he asks), with solos by assemble's rule (`solos`: "labels" by default, every section named Solo, chosen on the solo evaluation of §2.10; "stems", "off" or a list of section names; only when the guitar is charted, and "stems" or names without the guitar are refused, as more than one take is). Guitar with the engine from 0.5: autochart's default seed, and for `takes` N ≥ 3 seeds 101, 202, … spliced by takes.py (a take that repeats another's notes is left out); `takes` None (the default) is 1 on every device since 2026-11-09 (4 on CUDA before; `guitar_takes`, §2.7), and 4 for the page's "Best chart" (`--takes 4`); several takes on CUDA run the first take alone first so that a transcriber autochart moved off CUDA by itself leaves that take alone (warned); `pipeline.json`'s `takes` says how many, whether by default, and why. A part whose engine finds no note is left out (§2, absent parts). After assemble, the preview (`preview.py`) of the folder it wrote, the song folder or its `.failed`, goes into `work/preview/` (overview.png, page_NN.png), judged against the work folder's six stems, when matplotlib and librosa import; their absence or a preview that fails is one warning and never changes the exit code (`--no-preview` turns it off), and so is a Ctrl+C during the preview or the pruning after it (the build is in place by then); `pipeline.json`'s `preview` holds its flags, and the CLI summary prints the overview's path, the work folder's size and autochart's scratch folder when the run made one. Metadata: the file's tags (ffmpeg's ffmetadata output, the container's, then the first audio stream's), the caller's values on top, with no artist tag "Artist - Title" from the file's name, and placeholders: "<name> - (Single)" for the album, "Unknown" for the rest (scan-chart counts its own "Unknown Artist" defaults as missing; §2.13, Names). A song under 10 s or silent is refused after the decode (§2.13). A missing component (ffmpeg, torch and demucs, librosa for bass, librosa for sections, allin1 or not, since it is allin1's fallback, autochart's install, CUDA asked for but absent or running no kernel in songcharter's torch) is named with its fix before any audio work, and so is an output folder (or its `.failed`) holding foreign files. Device auto is CUDA only when a CUDA kernel runs (`separate.cuda_works`), else the CPU for every model, with a warning. The sections engine is asked for auto when CUDA is asked for: allin1 runs in a Python of its own whose CUDA nothing checks up front, so it takes CUDA when that Python has it and the CPU (warned) when not. `work/pipeline.json` records each stage's wall time, cache use, device, fallback and the process's own peak RSS (not its children's: a child's `ru_maxrss` starts from its parent's peak when it was spawned), allin1's runner's own peak, and for a run that raised, the error and its traceback. The heavy stages are the methods of `Engines`, so tests stand in for them. |
 | `takes.py` | `splice`: a part's Expert from several runs of its source, chosen per section by the takes' agreement (§2.7, Several takes); assemble's part key `takes`. |
 | `assemble.py` | One JSON config to a gated song folder: decode, stem-lag check, grid with a second stem (§2.3), parts imported, offset-corrected and quantized, edges trimmed (§2.8), every taken level clipped 1 ms inside song.ogg's end (`clip_to_audio`, §2.13), sections, phrases, reductions, ratings (§2.12), `build_song_folder` into a staging folder, then the gate with scan-chart 8.0.3 itself (§2.13) and `report.json`. A build the gate fails goes to `<output>.failed`. `check_output` (the output folder and its `.failed` hold only what a build writes) also runs in the pipeline before any audio work. |
-| `cli.py` | `songcharter chart <song file> --out DIR [--work DIR] [--instruments guitar,bass,drums] [--engine fretformer3\|fretformer2] [--levels expert\|all\|LIST] [--solos labels\|stems\|off\|"NAME,NAME"] [--takes N] [--device auto\|cpu\|cuda] [--threads N] [--no-preview] [--lyrics FILE] [--album-art FILE] [--background FILE] [--keep-earlier DIR] [--title\|--artist\|--album\|--year\|--genre TEXT]` (pipeline.py; the work folder defaults to the song's folder in the per-user cache, `cache.py`, and `--work DIR` puts it anywhere, with autochart's scratch inside it as before) and `songcharter assemble <config.json> [--out DIR]`. Both: exit 0: the gate passed; 1: it failed (the build is in `<output>.failed`); 2: a bad config, input, option or tool (a missing component named with its fix), a failing component, or song.ogg out of sync (nothing written): an `errors.SongcharterError` or an `OSError`, one line; 3: any other exception, a bug (traceback printed, and kept in `pipeline.json` for `chart`); 130: interrupted before the build was in place (for `chart`, a Ctrl+C during the preview or the pruning after the build stops only that stage, with a warning, and the exit status is the gate's). `chart` prints a line on stderr when each stage starts and ends, with its wall time, and the build summary and stage times on stdout. |
+| `cli.py` | `songcharter chart <song file> --out DIR [--work DIR] [--instruments guitar,bass,drums] [--engine fretformer3\|fretformer2] [--levels expert\|all\|LIST] [--solos labels\|stems\|off\|"NAME,NAME"] [--takes N] [--device auto\|cpu\|cuda] [--threads N] [--no-preview] [--lyrics FILE] [--album-art FILE] [--background FILE] [--keep-earlier DIR] [--unheard LIST] [--title\|--artist\|--album\|--year\|--genre TEXT]` (pipeline.py; the work folder defaults to the song's folder in the per-user cache, `cache.py`, and `--work DIR` puts it anywhere, with autochart's scratch inside it as before) and `songcharter assemble <config.json> [--out DIR]`. Both: exit 0: the gate passed; 1: it failed (the build is in `<output>.failed`); 2: a bad config, input, option or tool (a missing component named with its fix), a failing component, or song.ogg out of sync (nothing written): an `errors.SongcharterError` or an `OSError`, one line; 3: any other exception, a bug (traceback printed, and kept in `pipeline.json` for `chart`); 130: interrupted before the build was in place (for `chart`, a Ctrl+C during the preview or the pruning after the build stops only that stage, with a warning, and the exit status is the gate's). `chart` prints a line on stderr when each stage starts and ends, with its wall time, and the build summary and stage times on stdout. |
 | `ui/` (`server.py`, `jobs.py`, `static/`) | `songcharter ui` (M4-04, §4.5): a standard-library server on 127.0.0.1 with its guards (the Hosts 127.0.0.1 and localhost, `X-Songcharter: 1` and a same-origin `Origin` on every POST, uploads by name, size and type), a vanilla-JS page, and one job at a time: `songcharter chart --events` in a process group of its own, its events replayed over SSE, cancel killing the group. Under WSL it checks the page from Windows (`curl.exe`) and falls back only to WSL's NAT address (the default route's source, inside 172.16.0.0/12, never under mirrored or other networking modes); else it stops with exit 2. Stopping the server (SIGTERM, SIGHUP, the window closing) kills a running job. After the build (M4-06) the results, the zip and the install take a job as soon as its `result` event is out, while its process is still exiting (the release gate: the page asks for them the moment it reads that event). The header shows doctor.json with its memory, free disk and `.wslconfig` measured again (`device.refresh`), since the install writes it before WSL restarts with the memory it set; the free disk is measured again on every status (`device.refresh_disk`), and doctor's problems are listed above Details (the advisor on the release candidate, finding 6). An upload that meets a full disk answers 507 with what to do. |
 | `proc.py` | `Tree`: a child in a session and process group of its own, killed whole (SIGTERM, then SIGKILL after 5 s, `KILL_TIMEOUT_S`, for any member left, waiting until the group is empty). |
 | tests | 479 tests on branch `pipeline-defaults` (476 pass and 3 skip in its worktree: the allin1 test without `$SONGCHARTER_ALLIN1_PYTHON`, and test_package's two scan-chart tests, which look for `tools/scan-chart/node_modules` in the checkout itself and pass with it [here]); `tests/conftest.py` points `$SONGCHARTER_CACHE` at a temporary folder for the whole session, so no test writes to the real per-user cache. Before this branch (`main` at 7172d80), 428 tests: tempo 8, chart 5, package 6, beatgrid 26, importers 21, quantize 45, reduce 113, starpower 25, sections 16, separate 7, takes 11, assemble and the CLI 42, preview 22, the four engines (autochart 6, ADTOF 15, bass 14, sections 29) and the pipeline (17, with stand-ins for the heavy stages, which check the exact arrays they get, and the CLI end to end on a synthetic song); 427 pass and 1 skips without `$SONGCHARTER_ALLIN1_PYTHON` (it passes with it set). The branch adds 51: cache 38, pipeline 9, assemble 3, separate 1; the scan-chart tests skip when `tools/scan-chart`'s node_modules are absent [here]. A passing test's temporary folders are deleted at once (`tmp_path_retention_policy = "failed"`): `tests/test_pipeline.py` peaks at about 320 MB of them and leaves none, where it used to leave about 470 MB per run, three runs kept [here]. |
@@ -1736,8 +1736,10 @@ ending any player sees.
   same seed always does. The separation, drums, bass and sections do not depend on the guitar's seed: a chart with
   another seed takes them from the work folder's caches, and only the guitar and assemble run [tests/test_seed.py].
 - **The record** (report.json's `pipeline`, `pipeline.folder_record`): `song`, the first 16 hex of the song file's
-  SHA-256 (None with `--work`); `seed`; `threads` (as asked; None for the
-  default); the device asked for and chosen; the takes asked for, planned and made, with `seeds` (each take's), each
+  SHA-256 (None with `--work`); `asked`, the instruments and the solos asked for (the config has only the parts that an
+  engine found notes in, and no solos without a guitar), with the parts that this engine heard nothing in when it
+  charted the song before (`--unheard`, which only the page passes: recorded, not charted); `seed`; `threads` (as
+  asked; None for the default); the device asked for and chosen; the takes asked for, planned and made, with `seeds` (each take's), each
   take's transcriber device, the seeds run again on the CPU, and each take's `stage_devices` (the driver's devices,
   every engine stage's: demucs, timing, transcriber) and `cached_stages` (the driver's cachedStages: the stages its
   engine took from its own cache), short names only (`pipeline._names`: a path or a message dropped); each
@@ -1874,7 +1876,8 @@ ced7d2a. The fair test of 2026-12-24 chose it for guitar and bass. autochart.py,
   (`beats`, `downbeats`, `source`). Parts with different SyncTracks never go into one chart: a kept one is made again on the
   new beats, else the run stops.
 - **When it gives nothing:** a part without notes is left out with today's warning; when no part has any, the drums go on
-  alone if they were asked for, else the chart stops with a sentence of its own (`NoNotesFound`). A song without a beat stops with "Choose
+  alone if they were asked for, else the chart stops with a sentence of its own (`NoNotesFound`; the song's own fault,
+  as no beat is: the page's list goes on past it). A song without a beat stops with "Choose
   "The one from 0.5" and chart it again" (told by the number of beats: on silence this engine says only that its
   transcription failed [here]). Files missing or cut short (an empty file, a list that does not read), stopped from outside,
   too long, a full disk and any other failure each stop with one thing to do. Nothing falls back to today's engine by itself.
@@ -3352,7 +3355,9 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
   starts; a second one waits 5 seconds, then stops and says that another is still running.
 - **Uninstall** asks the page's ports first (with the standard library alone, 3 s for each, as the installer) and
   changes nothing under a running songcharter; its own command goes last. The line it prints on No, which deletes what
-  is left, leaves out `library/` and `replaced/`, the charts and their earlier versions, and it says where they are.
+  is left, leaves out `library/` and `replaced/`, the charts and their earlier versions; `state/`, a few small files with
+  what he told the page (ratings, marked spots, notes, the list); and `uploads/` while a song waits, as its file is
+  there. It says where each of them is, by what is on the disk.
 - **Checked** by tests/test_install_repair.py (the real uv, small made-up packages, offline), tests/test_install.py (an
   update killed at each step, with stand-ins) and `packaging/ci/linux.d/30-install.sh` (a real install killed while uv
   links, then pasted again, then again over the healthy one).
@@ -3468,7 +3473,9 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
        file written into it, MANIFEST.txt too, has the Linux home (`Path.home()`) as `~` and a Windows profile's name
        as `<user>` in each spelling (`C:\Users\<user>`, its backslashes doubled as JSON writes them, forward slashes,
        `/mnt/c/Users/<user>`, `\\wsl.localhost\<distro>\home\<user>` and `\\wsl$\...`), the name found by a pattern
-       on the paths; a bare name elsewhere is not chased, and song and folder names stay. The guard and the manifest's
+       on the paths, which runs over a shell's escapes too (an install's log begins with its command, shell-quoted:
+       `O\'Up`, `Made\ Up`, `$'...\303\251'`, `wsl\$`) and stops at the next folder; a bare name
+       elsewhere is not chased, and song and folder names stay. The guard and the manifest's
        sizes judge what is written (`diagnostics.scrub`, its docstring).
 - **The update notice** (M5-07) [code; decided by the owner on 2026-11-05 over a one-click updater, M5-00 section 8]:
   after the first page is served (never on the startup path), a daemon thread runs `updates.check` once per server
@@ -3697,7 +3704,8 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
   - **Cancel** ends the charting song only, and the next starts; **Pause after this song** lets it finish and starts
     none; a waiting song has **Remove**; no reordering. **Two songs in a row that do not finish** (exit 2 or 3,
     killed, or one whose file is gone) pause the list, as exit 2 is often the machine; a failed check is a finished
-    chart, and a song file that cannot be read (below) says nothing about the machine: neither counts.
+    chart, and a song file that cannot be read (below), or a song the new engine finds no beat or no notes in, says
+    nothing about the machine (the error's kind "song"): none of these counts.
     **The disk** is measured before each song the queue starts itself (`device.refresh_disk`), and under
     doctor's 6 GB the list pauses with "C: is nearly full ...": the cache keeps every work folder used in the last
     24 hours whatever its 5 GB budget, so an evening of 10 songs keeps about 7-12 GB (the rule for a queue's own
@@ -3864,7 +3872,12 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     seed are "already in the list") holds as it is.
   - **Chart it differently** goes by the chart's own engine; where the other one is possible too, or the chart's own is
     not, a panel asks which first (`jobs.again_engines`). The old one again moves only the guitar, so a chart of its own
-    without one is offered New alone.
+    without one is offered New alone. The other engine is asked for every part the song was asked for, also those the
+    first one heard nothing in (`jobs.silent_parts`, from the report's `pipeline.asked`; for an older chart from the
+    engines that ran, the new one's empty parts and the warnings), and the panel says it tries them; the same one only for
+    the parts it found, with the others recorded in the new version (`--unheard`), so that the other engine is asked for
+    them from there too, and from a version that failed. So a chart left with the drums alone, because its engine heard
+    no guitar and no bass, can go to the other one; drums that were asked for alone cannot.
   - **When the new engine cannot,** its error names the old one where that is the way on, and the song's row and Done
     screen then have "Chart it with the one from 0.5" before Try again (`jobs.other_engine`).
   - **Try again,** with that button or without an engine named, keeps the song's version unless a chart by the engine
@@ -3973,17 +3986,19 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     saying why, and the manifest says so; still over, it stays out, and the manifest says the ratings are kept in
     songcharter's state/feedback folder (the gate review's F2: the whole file, every rating, was left out, and the
     manifest said it was there).
-  - **Chart it differently** (on the Done screen and on each chart in Your charts with a guitar part, a failed check
-    too): `POST /api/jobs/<id>/again` charts the song again with the next seed for its song (`App.next_seed`: one more
+  - **Chart it differently** (on the Done screen and on each chart in Your charts that can come out another way, a failed
+    check too): `POST /api/jobs/<id>/again` charts the song again with the next seed for its song (`App.next_seed`: one more
     than any its versions in the library, its songs in the queue and `<home>/state/versions.json` have used, so a
     version he deleted in Windows is never made again by it; versions.json is written only once the queue has taken
     the song, so a refused press uses no number: the review's F3) and the options its report.json records
-    (`jobs.rechart`: the parts it charted, the levels, the solos, one audio file or split, the song.ini's values, the
+    (`jobs.rechart`: the parts it charted, and for the other engine every one asked for, the levels,
+    the solos, one audio file or split, the song.ini's values, the
     device and takes asked for; a picture he gave, which is in the chart's folder, as an image upload again; not the
     stems, which do not change with the seed: the first chart's are the same). It joins the queue as any song does,
     with an estimate of the guitar's takes and the build when the song's work folder is still in the cache (its other
     stages come from there: `estimate.CACHED` [est.]), else a whole chart's.
-    A chart without a guitar part would come out the same: refused, in words. One press, one version: while its
+    A chart that the engine chosen would make the same again (the old one without a guitar part, or either one where it
+    heard nothing) is refused, in words. One press, one version: while its
     request is out, the chart's buttons (the row's or the Done screen's, and the lyrics panel's two) wait, and a
     second press sends nothing (the second review's R1: a double click queued two versions). And one version of a
     song at a time: the route answers in milliseconds, so two presses 150 to 300 ms apart still queued two (v0.5.0

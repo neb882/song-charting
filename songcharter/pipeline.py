@@ -261,6 +261,8 @@ class Options:
                                                  # 0 to MAX_SEED, 0 the seeds of every earlier version
     keep_earlier: Path | None = None             # where the folder a build replaces moves to (assemble's
                                                  # keep_earlier); None: replaced, and refused with other files in it
+    unheard: tuple[str, ...] = ()                # not charted, only recorded as asked for (folder_record): the parts
+                                                 # this engine heard nothing in when it charted the song before
 
     def check(self) -> None:
         if not self.instruments:
@@ -268,6 +270,8 @@ class Options:
         unknown = [i for i in self.instruments if i not in INSTRUMENTS]
         if unknown or len(set(self.instruments)) != len(self.instruments):
             raise InputError(f"instruments are {', '.join(INSTRUMENTS)}, each once, not {', '.join(self.instruments)}")
+        if set(self.unheard) - (set(INSTRUMENTS) - set(self.instruments)):
+            raise InputError(f"unheard names instruments that are not charted now, not {', '.join(self.unheard)}")
         if self.takes is not None and (isinstance(self.takes, bool) or not isinstance(self.takes, int)
                                        or self.takes < 1 or self.takes == 2):
             raise InputError(f"takes is 1, or 3 or more (takes are spliced by agreement, and two cannot outvote "
@@ -304,7 +308,7 @@ class Options:
             raise InputError(f"solos is {', '.join(map(repr, SOLO_MODES))} or a list of section names, not {solos!r}")
         if not isinstance(solos, str) and (not solos or any(not isinstance(n, str) or not n.strip() for n in solos)):
             raise InputError(f"solos as section names needs one name or more, none of them blank, not {solos!r}")
-        if solos not in ("labels", "off") and "guitar" not in self.instruments:  # the default stays silent
+        if solos not in ("labels", "off") and "guitar" not in (*self.instruments, *self.unheard):  # the default stays silent
             raise InputError("solos are guitar solos: chart the guitar too, or leave solos at labels")
         unknown = sorted(set(self.metadata) - set(OVERRIDES))
         if unknown:
@@ -396,8 +400,12 @@ def folder_record(record: Mapping) -> dict:
     """report.json's `pipeline` (assemble's `pipeline=`): what the song folder keeps of pipeline.json's `record`, so
     that a chart made with less than was meant can be told from a good one once the work folder is pruned ("Your
     charts", a diagnostics zip; v0.5.0's advisor, finding 2), and so that it can be made again (the recorded
-    configuration, M8-14): the song file (`song`, the hash its work folder and its "Your charts" id go by, so that
-    Clone Hero's copy of another file of the same song can be told from this one's); the seed asked for (`seed`); the threads asked for (`threads`, None for the default);
+    configuration, M8-14): the parts and the solos asked for (`asked`: the report's `config` has only the parts that an
+    engine found notes in, and no solos without a guitar), with those that this engine heard nothing in when it charted
+    the song before (`unheard`), so that a later version still says what the first was asked for; the song file
+    (`song`, the hash its work folder and its "Your charts" id go by, so that Clone Hero's copy of another file of the
+    same song can be told from this one's);
+    the seed asked for (`seed`); the threads asked for (`threads`, None for the default);
     the device asked for and chosen; the guitar's takes (None without a guitar): asked for (None: the default),
     planned, made (1 when the first of several takes on CUDA was run again on the CPU or moved there), each take's
     seed, each take's transcriber device, the seeds run again on the CPU, and each take's engine stages' devices
@@ -407,7 +415,12 @@ def folder_record(record: Mapping) -> dict:
     has its app's commit, the seeds, the device, the threads, the beats' hash and each part. Numbers, short words and
     short hashes only: no reason, as an engine's line can hold a path."""
     opts, dev, takes = record.get("options") or {}, record.get("device") or {}, record.get("takes")
-    return {"song": record.get("cache_key"), "seed": opts.get("seed", 0), "threads": opts.get("threads"),
+    asked = opts.get("instruments")
+    if opts.get("unheard"):
+        asked = [i for i in INSTRUMENTS if i in asked or i in opts["unheard"]]
+    return {"song": record.get("cache_key"),
+            "asked": {"instruments": asked, "solos": opts.get("solos")},
+            "seed": opts.get("seed", 0), "threads": opts.get("threads"),
             "device": {"asked": dev.get("asked"), "chosen": dev.get("chosen")},
             "takes": None if takes is None else {
                 "asked": takes.get("asked"), "planned": takes.get("planned"), "made": takes.get("takes"),
@@ -1248,7 +1261,7 @@ def chart(audio: Path | str, out: Path | str, options: Options = Options(), *, e
                               "scratch": None if scratch is None else str(scratch), "cache_key": key,
                               "options": {**{k: v for k, v in options.__dict__.items()
                                              if k not in ("work", "lyrics", "keep_earlier")
-                                             and (k, v) != ("engine", "fretformer2")},   # as before there were two
+                                             and (k, v) not in (("engine", "fretformer2"), ("unheard", ()))},   # as ever
                                           "instruments": instruments, "metadata": dict(options.metadata),
                                           "lyrics": options.lyrics is not None,    # whether given; never the text
                                           "album_art": options.album_art is not None,   # whether given; no path

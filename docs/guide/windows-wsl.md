@@ -155,7 +155,8 @@ page.
 - **Chart it differently:** if you don't like how a song's guitar came out, press "Chart it differently" (under
   "Ready", or beside the chart in "Your charts"). It asks which engine this time, when both are on your PC, and charts the
   song again another way with the same options: New charts the guitar and the bass anew, the one from 0.5 only the
-  guitar of a chart of its own. The drums and sections stay as they were (they can shift a little when you change to
+  guitar of a chart of its own. If one engine heard no guitar or no bass in the song, the other one tries that part
+  too. The drums and sections stay as they were (they can shift a little when you change to
   the other engine), so it takes about the guitar's time. The new chart is
   "version 2" (then 3, and so on), listed beside the first in "Your charts"; nothing is overwritten. The versions
   install into the same Clone Hero folder, so only one is in the game at a time: Install asks before replacing the

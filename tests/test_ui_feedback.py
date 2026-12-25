@@ -77,6 +77,8 @@ def report(*, seed=0, parts=("guitar", "bass", "drums"), lyrics=False, art=None,
                                    "genre": "Unknown", "year": "1999", "charter": "songcharter", "album_track": 3}}}
     if pipeline:
         rec["pipeline"] = {**PIPELINE, "seed": seed}
+        if "guitar" not in parts:   # its engine did not run: with it here, it would have run and heard nothing
+            rec["pipeline"].update(takes=None, engines={k: v for k, v in PIPELINE["engines"].items() if k != "guitar"})
     if lyrics:
         rec["lyrics"] = {"phrases": 12, "events": 80}
     if art:
@@ -597,6 +599,7 @@ def test_the_results_name_the_chart_in_the_library(lib):
     status, _, body = call(lib.port, "GET", by_id(V2, "/results"))
     assert status == 200 and json.loads(body)["library"] == {"id": V2, "version": 2, "guitar": True, "lyrics": False,
                                                              "engine": "fretformer2", "again": ["fretformer2"],
+                                                             "parts": ["guitar", "bass"], "silent": [],
                                                              "rating": None, "spots": 0}
     status, answer = post(lib, by_id(V2, "/again"), {})
     assert status == 202
@@ -604,7 +607,8 @@ def test_the_results_name_the_chart_in_the_library(lib):
     status, _, body = call(lib.port, "GET", f"/api/jobs/{answer['job']}/results")
     res = json.loads(body)
     assert res["library"] == {"id": f"{A}:{FIRST}:v3", "version": 3, "guitar": True, "lyrics": False, "rating": None,
-                              "spots": 0, "engine": "fretformer2", "again": ["fretformer2"]}
+                              "spots": 0, "engine": "fretformer2", "again": ["fretformer2"],
+                              "parts": ["guitar"], "silent": []}
     assert post(lib, f"/api/jobs/{answer['job']}/feedback", {"rating": 5})[1]["chart"] == f"{A}:{FIRST}:v3"
     assert json.loads(call(lib.port, "GET", f"/api/jobs/{answer['job']}/results")[2])["library"]["rating"] == 5
 

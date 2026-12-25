@@ -398,19 +398,56 @@ def test_on_a_graphics_card_the_engine_stays_on_the_processor(new):
 
 # ------------------------------------------------------------------------------------------------ parts without notes
 
+def asked_again(result, parts, solos):
+    """"Chart it differently" of this chart: the engine from 0.5 is asked for every part and the solos asked for (`solos`:
+    without the record of them, by a chart from before it), the same one for `parts`, the ones it has."""
+    report = J.read_report(result.folder)
+    older = {**report, "pipeline": {k: v for k, v in report["pipeline"].items() if k != "asked"}}
+    for rec, wanted in ((report, "off"), (older, solos)):
+        there = J.rechart(rec, "fretformer2")
+        assert there["instruments"] == list(report["pipeline"]["asked"]["instruments"]) and "engine" not in there
+        assert there.get("solos", "labels") == wanted
+        assert J.rechart(rec, "fretformer3")["instruments"] == J.rechart(rec)["instruments"] == parts
+
+
 def test_a_part_without_notes_is_left_out_and_the_other_goes_on(new):
     new.behave(**TUNE, bass={"empty": True})
-    result = new.chart(instruments=("guitar", "bass"))
+    result = new.chart(instruments=("guitar", "bass"), solos="off")
     assert result.ok and {i for i, _ in read_song(result.folder).parts} == {"guitar"}
     assert any("bass" in w and "left out" in w for w in result.warnings)
+    asked_again(result, ["guitar"], "off")
 
 
 def test_no_guitar_and_no_bass_leaves_the_drums(new):
     new.behave(**TUNE, empty=True)
-    result = new.chart()
+    result = new.chart(solos="off")
     assert result.ok and {i for i, _ in read_song(result.folder).parts} == {"drums"}
-    assert ("The new engine found no guitar and no bass notes in this song, so only the drums are charted."
-            in result.warnings)
+    said = "The new engine found no guitar and no bass notes in this song, so only the drums are charted."
+    assert said in result.warnings
+    asked_again(result, ["drums"], "labels")
+    drums = {"config": {"parts": [{"instrument": "drums"}]}}
+    assert J.silent_parts({**drums, "warnings": [said]}) == ["guitar", "bass"] and J.silent_parts(drums) == []
+
+
+def test_the_same_engines_next_version_keeps_what_was_asked_for(new, monkeypatch):
+    """The page's options for "New" again on a chart in which it heard no guitar, through the real command line: the bass
+    alone is charted, and the new chart's record has the guitar, with its solos, as the first one's did, so the
+    engine from 0.5 gets both from there too (breaks: the part gone from version 2's record; charted again; solos "stems"
+    refused, as no guitar is charted)."""
+    new.behave(**TUNE, guitar={"empty": True})
+    first = J.read_report(new.chart(instruments=("guitar", "bass"), solos="stems").folder)
+    options = J.parse_options({**J.rechart(first, "fretformer3"), "seed": 1})
+    assert (options.instruments, options.unheard, options.solos) == (("bass",), ("guitar",), "stems")
+    out = new.song.parent / "Second"
+    monkeypatch.setattr(P, "Engines", standins())
+    assert main(J.chart_command(new.song, out, options, None)[3:]) == 0
+    second = J.read_report(out)
+    assert [p["instrument"] for p in second["config"]["parts"]] == ["bass"] and second["config"]["solos"] == "off"
+    assert second["pipeline"]["asked"] == first["pipeline"]["asked"] == {"instruments": ["guitar", "bass"], "solos": "stems"}
+    there = J.rechart(second, "fretformer2")
+    assert (there["instruments"], there["solos"]) == (["guitar", "bass"], "stems") and "unheard" not in there
+    with pytest.raises(InputError, match="not charted now"):
+        P.Options(instruments=("bass",), unheard=("bass",)).check()
 
 
 @pytest.mark.parametrize("instruments, words", [("guitar,bass", "no guitar and no bass notes"),
@@ -422,6 +459,9 @@ def test_no_notes_at_all_has_its_own_sentence(new, monkeypatch, capsys, tmp_path
     said = last(capsys)
     assert said == (f"songcharter: error: The new engine found {words} in this song, so there is nothing to chart. Add "
                     "--engine fretformer2 and chart it again.")
+    assert run(new, tmp_path, "--instruments", instruments, "--events") == 2
+    [error] = [e for e in map(J.parse_line, capsys.readouterr().err.splitlines()) if e and e["event"] == "error"]
+    assert error["kind"] == "song"   # not the machine's: it does not stop the list
 
 
 # ------------------------------------------------------------------------------------------------ what a person reads
@@ -438,7 +478,7 @@ def last(capsys) -> str:
 
 
 FAILS = {
-    "no beat": ({"beats": 0, "error": "No beat was found"}, "input", "found no beat", True),
+    "no beat": ({"beats": 0, "error": "No beat was found"}, "song", "found no beat", True),
     "failed": ({**TUNE, "error": "it broke", "failedStage": "transcription"}, "tool", "failed while it made the guitar",
                True),
     "stopped": ({**TUNE, "kill": "SIGKILL"}, "tool", "ran out of memory", False),
@@ -769,4 +809,4 @@ def test_a_failed_job_in_the_page_says_what_the_module_says(new, tmp_path):
     _, job = page_job(new, tmp_path)
     assert job.wait_end(120) and job.state == "failed"
     [error] = [e for e in job.events if e["event"] == "error"]
-    assert error["kind"] == "input" and error["message"] == str(F.NoBeatFound())
+    assert error["kind"] == "song" and error["message"] == str(F.NoBeatFound())

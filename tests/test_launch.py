@@ -224,7 +224,7 @@ def test_uninstall_no_keeps_the_downloads(installed):
     [(question, default)] = asked
     assert default is False and question.startswith(
         "Also delete the downloads (Python packages, Node, autochart and its models: about 0.0 GB) and your song "
-        "caches, your charts and their earlier versions (0.0 GB)?")
+        "caches, your charts, their earlier versions and ratings, and the songs still waiting (0.0 GB)?")
     assert "[y/N]" in question and f"kept {home / 'runtime'} and {cache / 'songcharter' / 'models'}: a reinstall " \
         "reuses them, and downloads only install.sh and the app (about 1 MB)" in said
     # the one line that deletes the rest, run as a person would: all that is left but the charts and the earlier ones an
@@ -237,6 +237,81 @@ def test_uninstall_no_keeps_the_downloads(installed):
     assert (home / "replaced" / "20260101-120000" / "a" / "notes.chart").is_file()
     assert (home / "library" / "a" / "notes.chart").is_file() and (cache / "uv" / "archive-v0" / "w").is_file()
     assert said[-1].startswith("To remove everything, if this Ubuntu holds nothing else: wsl --unregister Ubuntu")
+
+
+def told_songcharter(home, ratings=True, waiting=True):
+    """state/ as the page leaves it: a rating with a marked spot, by the page's own code, and a list with a song that
+    waits (or one that is done)."""
+    from songcharter.ui import feedback
+    from songcharter.ui import jobs as J
+    entry = {"id": "e1", "state": "waiting" if waiting else "ready", "upload": {"id": "u", "name": "song.mp3"},
+             "options": {}, "run": 1}
+    J.queue_path(home).parent.mkdir(parents=True)
+    J.queue_path(home).write_text(json.dumps({"version": 1, "run": 1, "entries": [entry]}), encoding="utf-8")
+    assert J.queued_uploads(home) == ({"u"} if waiting else set())
+    if ratings:
+        feedback.change(home, "a", {"rating": 4}, 60.0, parts=["guitar"])
+        feedback.change(home, "a", {"add": {"at": "0:20", "reasons": ["missing_notes"], "note": "my own words"}}, 60.0,
+                        parts=["guitar"])
+    return {p: p.read_bytes() for p in sorted((home / "state").rglob("*")) if p.is_file()}
+
+
+@pytest.mark.parametrize("ratings, waiting, says", [
+    (True, True, "Your ratings, marked spots and notes, and your list with the songs still waiting, stay in {}"),
+    (True, False, "Your ratings, marked spots and notes stay in {}"),
+    (False, True, "Your list with the songs still waiting stays in {}"),
+    (False, False, None)])
+def test_the_line_uninstall_prints_takes_nothing_he_typed(installed, ratings, waiting, says):
+    """What he told the page about his charts, and the songs that wait with their files, outlast the printed line, and what
+    is said to stay is what does (breaks: state/ in the line; the waiting song's file in it; ratings said to stay where
+    there are none; the files of songs long charted kept)."""
+    user, home = installed
+    kept = told_songcharter(home, ratings, waiting)
+    song = home / "uploads" / "u" / "song.mp3"
+    said, _ = run_uninstall([], [False])
+    [line] = [x for x in said if "type this line in Ubuntu: " in x]
+    run_rm(line.partition("type this line in Ubuntu: ")[2], user)
+    assert {p: p.read_bytes() for p in sorted((home / "state").rglob("*")) if p.is_file()} == kept
+    assert sorted(p.name for p in home.iterdir()) == ["library", "replaced", "state"] + ["uploads"] * waiting
+    assert song.is_file() == waiting
+    assert line.startswith("To delete that and the rest, but not what is named below, type this line")
+    assert [x for x in said if x.endswith(f" in {home / 'state'}")] == ([says.format(home / "state")] if says else [
+        f"What the page remembers stays in {home / 'state'}"])
+    assert (f"The song files they need stay in {home / 'uploads'}" in said) == waiting
+    if ratings and waiting:   # and a new install finds them
+        from songcharter.ui import feedback
+        from songcharter.ui import jobs as J
+        assert J.queued_uploads(home) == {"u"} and feedback.summary(feedback.read(home, "a", None))["rating"] == 4
+
+
+def test_a_song_cut_off_while_it_charted_waits_too(installed):
+    """The list as a power cut leaves it, a song in it still "charting": it is charted again at the next start, so its file
+    outlasts the printed line, and the words say so (break: the file in the line, with no word about it)."""
+    user, home = installed
+    told_songcharter(home, ratings=False)
+    queue = home / "state" / "queue.json"
+    queue.write_text(queue.read_text(encoding="utf-8").replace('"waiting"', '"charting"'), encoding="utf-8")
+    said, _ = run_uninstall([], [False])
+    [line] = [x for x in said if "type this line in Ubuntu: " in x]
+    run_rm(line.partition("type this line in Ubuntu: ")[2], user)
+    assert (home / "uploads" / "u" / "song.mp3").is_file()
+    assert f"Your list with the songs still waiting stays in {home / 'state'}" in said
+    assert f"The song files they need stay in {home / 'uploads'}" in said
+
+
+@pytest.mark.parametrize("text", [b'{"version": 1, "entr', b"", b"[1, 2]", b'{"entries": null}', b'{"entries": [7, null]}',
+                                  b"\xff\xfe\x00"])
+def test_a_damaged_list_does_not_stop_an_uninstall(installed, text):
+    """A queue.json cut short, or that holds something else: no song is said to wait, and the uninstall goes through (break:
+    a traceback in the middle of it, the launcher still there)."""
+    user, home = installed
+    queue = home / "state" / "queue.json"
+    queue.parent.mkdir()
+    queue.write_bytes(text)
+    said, _ = run_uninstall([], [False])
+    [line] = [x for x in said if "type this line in Ubuntu: " in x]
+    assert str(home / "uploads") in line and f"What the page remembers stays in {home / 'state'}" in said
+    assert queue.read_bytes() == text and not (user / ".local" / "bin" / "songcharter").exists()
 
 
 def test_uninstall_names_only_the_chart_folders_there_are(installed):
@@ -252,7 +327,8 @@ def test_uninstall_yes_deletes_everything_and_sizes_the_question(installed, monk
     monkeypatch.setattr(launch, "du", lambda paths: sizes.append(sorted(p.name for p in paths)) or 2_500_000_000)
     said, asked = run_uninstall([], [True])
     assert sizes == [["models", "runtime"], ["exports", "library", "replaced", "uploads", "work"]]   # uv's cache is in runtime/
-    assert "about 2.5 GB) and your song caches, your charts and their earlier versions (2.5 GB)?" in asked[0][0]
+    assert ("about 2.5 GB) and your song caches, your charts, their earlier versions and ratings, and the songs still "
+            "waiting (2.5 GB)?") in asked[0][0]
     cache = user / ".cache"
     for gone in (home, cache / "songcharter", user / ".local" / "bin" / "songcharter"):
         assert not gone.exists(), gone

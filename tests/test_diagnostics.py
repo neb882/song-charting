@@ -4,6 +4,9 @@ work folders' reports, and never audio (by name or by its first bytes), a chart,
 import importlib.util
 import json
 import os
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -240,6 +243,87 @@ def test_no_file_in_the_zip_names_the_user(tmp_path, monkeypatch):
     assert "home: ~/.songcharter\n" in manifest and f"cache: {root}\n" in manifest
     assert f"  logs/ui.log  {len(log.encode())}  ~/.songcharter/logs/ui.log\n" in manifest
     assert D.NAMES_LINE in manifest.splitlines()
+
+
+def bash_q(*words: str, locale: str) -> str:
+    """The words as bash's own `printf %q ` writes them (packaging/linux/install.sh's record(), whose command `script`
+    puts on an install log's first line): in the C locale a name that is not ASCII is $'...' with its bytes in octal."""
+    return subprocess.run(["bash", "-c", "printf '%q ' \"$@\"", "_", *words], capture_output=True, check=True,
+                          env={**os.environ, "LC_ALL": locale}).stdout.decode("utf-8")
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+def test_a_shell_quoted_path_names_nobody_either(tmp_path, monkeypatch, locale):
+    """An install from his Downloads folder: the log's first line has the command shell-quoted, a name with spaces, an
+    apostrophe and an accent in it. Nothing of the name stays, in the log or in JSON that quotes the line, and every path
+    goes on after it as it was (breaks: only the first word gone; the bytes in octal kept; the rest of the path eaten; a
+    folder that begins with a space taken for more of the name)."""
+    who = "Tess Orla O'Bri\u00e9n"
+    linux_home = tmp_path / "users" / who
+    monkeypatch.setenv("HOME", str(linux_home))
+    h = linux_home / ".songcharter"
+    rest = "Downloads/sc 0.6 (try)"
+    paths = [f"/mnt/c/Users/{who}/{rest}", f"C:\\Users\\{who}\\{rest}", f"C:/Users/{who}/{rest}",
+             f"\\\\wsl.localhost\\Fixture\\home\\{who}\\{rest}", f"{linux_home}/{rest}", f"/mnt/c/Users/Default User/{rest}"]
+    line = bash_q("bash", "install.sh", *paths, locale=locale)
+    assert ("\\303\\251" in line) == (locale == "C") and "O\\'Bri" in line
+    python = " ".join(shlex.quote(x) for x in paths)
+    first = f'Script started on 2026-01-01 00:00:00+00:00 [COMMAND="{line}" TERM="xterm" COLUMNS="80" LINES="30"]\n'
+    write(h / "logs" / "install-20260101-000000.log", first + "it failed\r\n")
+    write(h / "logs" / "ui.log", python + "\n" + "\n".join(paths) + "\n")
+    write(h / "doctor.json", json.dumps({"ran": line, "python": python}))
+    z = bundle(h, tmp_path / "cache", tmp_path)
+    inside = {n: z.read(n).decode("utf-8") for n in z.namelist()}
+    for name, text in inside.items():
+        for part in ("Tess", "Orla", "Bri", "303", "251", "\u00e9", "u00e9"):
+            assert part not in text.replace("20260101", ""), (name, part, text)
+    log, doctor = inside["logs/install-20260101-000000.log"], json.loads(inside["doctor.json"])
+    quoted = rest if locale == "C" else "Downloads/sc\\ 0.6\\ \\(try\\)"   # $'...' has no need of more backslashes
+    for text in (log, doctor["ran"]):
+        assert text.count(f"<user>/{quoted}") == 2 and text.count(f"<user>\\\\{quoted}") == 2, text
+        assert text.count(f"~/{quoted}") == 1, text
+        assert "Default\\ User" in text   # Windows' own folder
+    assert doctor["python"].count(f"<user>/{rest}") == 2 and doctor["python"].count(f"<user>\\{rest}") == 2
+    assert doctor["python"].count(f"~/{rest}") == 1
+    assert D.scrub("cp '/mnt/c/Users/Tess O'\\''Bri/x' 'C:\\Users\\Tess O'\\''Bri\\x'", None) == (
+        "cp '/mnt/c/Users/<user>/x' 'C:\\Users\\<user>\\x'")   # as he types it himself
+    # a folder that begins with a space or a bracket is no part of the name
+    for text in ("C:\\Users\\tess\\ music\\x", "C:\\Users\\tess\\(x)\\y"):
+        assert D.scrub(text, None) == text.replace("tess", "<user>")
+        assert D.scrub(json.dumps(text), None) == json.dumps(text).replace("tess", "<user>")
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+@pytest.mark.parametrize("who", ["tess", "Tess Orla", "\u0141ukasz Tess", "(Tess) Orla", "'Tess", "Tess \u0141"])
+def test_a_shell_quoted_name_in_every_kind_of_path(who, locale):
+    """bash's %q of each kind of path, `\\\\wsl$` among them (it quotes the $ too), with names that begin with what a shell
+    escapes: the whole name goes and the rest stays, as it is and inside JSON, and so does the path itself in JSON that
+    is inside JSON (breaks: `wsl$` never found; the first bytes of the name taken for the separator, and the rest of it kept)."""
+    rest = "Qdl/Qx"
+    for path, sep in ((f"/mnt/c/Users/{who}/{rest}", "/"), (f"C:/Users/{who}/{rest}", "/"),
+                      (f"C:\\Users\\{who}\\{rest}", "\\\\"), (f"\\\\wsl$\\Fixture\\home\\{who}\\{rest}", "\\\\"),
+                      (f"\\\\wsl.localhost\\Fixture\\home\\{who}\\{rest}", "\\\\")):
+        line = bash_q("run", path, "next words", locale=locale)
+        begins = line[:re.search("(?i)users|home", line).end()]
+        end = "' " if "$'/" in line or "$'C" in line or "$'\\" in line else " "
+        after = "next\\ words "
+        wanted = f"{begins}{sep}<user>{sep}{rest}{end}{after}"
+        assert D.scrub(line, None) == wanted
+        assert D.scrub(json.dumps(line), None) == json.dumps(wanted)
+        plain, wanted = json.dumps(path), json.dumps(path.replace(who, "<user>"))
+        assert D.scrub(plain, None) == wanted and D.scrub(json.dumps(plain), None) == json.dumps(wanted)
+
+
+def test_the_line_after_a_path_that_ends_at_the_name_stays():
+    """A log's lines inside JSON: the \\n after the name is no escape of a shell's, so the text after it is kept, for each
+    kind of path (break: the rest of the text eaten with the name)."""
+    for path in ("/mnt/c/Users/tess", "C:/Users/tess", "C:\\Users\\tess", "\\\\wsl.localhost\\Fixture\\home\\tess"):
+        for sep in ("\n", "\t", "\r\n"):
+            text = f"made {path}{sep}next line says why it failed, and more"
+            for quoted in (text, json.dumps({"tail": text}), json.dumps(json.dumps({"tail": text}))):
+                assert D.scrub(quoted, None) == quoted.replace("tess", "<user>")
 
 
 def test_the_guard_and_the_sizes_are_judged_on_what_is_written(tmp_path, monkeypatch):

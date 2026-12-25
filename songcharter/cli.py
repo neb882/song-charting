@@ -4,7 +4,7 @@
                       [--levels expert|all|expert,hard,...] [--solos labels|stems|off|"NAME,NAME"] [--takes N]
                       [--engine fretformer2|fretformer3] [--seed N] [--device auto|cpu|cuda] [--no-cpu-retry]
                       [--threads N] [--no-preview] [--lyrics FILE]
-                      [--stems] [--one-audio] [--keep-earlier DIR]
+                      [--stems] [--one-audio] [--keep-earlier DIR] [--unheard LIST]
                       [--album-art FILE] [--background FILE] [--title ...] [--artist ...] [--album ...] [--year ...]
                       [--genre ...] [--events]
     songcharter assemble <config.json> [--out DIR]
@@ -34,7 +34,7 @@ or null without --stems), "earlier" (where --keep-earlier kept the folder that w
 (stdout's text)},
 or, before exit 2, 3 or 130, `error` {"kind", "message"}: kind "input" for an errors.InputError or an OSError,
 "tool" for an errors.ToolError (or another errors.SongcharterError), "song" when the song file itself cannot be charted
-(audio.SongError: unreadable, too short, silent), "gpu" when the guitar's run failed on the GPU and the CPU is still to
+(audio.SongError: unreadable, too short, silent; the new engine's NoBeatFound and NoNotesFound), "gpu" when the guitar's run failed on the GPU and the CPU is still to
 try (pipeline.GpuError), "bug" (exit 3), "interrupted" (130). Without --events nothing of this is written.
 
 --lyrics FILE: the song's lyrics as a text file (UTF-8, or Windows' ANSI code page 1252), a line per phrase and a
@@ -107,8 +107,9 @@ def _event(event: dict) -> None:
 
 
 def _error_kind(e: BaseException) -> str:
-    """chart --events: an exit-2 error's kind: its own (audio.SongError's "song", pipeline.GpuError's "gpu"), else
-    "input" (errors.InputError, OSError) or "tool" (errors.ToolError and any other errors.SongcharterError)."""
+    """chart --events: an exit-2 error's kind: its own ("song" of audio.SongError, NoBeatFound and NoNotesFound; "gpu" of
+    pipeline.GpuError), else "input" (errors.InputError, OSError) or "tool" (errors.ToolError and any other
+    errors.SongcharterError)."""
     if isinstance(e, SongcharterError) and isinstance(getattr(e, "kind", None), str):
         return e.kind
     return "input" if isinstance(e, (InputError, OSError)) else "tool"
@@ -372,6 +373,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="move what is in the output folder to DIR/<date and time>/<its name> when the new chart takes "
                         "its place, unless it is an untouched chart with the same notes, instead of replacing it (the "
                         "page does this; without it, an output folder with files of your own is refused)")
+    c.add_argument("--unheard", type=_instruments, default=(), metavar="LIST",
+                   help="parts not charted now, as this engine heard nothing in them before: report.json records them as "
+                        "asked for, so that the page can ask the other engine for them")
     for flag, key in (("--title", "name"), ("--artist", "artist"), ("--album", "album"), ("--year", "year"),
                       ("--genre", "genre")):
         c.add_argument(flag, dest=f"meta_{key}", metavar="TEXT",
@@ -454,7 +458,8 @@ def main(argv: list[str] | None = None) -> int:
                                        solos=args.solos, preview=not args.no_preview, lyrics=lyrics,
                                        album_art=args.album_art, background=args.background,
                                        cpu_retry=not args.no_cpu_retry, stems=args.stems, one_audio=args.one_audio,
-                                       engine=args.engine, seed=args.seed, keep_earlier=args.keep_earlier)
+                                       engine=args.engine, seed=args.seed, keep_earlier=args.keep_earlier,
+                                       unheard=args.unheard)
             done = pipeline.chart(args.song, args.out, options, events=_event if events else None)
             result, extra = done.assembled, pipeline.summary(done)
         else:

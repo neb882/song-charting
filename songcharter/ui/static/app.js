@@ -2577,7 +2577,8 @@ function chartRow(c, versioned, was) {
   extra.button = null;   // the row's "Chart it differently" now, which chartAgain disables (the second review's R1)
   if (c.readable && c.again && c.again.length) {
     const b = smallButton("Chart it differently", chartAction(msg, () => offerAgain(c.id, { name: c.name,
-      own: c.engine, again: c.again, lyrics: !!c.lyrics, msg, button: b, panel: extra })));
+      own: c.engine, again: c.again, parts: c.parts, silent: c.silent, lyrics: !!c.lyrics, msg, button: b,
+      panel: extra })));
     b.disabled = !!extra.busy;   // made while its chart's request is out
     extra.button = b;
     actions.append(b);
@@ -2840,13 +2841,19 @@ function offerEngine(ref, o) {
   o.panel.choices = o.again.map((e, i) => smallButton(`${e === NEW ? "New" : "The one from 0.5"}` +
     `${e === o.own ? " (as now)" : ""}`, () => next(e), i ? "" : "small-button"));
   for (const b of o.panel.choices) row.append(b, " ");
-  const each = { [NEW]: '"New" charts the guitar and bass anew',   // in quotes, or it reads as "new charts"
+  const parts = o.parts || ["guitar", "bass"], silent = o.silent || [];   // of the two, those in it; asked for, not heard
+  const missing = `the ${silent.join(" and ")}, which ${silent.length > 1 ? "are" : "is"} not in this chart`;
+  const tries = (e) => silent.length && e !== o.own ? ` and tries ${missing}` : "";
+  const each = { [NEW]: `"New" charts the ${parts.join(" and ")} anew${tries(NEW)}`,   // quoted: not "new charts"
     [OLD]: o.own === OLD ? "the one from 0.5 charts only the guitar another way" :
-      "the one from 0.5 charts them its own way" };
+      `the one from 0.5 charts ${parts.length > 1 ? "them" : "it"} its own way${tries(OLD)}` };
   const said = [...o.again].sort((a) => (a === NEW ? -1 : 1)).map((e) => each[e]).join("; ");
-  const ask = o.again.length > 1 ? `Which one this time? ${said[0].toUpperCase()}${said.slice(1)}` :
+  const none = `heard no ${silent.join(" and no ")} in this song, but`;
+  const ask = !parts.length ?   // the drums alone: only the one that has not tried is offered
+    (o.again[0] === NEW ? `The one from 0.5 ${none} "New" can still try` : `"New" ${none} the one from 0.5 can still try`) :
+    o.again.length > 1 ? `Which one this time? ${said[0].toUpperCase()}${said.slice(1)}` :
     o.own === NEW ? '"New" made this chart and cannot be chosen on this PC now, but the one from 0.5 can chart its ' +
-      "guitar and bass its own way" : said;
+      `${parts.join(" and ")} its own way${silent.length ? ` and try ${missing}` : ""}` : said;
   // the new engine's beats are its own, and the drums and sections go on the beats of the chart they are in
   o.panel.replaceChildren(make("p", "small", `${ask}. The drums ` +
     "and sections are found the same way, but changing to the other one can shift them a little. You get a new " +
@@ -2961,11 +2968,14 @@ function renderPlayed(res) {
     msg.hidden = true;
     const panel = make("div", "chart-again");
     const b = smallButton("Chart it differently", () => offerAgain(lib.id, { name: res.title || songName(res.folder),
-      own: lib.engine, again: lib.again, lyrics: !!lib.lyrics, msg, button: b, panel }), "plain");
+      own: lib.engine, again: lib.again, parts: lib.parts, silent: lib.silent, lyrics: !!lib.lyrics, msg, button: b,
+      panel }), "plain");
     const row = make("p", "actions");
     row.append(b);
-    const what = lib.engine === NEW || lib.again.includes(NEW) ?
-      "The guitar and bass are charted again another way" :
+    const parts = lib.parts || ["guitar", "bass"];
+    const what = !parts.length ? `${lib.again[0] === NEW ? '"New"' : "The one from 0.5"} can still try the ` +
+      `${lib.silent.join(" and ")}` : lib.engine === NEW || lib.again.includes(NEW) ?
+      `The ${parts.join(" and ")} ${parts.length > 1 ? "are" : "is"} charted again another way` :
       "The guitar is charted again another way (the bass, drums and sections stay)";
     box.append(row, make("p", "small", `Not as you like it? ${what}, as a new version beside this one.`), panel, msg);
   }
