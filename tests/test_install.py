@@ -67,13 +67,13 @@ GPU = 'echo "NVIDIA GeForce RTX 4070, {}, {}"'
     ("581.57", "8.9", ("cu132", "NVIDIA GeForce RTX 4070, driver 581.57, compute capability 8.9", "")),
     ("580.82.07", "7.5", ("cu132", "NVIDIA GeForce RTX 4070, driver 580.82.07, compute capability 7.5", "")),
     ("560.94", "8.9", ("cu126", "NVIDIA GeForce RTX 4070, driver 560.94, compute capability 8.9",
-                       "the guitar runs on the CPU: update the NVIDIA driver to 580 or newer, then paste the install "
+                       "songcharter's engine from 0.5 charts the guitar on the CPU: update the NVIDIA driver to 580 or newer, then paste the install "
                        "line again: it switches to the GPU build (about 3 GB)")),
     ("528.02", "6.1", ("cu126", "NVIDIA GeForce RTX 4070, driver 528.02, compute capability 6.1",
-                       "the guitar runs on the CPU: update the NVIDIA driver to 580 or newer, then paste the install "
+                       "songcharter's engine from 0.5 charts the guitar on the CPU: update the NVIDIA driver to 580 or newer, then paste the install "
                        "line again: it switches to the GPU build (about 3 GB)")),
     ("581.57", "6.1", ("cu126", "NVIDIA GeForce RTX 4070, driver 581.57, compute capability 6.1",
-                       "the guitar runs on the CPU: compute capability 6.1 is under 7.5, which the GPU build for the "
+                       "songcharter's engine from 0.5 charts the guitar on the CPU: compute capability 6.1 is under 7.5, which the GPU build for the "
                        "guitar (cu132) needs")),
     ("527.99", "8.9", ("cpu", "NVIDIA GeForce RTX 4070 with driver 527.99: update the NVIDIA driver to 528 or newer, "
                               "then paste the install line again", "")),
@@ -83,7 +83,7 @@ GPU = 'echo "NVIDIA GeForce RTX 4070, {}, {}"'
     ("581.57", "12.0", ("cu132", "NVIDIA GeForce RTX 4070, driver 581.57, compute capability 12.0", "")),
     ("581.57", "[N/A]", ("cu132", "NVIDIA GeForce RTX 4070, driver 581.57, compute capability [N/A]", "")),
     ("560.94", "[N/A]", ("cu126", "NVIDIA GeForce RTX 4070, driver 560.94, compute capability [N/A]",
-                         "the guitar runs on the CPU: update the NVIDIA driver to 580 or newer, then paste the install "
+                         "songcharter's engine from 0.5 charts the guitar on the CPU: update the NVIDIA driver to 580 or newer, then paste the install "
                          "line again: it switches to the GPU build (about 3 GB)")),
 ])
 def test_the_lane_from_nvidia_smi(tmp_path, driver, cap, want):
@@ -494,9 +494,12 @@ def test_build_writes_the_three_assets(tmp_path):
             f'v{v}}}"') in script
     assert ('UV_URL="https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-gnu.tar.gz"'
             in script and f'UV_SHA256="{UV_SHA256}"' in script and "@VERSION@" not in script)
-    notice = f"https://github.com/neb882/song-charting/blob/v{v}/packaging/NOTICE.txt"   # the guide's link
+    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    # the licence prompt's link is there before any release is: by the commit, not by the tag, as a candidate has none
+    notice = f"https://github.com/neb882/song-charting/blob/{head}/packaging/NOTICE.txt"
     guide_md = (ROOT / "docs" / "guide" / "windows-wsl.md").read_text(encoding="utf-8")
-    assert f'NOTICE_URL="{notice}"' in script and notice.replace(v, "{{VERSION}}") in guide_md
+    assert f'NOTICE_URL="{notice}"' in script and "/blob/v{{VERSION}}/packaging/NOTICE.txt" in guide_md
     # the launcher and every call of the install's Python keep a songcharter/ folder in the current one out (-P)
     assert """exec "%s" -P -m songcharter.launch""" in script and '"$py" -m' not in script
     sums = (out / "SHA256SUMS").read_text(encoding="utf-8").splitlines()
@@ -1423,7 +1426,7 @@ def test_a_restart_leaves_the_memory_doctor_measured_before_it_out_of_the_summar
     assert not any(line.startswith("problem:") or "11 GB" in line or "no .wslconfig" in line for line in lines), lines
     assert lines[1] == "WSL: Ubuntu-26.04 on Windows 10.0.26100.1000, interop on; Windows RAM 15.4 GB; .wslconfig: " \
                        "just written"
-    assert "note: CPU mode: no NVIDIA GPU found" in lines and "note: the guitar runs on the CPU: no GPU" in lines
+    assert "note: CPU mode: no NVIDIA GPU found" in lines and 'note: "The one from 0.5" charts the guitar on the CPU: no GPU' in lines
     assert "RAM: 7.4 GB, 6.7 GB available; swap 0.0 of 2.0 GB used" in lines   # what was measured, as it was
     assert p.stdout.rstrip().endswith("WSL restarts now so the new memory setting takes effect. Then start songcharter "
                                       "from the Start menu.")

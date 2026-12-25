@@ -11,8 +11,8 @@
 #      it, but for https://github.com/ becoming the local server's address (the one change, checked), and with
 #      $SONGCHARTER_RELEASE_URL, install.sh's override for this check, naming the same server for the tarball:
 #      - a changed install.sh served: `sha256sum -c` fails, and the installer never runs;
-#      - answering No at "Continue? [Y/n]": "install.sh: OK", the line naming NOTICE.txt at the release's tag (the
-#        guide's link: the app, which holds a copy, is not here yet), exit 1, no tarball fetched;
+#      - answering No at "Continue? [Y/n]": "install.sh: OK", the line naming NOTICE.txt at the build's commit (the
+#        app, which holds a copy, is not here yet), which GitHub has before any release, exit 1, no tarball fetched;
 #      - pressing Enter: the whole install, exit 0, with install.sh and the tarball fetched from the server, and the
 #        app's own NOTICE.txt (which a rerun's prompt names) in place and identical to packaging/NOTICE.txt;
 #   5. the guide's other commands in Ubuntu, as written, in a login shell (a new Ubuntu window's PATH): `songcharter`
@@ -52,6 +52,15 @@ if [ "$line" != "$want" ]; then
 fi
 grep -qx "## What's new" "$dist/GUIDE.md" || fail "GUIDE.md does not say what is new"
 echo "70-release: GUIDE.md's line has install.sh's SHA-256 $install_sha"
+
+# the licence prompt's link: this commit's NOTICE.txt, which GitHub answers with now, with no release out
+head=$(git rev-parse HEAD)
+grep -qx "NOTICE_URL=\"https://github.com/neb882/song-charting/blob/$head/packaging/NOTICE.txt\" .*" "$dist/install.sh" ||
+  fail "install.sh's NOTICE.txt is not this commit's"
+curl -fsSL --retry 8 --retry-all-errors --retry-max-time 120 -o "$CI_TMP/NOTICE.linked" \
+  "https://raw.githubusercontent.com/neb882/song-charting/$head/packaging/NOTICE.txt" || fail "the licence prompt's link is dead"
+cmp -s "$CI_TMP/NOTICE.linked" packaging/NOTICE.txt || fail "the licence prompt's link is another NOTICE.txt"
+echo "70-release: the licence prompt links this commit's NOTICE.txt, and GitHub has it"
 
 # --- 3. the tarball
 members=$(tar -tzf "$dist/$tarball")
@@ -124,7 +133,7 @@ printf "n\n" | bash -c "$LINE" >/tmp/line-no.log 2>&1 || code=$?
 tail -n 4 /tmp/line-no.log
 [ "$code" -eq 1 ] || { echo "70-release: exit $code, not 1"; cat /tmp/line-no.log; exit 1; }
 grep -qx "install.sh: OK" /tmp/line-no.log
-grep -qF "Licences: https://github.com/neb882/song-charting/blob/v$VERSION/packaging/NOTICE.txt (some of the models are for non-commercial use only)" /tmp/line-no.log   # the app, with its copy, is not here yet
+grep -qE "Licences: https://github.com/neb882/song-charting/blob/[0-9a-f]{40}/packaging/NOTICE.txt \(some of the models are for non-commercial use only\)" /tmp/line-no.log   # the app, with its copy, is not here yet
 grep -q "Continue? \[Y/n\] songcharter: stopped; nothing was downloaded.$" /tmp/line-no.log'
 keep /tmp/line-no.log
 [ "$(served "$tarball")" -eq 0 ] || fail "the tarball was fetched before the answer"
@@ -136,7 +145,7 @@ tail -n 6 /tmp/line-yes.log
 [ "$code" -eq 0 ] || { echo "70-release: exit $code, not 0"; tail -n 40 /tmp/line-yes.log; exit 1; }
 grep -qx "install.sh: OK" /tmp/line-yes.log
 grep -q "^songcharter $VERSION is installed (lane " /tmp/line-yes.log
-grep -qF "Licences: https://github.com/neb882/song-charting/blob/v$VERSION/packaging/NOTICE.txt (" /tmp/line-yes.log
+grep -qE "Licences: https://github.com/neb882/song-charting/blob/[0-9a-f]{40}/packaging/NOTICE.txt \(" /tmp/line-yes.log
 sha256sum ~/.local/share/songcharter/app/$VERSION/NOTICE.txt'
 keep /tmp/line-yes.log
 [ "$(served install.sh)" -eq 3 ] && [ "$(served "$tarball")" -eq 1 ] ||

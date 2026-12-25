@@ -8,10 +8,13 @@
 # Writes into <out>:
 #   songcharter-<version>.tar.gz   `git archive` of HEAD's files on the list below ($app_files; committed files only),
 #                                  with the prefix songcharter-<version>/, and HEAD's packaging/NOTICE.txt added at its
-#                                  root (beside LICENSE); check_no_audio.py checks every member before it counts
+#                                  root (beside LICENSE); .gitattributes writes the commit into songcharter/__init__.py,
+#                                  which doctor and the page show as the build; check_no_audio.py checks every
+#                                  member before it counts
 #   install.sh                     packaging/linux/install.sh with its @...@ values filled in: the version, the
-#                                  tarball's SHA-256, the release URL prefix, NOTICE.txt at the release's tag (the
-#                                  guide's link, which the licence prompt names on a first install), and uv's release
+#                                  tarball's SHA-256, the release URL prefix, NOTICE.txt at HEAD's commit (which the
+#                                  licence prompt names on a first install: a candidate that is only handed over has no
+#                                  tag, and its commit is on GitHub once it is pushed), and uv's release
 #                                  tarball with the SHA-256 published beside it (which must be the one pinned here)
 #   SHA256SUMS                     both files'
 #   GUIDE.md                       docs/guide/windows-wsl.md with {{VERSION}} and {{INSTALL_SHA256}} (install.sh's
@@ -71,7 +74,7 @@ UV_VERSION=0.13.5
 UV_URL=https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-x86_64-unknown-linux-gnu.tar.gz
 UV_SHA256=f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f   # its .sha256 on 2026-11-03 [here]
 RELEASE_URL=https://github.com/neb882/song-charting/releases/download/v$version
-NOTICE_URL=https://github.com/neb882/song-charting/blob/v$version/packaging/NOTICE.txt   # as the guide links it
+NOTICE_URL=https://github.com/neb882/song-charting/blob/$(git -C "$root" rev-parse HEAD)/packaging/NOTICE.txt
 tarball=songcharter-$version.tar.gz
 
 mkdir -p "$out"
