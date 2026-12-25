@@ -242,6 +242,22 @@ def test_an_old_tab_on_the_new_songcharter(two):
     assert {"id", "run", "name", "state", "version", "job", "estimate", "error", "lyrics", "lyrics_lost", "gpu"} <= set(entry)
 
 
+@pytest.mark.parametrize("way", ["dropped again", "Chart it differently"])
+def test_a_song_whose_only_chart_failed_its_check_is_charted_with_the_new_engine(two, way):
+    """0.5.1 refused charts that were fine: its library can hold a song as <name>.failed alone. The new chart goes to the
+    song's own folder, from the form and from the list (breaks: placed, or _again, gives the folder's name with its
+    .failed, which parse_options refuses each time)."""
+    shutil.rmtree(two.home / "library" / A / "v2")
+    two.first.rename(two.first.with_name(FIRST + ".failed"))
+    if way == "dropped again":
+        status, answer, _ = send(two, NEW)
+    else:
+        status, answer = post(two, by_id(f"{A}:{FIRST}.failed", "/again"), {"engine": NEW})
+    assert status == 202, answer
+    wait_idle(two.app)
+    assert Path(out_of(two.commands[-1])).name == FIRST
+
+
 # ------------------------------------------------------------------------------------------------ afterwards
 
 def test_the_library_says_which_engine_and_what_is_possible(two, monkeypatch):
