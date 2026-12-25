@@ -284,6 +284,36 @@ def test_the_line_uninstall_prints_takes_nothing_he_typed(installed, ratings, wa
         assert J.queued_uploads(home) == {"u"} and feedback.summary(feedback.read(home, "a", None))["rating"] == 4
 
 
+def test_a_song_cut_off_while_it_charted_waits_too(installed):
+    """The list as a power cut leaves it, a song in it still "charting": it is charted again at the next start, so its file
+    outlasts the printed line, and the words say so (break: the file in the line, with no word about it)."""
+    user, home = installed
+    told_songcharter(home, ratings=False)
+    queue = home / "state" / "queue.json"
+    queue.write_text(queue.read_text(encoding="utf-8").replace('"waiting"', '"charting"'), encoding="utf-8")
+    said, _ = run_uninstall([], [False])
+    [line] = [x for x in said if "type this line in Ubuntu: " in x]
+    run_rm(line.partition("type this line in Ubuntu: ")[2], user)
+    assert (home / "uploads" / "u" / "song.mp3").is_file()
+    assert f"Your list with the songs still waiting stays in {home / 'state'}" in said
+    assert f"The song files they need stay in {home / 'uploads'}" in said
+
+
+@pytest.mark.parametrize("text", [b'{"version": 1, "entr', b"", b"[1, 2]", b'{"entries": null}', b'{"entries": [7, null]}',
+                                  b"\xff\xfe\x00"])
+def test_a_damaged_list_does_not_stop_an_uninstall(installed, text):
+    """A queue.json cut short, or that holds something else: no song is said to wait, and the uninstall goes through (break:
+    a traceback in the middle of it, the launcher still there)."""
+    user, home = installed
+    queue = home / "state" / "queue.json"
+    queue.parent.mkdir()
+    queue.write_bytes(text)
+    said, _ = run_uninstall([], [False])
+    [line] = [x for x in said if "type this line in Ubuntu: " in x]
+    assert str(home / "uploads") in line and f"What the page remembers stays in {home / 'state'}" in said
+    assert queue.read_bytes() == text and not (user / ".local" / "bin" / "songcharter").exists()
+
+
 def test_uninstall_names_only_the_chart_folders_there_are(installed):
     user, home = installed
     launch.shutil.rmtree(home / "replaced")
