@@ -3838,7 +3838,8 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     longer read as the current chart.
   - **The page:** "Your charts (n)" under the drop zone and the queue, with the start, progress and Done screens (not
     over the options being filled); open with up to 6 charts, folded beyond, on every read (so an empty library at
-    load does not leave his first chart folded) until he opens or folds it himself, which is then kept, and a "Your
+    load does not leave his first chart folded) until he opens or folds it himself, which is then kept (never folded
+    over a field of it that he is typing in: the first read after he has left the field folds it), and a "Your
     charts" button on the Done screen and under the queue's list that opens it and scrolls to it. Each chart: its
     name and artist, "Passed its check", "Did not pass its check: kept for a look,
     not for Clone Hero" or "Can't be read", the date, "one audio file" or "a sound file per instrument", "stems
@@ -4061,6 +4062,11 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     chart he is following on the progress screen still brings its Done screen to the top (M7-10). Over the options
     form the line has no Look, which would drop the form: the song is in the list under it. The lines are at the foot,
     stuck to the window, so that they are seen wherever he has scrolled to and nothing above them moves.
+    **The field he is typing in stays where it is in the window** through such a change, and above those lines
+    (`steady`: the page measures the field before and after and scrolls by the difference). The browser's own scroll
+    anchoring was not enough: it keeps another thing in the window in its place, so the new chart's row, which comes in
+    between, pushed the field about 105 px down, out of a 1280x860 window for good, and the line at the foot lay
+    over it [measured in Chrome].
   - **The sound** stops on every way out of the Done screen (`leaveDone`, called by `show`), and a Listen, a result, a
     Look, an install or a zip's message answered after he went to another song is dropped (the zip itself is saved).
     **A half-typed spot** is kept by its chart's id for as long as the page is loaded, and is there again when he

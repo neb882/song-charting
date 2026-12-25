@@ -102,6 +102,25 @@ function fieldInUse() {
   return el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || "") && el.type !== "file" && !el.readOnly ? el : null;
 }
 
+// `change` is the server's (a song's end, the next one's start, the lists read again): the field he is typing in stays
+// where it was in the window, and above the lines at its foot, whatever comes or goes over it. The browser alone keeps
+// another thing in the window in its place, so a row that came in between pushed the field out of the window for good
+function steady(change) {
+  const el = fieldInUse(), was = el && el.getBoundingClientRect();
+  const foot = () => ($("notice").hidden ? window.innerHeight : $("notice").getBoundingClientRect().top);
+  const clear = was && was.bottom <= foot();
+  const answer = change();
+  const now = fieldInUse();   // its row made again: the field in its place (`giveFocus`)
+  if (!was || !now || was.bottom <= 0 || was.top >= window.innerHeight || !now.getClientRects().length) return answer;
+  for (let i = 0; i < 2; i++) {   // twice: Chrome's own keeping may come only with the first scroll, on top of it
+    const r = now.getBoundingClientRect();
+    let by = r.top - was.top;
+    if (clear && r.bottom - by > foot()) by = Math.min(r.bottom - foot() + 8, r.top);   // covered only if he did it
+    window.scrollBy(0, by);
+  }
+  return answer;
+}
+
 // a field of Your charts, of Your songs or of Try again has the focus (a spot he is marking, lyrics he is pasting)
 function typing() {
   const el = fieldInUse();
@@ -258,7 +277,7 @@ async function showUpdate(up) {
   if (up && !state.later && state.version == null) {   // "you have": the version this server runs
     try { state.version = (await api("GET", "/api/hello")).data.version || ""; } catch (e) { state.version = ""; }
   }
-  renderUpdate(state.update, state.version);
+  steady(() => renderUpdate(state.update, state.version));   // its own: the caller's was over before that answer
 }
 
 // navigator.clipboard is there only in a secure context, which localhost is and the fallback address is not: there
@@ -1003,7 +1022,7 @@ async function askRemaining() {
     const r = await api("GET", "/api/jobs/current");
     if (r.status === 200 && state.job && r.data.job === state.job.job && state.running) {
       state.remaining = r.data.remaining || null;
-      renderRemaining();
+      steady(renderRemaining);
     }
   } catch (e) {
     // the events' own retries say when songcharter is gone
@@ -1208,7 +1227,7 @@ async function between(c) {
     if (!q || q.paused || !q.entries.some((e) => e.state === "waiting")) break;
     await new Promise((ok) => setTimeout(ok, 1000));
   }
-  closedNow(c, told);
+  steady(() => closedNow(c, told));
 }
 
 // The end (M7-10): the stages folded into one line ("Charted in 12 min 43 s"; the rows stay open after an error,
@@ -1353,7 +1372,7 @@ async function follow(token, id) {
           }
           if (!data || token !== state.follow) continue;
           if (id != null) last = id;
-          if (handle(JSON.parse(data))) return;
+          if (steady(() => handle(JSON.parse(data)))) return;
         }
       }
     } catch (e) {
@@ -1428,7 +1447,7 @@ async function attach(own) {
   const job = r.data;
   state.job = job;
   state.offset = (job.now || Date.now() / 1000) - Date.now() / 1000;
-  watch(own && !adding(), job.state === "running");   // a finished job's events end it again at once
+  steady(() => watch(own && !adding(), job.state === "running"));   // a finished job's events end it again at once
 }
 
 // follow state.job from its first event
@@ -1490,9 +1509,11 @@ async function refreshStatus() {
     const r = await api("GET", "/api/status");
     if (r.status !== 200) return;
     state.status = r.data;
-    renderStatus(r.data);
-    setQueue(r.data.queue);
-    showUpdate(r.data.update);
+    steady(() => {
+      renderStatus(r.data);
+      setQueue(r.data.queue);
+      showUpdate(r.data.update);
+    });
   } catch (e) {
     // the server is gone: the next request says so
   }
@@ -1580,7 +1601,7 @@ async function refreshQueue(signal) {
   try { r = await api("GET", "/api/queue", undefined, signal); } catch (e) { return false; }
   answered(r.data);
   if (r.status !== 200) return true;
-  setQueue(r.data);
+  steady(() => setQueue(r.data));
   // a song the server started while this page followed none (Carry on in another tab, say): followed
   const c = queueCharting();
   if (c && c.job && !state.running && (!state.job || state.job.job !== c.job)) attach();
@@ -2440,7 +2461,7 @@ async function refreshCharts() {
   const ask = ++state.chartsAsk;   // the last one asked is the one shown: an install and a look back may ask together
   let r;
   try { r = await api("GET", "/api/library"); } catch (e) { return; }
-  if (ask === state.chartsAsk && r.status === 200 && Array.isArray(r.data.charts)) setCharts(r.data.charts);
+  if (ask === state.chartsAsk && r.status === 200 && Array.isArray(r.data.charts)) steady(() => setCharts(r.data.charts));
 }
 
 function setCharts(charts) {
@@ -2473,7 +2494,9 @@ function setCharts(charts) {
     giveFocus(held);
     for (const [fb, c] of remade) freshen(fb, c);
   }
-  if (!state.chartsOwn) $("charts-fold").open = charts.length <= CHARTS_OPEN;   // until he opens or folds it himself
+  // until he opens or folds it himself, and never over the field he is typing in: folded at the next read after that
+  const fold = $("charts-fold"), field = fieldInUse();
+  if (!state.chartsOwn && !(field && fold.contains(field))) fold.open = charts.length <= CHARTS_OPEN;
   state.charts = charts;
   markQueue();
   const title = `Your charts (${charts.length})`;
