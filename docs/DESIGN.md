@@ -1948,8 +1948,8 @@ ced7d2a. The fair test of 2026-12-24 chose it for guitar and bass. autochart.py,
       songs one, f01, scored better with the trim (6 % of its notes over silence had a partner). Nothing in the app
       tells such a song from the others.
     - A rule for where the whole song is silent (nothing at -60 dBFS around the note, before the first sound or after
-      the last) took none of 201,861 onsets in 228 kept charts, so it is not built. None of those songs was padded with
-      long digital silence.
+      the last) took none of 201,861 onsets in 228 kept charts, so it is not built. In two songs padded with 45 s of
+      digital silence before, in the middle and after, the engine wrote no note there. Hiss and crowd noise: not tried.
   - Fill held notes the stem plays but STRUM missed (16 gaps of ≥ 2 s) with v1's HFC onset rule [untested].
 - **Goal 2:**
   - Our rule engine is the product engine. Score it on the 5 bass references (F1@50 after offset removal, lane-direction κ), with STRUM onsets plus pYIN re-lane scored beside it as a benchmark only.
