@@ -111,7 +111,7 @@ jobs:
           EOF
 
       # its install ends well without it, so this looks. A release from before it has nothing to check
-      - name: The new engine, and the clip with it
+      - name: The new engine, and the clip with each
         if: matrix.lane == 'cpu'
         run: |
           docker exec -u friend pc bash -euo pipefail -c '
@@ -125,8 +125,11 @@ jobs:
               echo "NOT RUN: this release cannot chart with it"
               exit 0
             fi
-            ~/.local/bin/songcharter chart /clip.wav --out ~/Songs/Clip3 --device cpu --engine fretformer3
-            "$home/runtime/env/bin/python" /ci/check_gate.py ~/Songs/Clip3 /clip.wav.json'
+            # the clip above had no engine named, so it was the default of this release: here each by name
+            for engine in fretformer3 fretformer2; do
+              ~/.local/bin/songcharter chart /clip.wav --out ~/Songs/"Clip $engine" --device cpu --engine $engine
+              "$home/runtime/env/bin/python" /ci/check_gate.py ~/Songs/"Clip $engine" /clip.wav.json
+            done'
 
       # an install that found its file elsewhere, or went on without allin1 or the new engine, ends well: this says so
       # before the last address goes too

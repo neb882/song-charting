@@ -21,7 +21,8 @@
 #      than 0.1.0 (M5-12: build.sh builds only HEAD's; the new code is also proven by runtime.json's app and by the
 #      install's Python importing songcharter.updates, which 0.1.0 has not); the clip charted again into the same work
 #      folder (v0.1.0's name, found by the key in its marker, not today's), with separate, drums, sections and guitar
-#      "(cached)" (bass runs again: its cache key holds songcharter's version), and check_gate.py passes on it;
+#      "(cached)" with `--engine fretformer2`, the engine it had (bass runs again: its cache key holds songcharter's
+#      version), and check_gate.py passes on it; then with no engine named: the new engine's chart, which passes too;
 #   4. the notice: `songcharter` (the page, as the guide starts it) with $SONGCHARTER_RELEASES_URL naming a JSON file
 #      on the server; /api/status before the page has no update and makes no request, then the page, then (once the
 #      check's line is in the log) /api/status again: with a release v9.9.9 whose assets are on the server, with a
@@ -370,7 +371,7 @@ grep -qx "doctor: OK" /tmp/doctor.log || die "doctor found a problem"
 keep /tmp/doctor.log
 
 friend "the clip again, by the new version: the work cache reused" '
-run /tmp/chart-new.log songcharter chart "$clip" --out ~/Songs/"Clip after the update"
+run /tmp/chart-new.log songcharter chart "$clip" --out ~/Songs/"Clip after the update" --engine fretformer2
 grep -E "^\[[0-9]+/[0-9]+\] " /tmp/chart-new.log
 work=$(sed -n "s/^work folder: \(.*\) (.*$/\1/p" /tmp/chart-new.log | head -n 1)
 [ "$work" = "$(cat /tmp/work-old.txt)" ] || die "the work folder is $work, not $(cat /tmp/work-old.txt)"
@@ -387,6 +388,13 @@ for stage in separate drums sections guitar; do
 done
 "$py" /ci/check_gate.py ~/Songs/"Clip after the update"'
 keep /tmp/chart-new.log
+
+friend "the clip after the update, with nothing chosen: the new engine" '
+run /tmp/chart-3.log songcharter chart "$clip" --out ~/Songs/"Clip by the new engine"
+grep -E "^\[[0-9]+/[0-9]+\] " /tmp/chart-3.log
+"$py" /ci/check_gate.py ~/Songs/"Clip by the new engine" | tee /tmp/chart-3.txt
+grep -q "; guitar by fretformer3" /tmp/chart-3.txt || die "not a chart of the new engine"'
+keep /tmp/chart-3.log
 
 # --- 4. the notice
 before=$(mark)

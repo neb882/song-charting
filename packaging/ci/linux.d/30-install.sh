@@ -14,9 +14,10 @@
 #        downloaded, the look at the files takes a few seconds, and the diagnostics zip has the run's log, cleaned;
 #      - `songcharter doctor` exits 0;
 #      - the new engine (Fretformer 3) is whole: runtime.json says so and its licence texts are beside its models;
-#      - the clip ($CI_CLIP), charted on the CPU, passes check_gate.py against the clip's own answer;
-#      - the clip again with `--engine fretformer3`, from the day the command line has it (until then the hook says that
-#        it has not);
+#      - the clip ($CI_CLIP), charted on the CPU with no engine named, passes check_gate.py against the clip's own answer
+#        and is the new engine's;
+#      - the clip again with `--engine fretformer2`, the one from 0.5, which stays for one release: its own answer there,
+#        23 guitar onsets;
 #      - uninstall answering No, then the install again: exit 0, with no download (no uv "Downloading" line, no fetch
 #        line);
 #      - uninstall answering Yes: ~/.local/share/songcharter, ~/.cache/songcharter and the launcher are gone.
@@ -234,24 +235,21 @@ print("the new engine is whole, with", len(texts), "licence texts")
 PY
 du -sh ~/.local/share/songcharter/runtime/autochart/src3 ~/.local/share/songcharter/runtime/autochart/models3'
 
-friend "the clip" '
+friend "the clip, with nothing chosen: the new engine" '
 ~/.local/bin/songcharter chart /clip.wav --out ~/Songs/Clip --device cpu >/tmp/clip.log 2>&1 || { tail -n 40 /tmp/clip.log; exit 1; }
-~/.local/share/songcharter/runtime/env/bin/python /ci/check_gate.py ~/Songs/Clip /clip.wav.json'
+~/.local/share/songcharter/runtime/env/bin/python /ci/check_gate.py ~/Songs/Clip /clip.wav.json | tee /tmp/clip.txt
+grep -q "; guitar by fretformer3;" /tmp/clip.txt || { echo "30-install: not a chart of the new engine"; exit 1; }
+grep -E "^(grid|tempo map|guitar|bass|drums|stages): " /tmp/clip.log'
 keep /tmp/clip.log /home/friend/Songs/Clip/report.json
 
-# order 4 of the new engine's plan gives the command line `--engine`: from then on this charts the clip with it
-friend "the clip, with the new engine" '
-if ! ~/.local/bin/songcharter chart --help | grep -- "--engine " >/dev/null; then
-  echo "NOT RUN: this songcharter cannot chart with the new engine yet (no --engine fretformer3)"
-  exit 0
-fi
-~/.local/bin/songcharter chart /clip.wav --out ~/Songs/"Clip new engine" --device cpu --engine fretformer3 >/tmp/clip-3.log 2>&1 ||
-  { tail -n 40 /tmp/clip-3.log; exit 1; }
-~/.local/share/songcharter/runtime/env/bin/python /ci/check_gate.py ~/Songs/"Clip new engine" /clip.wav.json | tee /tmp/clip-3.txt
-grep -q "; guitar by fretformer3;" /tmp/clip-3.txt || { echo "30-install: not a chart of the new engine"; exit 1; }
-grep -E "^(grid|tempo map|guitar|bass|drums|stages): " /tmp/clip-3.log
-cp ~/Songs/"Clip new engine/report.json" /tmp/report-3.json'
-keep /tmp/clip-3.log /tmp/report-3.json
+friend "the clip, with the engine from 0.5" '
+~/.local/bin/songcharter chart /clip.wav --out ~/Songs/"Clip old engine" --device cpu --engine fretformer2 >/tmp/clip-2.log 2>&1 ||
+  { tail -n 40 /tmp/clip-2.log; exit 1; }
+~/.local/share/songcharter/runtime/env/bin/python /ci/check_gate.py ~/Songs/"Clip old engine" /clip.wav.json | tee /tmp/clip-2.txt
+if grep -q "guitar by fretformer3" /tmp/clip-2.txt; then echo "30-install: not a chart of the engine from 0.5"; exit 1; fi
+grep -E "^(grid|tempo map|guitar|bass|drums|stages): " /tmp/clip-2.log
+cp ~/Songs/"Clip old engine/report.json" /tmp/report-2.json'
+keep /tmp/clip-2.log /tmp/report-2.json
 
 friend "uninstall, keeping the downloads, then the install again" '
 printf "n\n" | ~/.local/bin/songcharter uninstall

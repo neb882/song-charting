@@ -146,16 +146,18 @@ def test_the_new_engine_step(tmp_path, state, helps, green, says):
             runtime_dir / "env/bin/python": f'case $1 in /ci/*) echo "the clip is checked"; exit {0 if green else 1} ;; esac\n'
                                             f'exec "{sys.executable}" "$@"',
             home / ".local/bin/songcharter": f'[ "$2" = --help ] && echo "{helps}" || '
-                                             '[ "${*: -2}" = "--engine fretformer3" ]'}.items():
+                                             'echo "charts by ${*: -1}"; case ${*: -2} in "--engine fretformer"[23]) ;; *) exit 1 ;; esac'}.items():
         path.parent.mkdir(parents=True)
         path.write_text(f"#!/usr/bin/env bash\n{text}\n", encoding="utf-8")
         path.chmod(0o755)
     record = {"lane": "cpu"} if state is None else {"engine3": state}
     (runtime_dir / "runtime.json").write_text(json.dumps(record), encoding="utf-8")
-    script = step("install", "The new engine, and the clip with it")
+    script = step("install", "The new engine, and the clip with each")
     assert script.count("~friend") == 1   # the account in the container: here the stand-in home
     p = run(tmp_path, script.replace("~friend", str(home)), PC)
     assert (p.returncode == 0) is green and says in p.stdout, p.stdout + p.stderr
+    if green and helps:   # whichever is that release's default, both
+        assert re.findall("charts by (.*)", p.stdout) == ["fretformer3", "fretformer2"]
 
 
 def gone_lines(tmp_path) -> dict[str, str]:

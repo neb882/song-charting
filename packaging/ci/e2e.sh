@@ -13,12 +13,14 @@
 #     doctor-gpu     the same with fake-nvidia-smi first on PATH as nvidia-smi: gpu.name NVIDIA GeForce RTX 4070, and
 #                    device.reason "this install's torch has no CUDA (the cpu lane)"
 #     doctor-quick   `songcharter doctor --quick` exits 0 (the older Ubuntus, after their install)
-#     clip           make_clip.py's 30-s clip, charted on the CPU into "Jörg's Söngs/Clip": exit 0, check_gate.py
-#                    passes; the stage times from pipeline.json
-#     guards         ui_guards.py against `songcharter ui --no-browser --port 8799`, on a clip of its own (32 s), so
+#     clip           make_clip.py's 30-s clip, charted on the CPU into "Jörg's Söngs/Clip" with no engine named: exit
+#                    0, check_gate.py passes and says that the new engine (fretformer3) made it; the stage times from
+#                    pipeline.json
+#     guards         ui_guards.py, with the engine from 0.5 (its request names none), against `songcharter ui --no-browser --port 8799`, on a clip of its own (32 s), so
 #                    its cache is cold and the guitar's take sends its `take` event: the clip phase's is cached
-#     offline        (the hook has cut the network) the clip into a new folder, and a clip never charted (34 s) into
-#                    another, so every stage runs offline too: each exits 0 and passes check_gate.py
+#     offline        (the hook has cut the network) the clip into a new folder, a clip never charted (34 s) into
+#                    another, so every stage runs offline too, and the first clip by the engine from 0.5 into a third:
+#                    each exits 0 and passes check_gate.py, by the engine it was to be
 #     uninstall-keep (the network still cut) `songcharter uninstall` answering No: the launcher and the app go, and
 #                    runtime/env, the pipeline's models (~/.cache/songcharter/models) and uv's cache (songcharter's
 #                    own, runtime/uv-cache) stay, each file of the last two still there; then the install again,
@@ -108,9 +110,16 @@ clip() {   # PATH SECONDS: make_clip.py's clip, made by the installed Python
   "$py" /ci/make_clip.py "$1" "$2"
 }
 
-chart() {   # CLIP SONG-FOLDER LOG: `songcharter chart` on the CPU, then check_gate.py with the clip's own answer
-  logged "$3" songcharter chart "$1" --out "$2" --device cpu
-  "$py" /ci/check_gate.py "$2" "$1.json"
+chart() {   # CLIP SONG-FOLDER LOG [ENGINE]: `songcharter chart` on the CPU, then check_gate.py with the clip's own answer.
+  # With no ENGINE none is named, and it must be the new one's chart
+  local gate="$3.gate"
+  logged "$3" songcharter chart "$1" --out "$2" --device cpu ${4:+--engine "$4"}
+  "$py" /ci/check_gate.py "$2" "$1.json" >"$gate" || { cat "$gate"; return 1; }
+  cat "$gate"
+  case ${4:-fretformer3} in
+    fretformer3) grep -q "; guitar by fretformer3;" "$gate" || die "not a chart of the new engine" ;;
+    *) ! grep -q "; guitar by fretformer3;" "$gate" || die "a chart of the new engine, not of $4" ;;
+  esac
 }
 
 stages() {   # LOG DEST: the chart whose log is LOG: its stage times from pipeline.json, which goes to DEST/ with the song
@@ -301,6 +310,11 @@ phase_offline() {
     "$logs/offline-new.log"
   figure offline_new_chart_s $((SECONDS - start))
   check "its stage times (none cached)" stages "$logs/offline-new.log" "$e2e/offline-new"
+  start=$SECONDS
+  check "the clip, offline, by the engine from 0.5" chart "$clips/clip.wav" "$songs/Clip by the engine from 0.5" \
+    "$logs/offline-old.log" fretformer2
+  figure offline_old_chart_s $((SECONDS - start))
+  check "its stage times (the engine from 0.5)" stages "$logs/offline-old.log" "$e2e/offline-old"
 }
 
 files_of() {   # FOLDER: each file under it with its size, sorted (empty when the folder is gone)
