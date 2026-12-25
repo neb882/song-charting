@@ -1215,7 +1215,7 @@ class Handler(BaseHTTPRequestHandler):
         if engine not in remembered.ENGINES:
             raise Refused(400, f"engine is {' or '.join(remembered.ENGINES)}, not {engine!r}")
         if engine not in (can := again_engines(info, new=True)):
-            if can:   # the other one can hear what this one did not
+            if can and info["silent"]:   # the other one can hear what this one did not
                 raise Refused(400, f'"{remembered.NAMES[engine]}" heard no {" and no ".join(info["silent"])} in {name}, so '
                                    "charting it again with that one would come out the same. Choose "
                                    f'"{remembered.NAMES[can[0]]}".')
@@ -1359,6 +1359,9 @@ class Handler(BaseHTTPRequestHandler):
             by = engine or was
             if by != was:
                 options["engine"] = by
+                unheard = options.pop("unheard", None) or []   # by the engine that had it: this one is asked for them
+                options["instruments"] = [i for i in INSTRUMENTS if i in options.get("instruments", INSTRUMENTS)
+                                          or i in unheard]
             if any(s == entry_seed(options) and e not in (by, None) for s, e in app.made(song)):
                 options, fresh = app.placed(song, {k: v for k, v in options.items() if k not in ("seed", "name")})
             entry, job = self._add(upload, options, lyrics if lyrics and lyrics.strip() else None, retry=ref)

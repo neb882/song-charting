@@ -4,7 +4,7 @@
                       [--levels expert|all|expert,hard,...] [--solos labels|stems|off|"NAME,NAME"] [--takes N]
                       [--engine fretformer2|fretformer3] [--seed N] [--device auto|cpu|cuda] [--no-cpu-retry]
                       [--threads N] [--no-preview] [--lyrics FILE]
-                      [--stems] [--one-audio] [--keep-earlier DIR]
+                      [--stems] [--one-audio] [--keep-earlier DIR] [--unheard LIST]
                       [--album-art FILE] [--background FILE] [--title ...] [--artist ...] [--album ...] [--year ...]
                       [--genre ...] [--events]
     songcharter assemble <config.json> [--out DIR]
@@ -373,6 +373,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="move what is in the output folder to DIR/<date and time>/<its name> when the new chart takes "
                         "its place, unless it is an untouched chart with the same notes, instead of replacing it (the "
                         "page does this; without it, an output folder with files of your own is refused)")
+    c.add_argument("--unheard", type=_instruments, default=(), metavar="LIST",
+                   help="parts not charted now, as this engine heard nothing in them before: report.json records them as "
+                        "asked for, so that the page can ask the other engine for them")
     for flag, key in (("--title", "name"), ("--artist", "artist"), ("--album", "album"), ("--year", "year"),
                       ("--genre", "genre")):
         c.add_argument(flag, dest=f"meta_{key}", metavar="TEXT",
@@ -455,7 +458,8 @@ def main(argv: list[str] | None = None) -> int:
                                        solos=args.solos, preview=not args.no_preview, lyrics=lyrics,
                                        album_art=args.album_art, background=args.background,
                                        cpu_retry=not args.no_cpu_retry, stems=args.stems, one_audio=args.one_audio,
-                                       engine=args.engine, seed=args.seed, keep_earlier=args.keep_earlier)
+                                       engine=args.engine, seed=args.seed, keep_earlier=args.keep_earlier,
+                                       unheard=args.unheard)
             done = pipeline.chart(args.song, args.out, options, events=_event if events else None)
             result, extra = done.assembled, pipeline.summary(done)
         else:

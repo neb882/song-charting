@@ -45,10 +45,11 @@ os.makedirs(out, exist_ok=True)
 open(os.path.join(out, "notes.chart"), "w").write("[Song]\n{\n}\n// " + json.dumps(args) + "\n")
 open(os.path.join(out, "song.ini"), "w").write("[song]\nname = First Song\nartist = Made-Up Band\ncharter = songcharter\n")
 new = {"fretformer3": {"version": "made-up-3"}} if args.get("engine") == "fretformer3" else {}
+asked = [i for i in ("guitar", "bass", "drums") if i in args["instruments"].split(",") + args.get("unheard", "").split(",")]
 json.dump({"gate": {"ok": True}, "config": {"parts": [{"instrument": p} for p in args["instruments"].split(",")],
            "levels": ["expert"], "metadata": {"name": "First Song", "artist": "Made-Up Band"}},
            "audio": {"duration": 200.0}, "lead_in": {"pad_seconds": 2.5},
-           "pipeline": {"seed": int(args.get("seed", "0")), **new}}, open(os.path.join(out, "report.json"), "w"))
+           "pipeline": {"seed": int(args.get("seed", "0")), "asked": {"instruments": asked, "solos": args.get("solos")}, **new}}, open(os.path.join(out, "report.json"), "w"))
 ev(event="result", ok=True, exit=0, folder=out, work="/w", preview=None, summary="gate: OK")
 '''
 
@@ -347,6 +348,66 @@ def test_the_other_engine_is_asked_for_what_the_first_heard_nothing_in(two, firs
             f'"{remembered.NAMES[first]}" heard no {lost} in First Song, so charting it again with that one would come out '
             f'the same. Choose "{remembered.NAMES[second]}".')
     assert row["silent"] == [p for p in ("guitar", "bass") if p not in parts]
+
+
+@pytest.mark.parametrize("how", ["asked", "ran", "warned"])
+@pytest.mark.parametrize("first, second, parts", [(NEW, OLD, ("guitar", "drums")), (NEW, OLD, ("bass", "drums")),
+                                                  (OLD, NEW, ("guitar", "drums"))])
+def test_a_later_version_by_the_same_engine_still_knows_what_was_asked_for(two, first, second, parts, how):
+    """Version 1's engine heard no bass (or no guitar), and versions 2 and 3 are its own again, of the parts it found: the
+    panel on version 3 still names the missing part, and the other engine is asked for it, with the solos asked for at
+    first (breaks: the part forgotten from version 2 on; the engine asked for it again)."""
+    rec = heard_by(first, parts, ALL, how)
+    if how == "asked":
+        rec["pipeline"]["asked"]["solos"] = "stems"
+    chart(two.home, B, "Some Song", 4000, rec=rec)
+    song_upload(two.home, B, "Some Song.wav")
+    lost = [p for p in ("guitar", "bass") if p not in parts]
+    ref = f"{B}:Some Song"
+    for version in (2, 3):
+        status, answer, options = again(two, ref, first)
+        assert status == 202 and options["instruments"] == list(parts), answer
+        assert f"--instruments={','.join(parts)}" in two.commands[-1]
+        ref = f"{B}:Some Song:v{version}"
+        [row] = [c for c in get(two, "/api/library")[1]["charts"] if c["id"] == ref]
+        assert (row["parts"], row["silent"], row["tried"]) == ([p for p in parts if p != "drums"], lost, first)
+    status, answer, options = again(two, ref, second)
+    assert status == 202 and options["instruments"] == list(ALL) and "unheard" not in options, answer
+    assert f"--instruments={','.join(ALL)}" in two.commands[-1] and not [a for a in two.commands[-1] if "unheard" in a]
+    if "guitar" in lost:
+        assert options["solos"] == ("stems" if how == "asked" else "labels")
+
+
+def test_the_way_on_from_a_failed_version_asks_for_what_was_not_heard(two):
+    """Version 2 by the same engine fails, and its row's "Chart it with the one from 0.5" is pressed: every part asked for
+    at first goes along, while a plain Try again asks for the same parts as before (break: the missing part lost)."""
+    chart(two.home, B, "Some Song", 4000, rec=heard_by(NEW, ("bass", "drums"), ALL, "asked"))
+    song_upload(two.home, B, "Some Song.wav")
+    (two.tmp / "fail").write_text(str(ERRORS["failed"]))
+    again(two, f"{B}:Some Song", NEW)
+    [entry] = two.app.queue.snapshot()["entries"]
+    assert entry["other"] == OLD
+    assert post(two, "/api/queue/retry", {"entry": entry["id"]})[0] == 202
+    wait_idle(two.app)
+    assert "--instruments=bass,drums" in two.commands[-1] and "--unheard=guitar" in two.commands[-1]
+    (two.tmp / "fail").unlink()
+    assert post(two, "/api/queue/retry", {"entry": entry["id"], "engine": OLD})[0] == 202
+    wait_idle(two.app)
+    assert f"--instruments={','.join(ALL)}" in two.commands[-1] and told(two.commands[-1]) == OLD
+    assert J.silent_parts(J.read_report(Path(out_of(two.commands[-1])))) == []
+
+
+@pytest.mark.parametrize("parts", [("bass", "drums"), ("bass",)])
+def test_a_refusal_never_says_an_engine_heard_nothing_where_it_did(two, parts):
+    """A bass by the engine from 0.5, the guitar never asked for: that engine again, named or by a page that names none, is
+    refused as there is no guitar, and New is offered (break: '"The one from 0.5" heard no  in First Song')."""
+    chart(two.home, B, "Some Song", 4000, rec=heard_by(OLD, parts, parts, "asked"))
+    song_upload(two.home, B, "Some Song.wav")
+    for body in ({"engine": OLD}, {}):
+        status, answer = post(two, by_id(f"{B}:Some Song", "/again"), body)
+        assert (status, answer["error"]) == (400, "First Song has no guitar part: charting it again changes only the "
+                                             "guitar, so it would come out the same")
+    assert again(two, f"{B}:Some Song", NEW)[0] == 202
 
 
 @pytest.mark.parametrize("how", ["asked", "ran"])
@@ -916,6 +977,31 @@ def test_the_panel_says_what_each_engine_will_try(web, first, parts, asked, butt
         b.wait("document.querySelector('#charts-list .chart-again button')")
         assert b.js("[...document.querySelectorAll('#charts-list .chart-again button')].map((x) => x.innerText)") == buttons
         assert b.text("#charts-list .chart-again p") == words + THE_REST
+
+
+def test_a_chart_with_one_part_says_so_where_it_is_charted_again(web, monkeypatch):
+    """A chart by New with the guitar alone, as it heard no bass: the Done screen names the guitar alone, and on a PC where
+    New is gone the panel says that the one from 0.5 tries the bass (breaks: "The guitar and bass are charted again"; a
+    bass that nobody hears of)."""
+    b = web.open()
+    filled(web, "Glass Harbour")
+    tick(b, "engine", NEW)
+    b.click("#chart-top")
+    web.charting()
+    web.end("Glass Harbour")
+    web.ended("Glass Harbour")
+    b.wait("document.querySelector('#played .again-msg')")
+    [folder] = (web.home / "library").glob("*/*")
+    (folder / "report.json").write_text(json.dumps(heard_by(NEW, ("guitar", "drums"), ALL, "asked")))
+    whole(monkeypatch, False)
+    web.look("Glass Harbour")
+    b.wait("document.getElementById('played').innerText.includes('The guitar is charted')")
+    assert ("Not as you like it? The guitar is charted again another way, as a new version beside this one."
+            in b.text("#played"))
+    ask_differently(web, "Glass Harbour")
+    assert b.text("#played .chart-again p") == (
+        '"New" made this chart and cannot be chosen on this PC now, but the one from 0.5 can chart its guitar its own way '
+        "and try the bass, which is not in this chart" + THE_REST)
 
 
 def test_drums_alone_are_charted_again_with_the_one_from_0_5(web):

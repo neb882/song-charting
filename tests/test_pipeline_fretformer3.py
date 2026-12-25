@@ -429,6 +429,27 @@ def test_no_guitar_and_no_bass_leaves_the_drums(new):
     assert J.silent_parts({**drums, "warnings": [said]}) == ["guitar", "bass"] and J.silent_parts(drums) == []
 
 
+def test_the_same_engines_next_version_keeps_what_was_asked_for(new, monkeypatch):
+    """The page's options for "New" again on a chart in which it heard no guitar, through the real command line: the bass
+    alone is charted, and the new chart's record has the guitar, with its solos, as the first one's did, so the
+    engine from 0.5 gets both from there too (breaks: the part gone from version 2's record; charted again; solos "stems"
+    refused, as no guitar is charted)."""
+    new.behave(**TUNE, guitar={"empty": True})
+    first = J.read_report(new.chart(instruments=("guitar", "bass"), solos="stems").folder)
+    options = J.parse_options({**J.rechart(first, "fretformer3"), "seed": 1})
+    assert (options.instruments, options.unheard, options.solos) == (("bass",), ("guitar",), "stems")
+    out = new.song.parent / "Second"
+    monkeypatch.setattr(P, "Engines", standins())
+    assert main(J.chart_command(new.song, out, options, None)[3:]) == 0
+    second = J.read_report(out)
+    assert [p["instrument"] for p in second["config"]["parts"]] == ["bass"] and second["config"]["solos"] == "off"
+    assert second["pipeline"]["asked"] == first["pipeline"]["asked"] == {"instruments": ["guitar", "bass"], "solos": "stems"}
+    there = J.rechart(second, "fretformer2")
+    assert (there["instruments"], there["solos"]) == (["guitar", "bass"], "stems") and "unheard" not in there
+    with pytest.raises(InputError, match="not charted now"):
+        P.Options(instruments=("bass",), unheard=("bass",)).check()
+
+
 @pytest.mark.parametrize("instruments, words", [("guitar,bass", "no guitar and no bass notes"),
                                                 ("bass", "no bass notes")])
 def test_no_notes_at_all_has_its_own_sentence(new, monkeypatch, capsys, tmp_path, instruments, words):
