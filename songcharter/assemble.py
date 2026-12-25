@@ -44,11 +44,13 @@ own difficulties, star power, fills and sections, and a Clone Hero folder that i
      the states the source forced are kept and the rest follow the natural rule on our grid (`HOPO_RULES`). The tools'
      own star power, fills and solos are dropped: ours replace them. Onsets before the part's own stem first plays or
      after it last plays are removed from every taken level (`active_span`, DESIGN.md 2.8: no notes after the stem
-     stops; a part's `trim_silence` turns it off); an onset elsewhere where the stem is silent is only reported. Last,
-     every taken level ends inside the audio (`clip_to_audio`): a note starting in song.ogg's last CLIP_MARGIN_S or
-     after its end is dropped, a sustain running past that point is cut there, and one cut below its level's shortest
-     sustain becomes a plain note (counted in report.json's `clipped`). The lower levels are reduced from the clipped
-     Expert, so no written track has a note or a sustain end after the audio (the gate's noteAfterAudio).
+     stops); an onset elsewhere where the stem is silent is only reported and warned about. With a part's
+     `"trim_silence": false` (the pipeline writes it for the new engine's parts) a silent stem says nothing against a
+     note: none is removed, and those over silence are counted in report.json without a warning. Last, every taken
+     level ends inside the audio (`clip_to_audio`): a note starting in song.ogg's last CLIP_MARGIN_S or after its end
+     is dropped, a sustain running past that point is cut there, and one cut below its level's shortest sustain
+     becomes a plain note (counted in report.json's `clipped`). The lower levels are reduced from the clipped Expert,
+     so no written track has a note or a sustain end after the audio (the gate's noteAfterAudio).
   4. **Chart.** Star power, fills and (opt-in, or on the sections named in `solos`) solos on Expert
      (starpower.place_phrases); only the difficulties in `levels` are written. Then Hard, Medium and
      Easy, each reduced from the level above (reduce.py; with take_difficulties "all" the source's own levels, any
@@ -173,8 +175,9 @@ LEVEL_FRAME_S = 0.1        # frame of the stem levels (solo test, drum loudness)
 MODE_MARGIN = 0.10         # a confident share this close to beatgrid's free/click threshold is warned about
 GRID_LINE_BEATS = 16       # a stretch of this many beats that neither the drums nor the second stem time is warned
                            # about (under half of it timed)
-SILENT_DB = 25.0           # a note where its stem stays this far below its P95 is in silence (a warning; Demucs
-                           # stems leak at about 30-37 dB below their P95 where the instrument is silent)
+SILENT_DB = 25.0           # a note where its stem stays this far below its P95 is in silence (counted, and a warning
+                           # with trim_silence; Demucs stems leak at about 30-37 dB below their P95 where the
+                           # instrument is silent)
 SILENT_WINDOW = (-0.05, 0.20)  # seconds around an onset in which its stem must reach that level
 TRIM_DB = 30.0             # onsets before the stem's first frame this loud against its P95, or after its last, are
                            # removed: the top of the leakage floor, so a quiet intro or fade-out keeps its notes
@@ -246,7 +249,8 @@ class PartConfig:
     hopo: str = "forced"                # "forced": keep the states the source forced, the rest natural on our grid;
                                         # "source": how the source plays every note; "natural": our grid's only
     name: str | None = None             # how `sections: "from:<name>"` names it (default: instrument)
-    trim_silence: bool = True           # remove onsets before its stem first plays and after it last plays
+    trim_silence: bool = True           # remove onsets before its stem first plays and after it last plays, and warn
+                                        # of those in a silence between; False: neither (the new engine's parts)
     takes: tuple[Path, ...] = ()        # other runs of the same tool on the same audio: Expert is spliced from
                                         # all of them by their agreement (takes.py; with take_difficulties "expert")
     place: str | None = None            # "given": every note keeps its place in the config's `beats`, which the
@@ -2336,7 +2340,7 @@ def assemble(config: AssembleConfig | dict | str | Path, *, lyrics: L.Timed | No
             ex_ticks = sorted({n.tick for n in trs[0].notes})
             quiet = silent_onsets([tm.tick_to_sec(t) - pad for t in ex_ticks], levels_db[stem], LEVEL_FRAME_S)
             report["parts"][part.key]["silent_onsets"] = {"stem": stem, "count": len(quiet), "times": quiet[:50]}
-            if quiet:
+            if quiet and part.trim_silence:
                 warnings.append(f"part {part.key}: {len(quiet)} Expert onsets where the {stem} stem is silent "
                                 f"(first at {quiet[0]:.2f} s)")
 

@@ -92,11 +92,13 @@
     of several on CUDA is the one retried, it is used alone, as when autochart moved it to the CPU by itself.
   * **The new engine** (`engine` "fretformer3", --engine; engines/fretformer3.py; DESIGN.md 2.7): one stage, where the
     guitar's is, charts guitar and bass from work/decode.wav on the CPU, one take, and its beats become the song's grid
-    (assemble's `beats`, each of its parts "place": "given"); the bass rules do not run, and the drums stay ADTOF's, on
-    those beats. The stage goes by its first part's name ("guitar", or "bass" alone). A chart of the drums alone has
-    today's path with either word. The engine finds its own beats: no tempo or first beat can be given here. When its
-    files are not all there the chart stops before any audio work, with both ways on; nothing falls back to the other
-    engine by itself. With "fretformer2", the default, nothing here has changed: the same configs, commands and files.
+    (assemble's `beats`, each of its parts "place": "given"); a silent stem takes none of its notes away and is no
+    warning ("trim_silence": false; DESIGN.md 2.8); the bass rules do not run, and the drums stay ADTOF's, on those
+    beats, with their trim. The stage goes by its first part's name ("guitar", or "bass" alone). A chart of the drums
+    alone has today's path with either word. The engine finds its own beats: no tempo or first beat can be given here.
+    When its files are not all there the chart stops before any audio work, with both ways on; nothing falls back to
+    the other engine by itself. With "fretformer2", the default, nothing here has changed: the same configs, commands
+    and files.
   * **GPU memory.** On CUDA, torch's cache is emptied after the separation and after the drums, and each stage
     that runs in this process records torch's own peak (`torch_peak_vram_mb`: reset as it begins).
   * **Solos** ("labels" by default): every section the sections engine names "Solo" (allin1's solo label), within
@@ -1681,9 +1683,9 @@ def _new_engine_stage(wav: Path, work: Path, scratch: Path | None, options: Opti
                       begin, end, warn, record: dict, emit: Callable[[dict], None], log: Callable[[str], None],
                       parts: list[dict]) -> str:
     """The new engine's stage (Options.new_engine): its charts of guitar and bass go to `parts` with every note's place
-    given, and its beats file is returned, the song's grid. What it makes is kept in work/f3; its own cache goes to the
-    song's scratch folder (cache.scratch_folder), or into work/f3/work with --work. `record` gets the run's record
-    (`fretformer3`), with no path in it."""
+    given and none to be trimmed by its stem, and its beats file is returned, the song's grid. What it makes is kept in
+    work/f3; its own cache goes to the song's scratch folder (cache.scratch_folder), or into work/f3/work with --work.
+    `record` gets the run's record (`fretformer3`), with no path in it."""
     from .engines.fretformer3 import LABEL, NoNotesFound, engine_seed
     asked, name = options.new_engine, options.new_engine[0]
     t0 = begin(name, f"{LABEL}, {' and '.join(asked)} (seed {engine_seed(options.seed)}) on cpu")
@@ -1694,7 +1696,8 @@ def _new_engine_stage(wav: Path, work: Path, scratch: Path | None, options: Opti
         warn(text)
     record["fretformer3"] = song.record()
     for part, made in song.parts.items():
-        parts.append({"instrument": part, "source": str(made.chart), "hopo": "forced", "place": "given"})
+        parts.append({"instrument": part, "source": str(made.chart), "hopo": "forced", "place": "given",
+                      "trim_silence": False})
         record["engines"][part] = engine_identities("fretformer3", song.versions)
     end(name, t0, all(p.cached for p in song.parts.values()) and bool(song.parts),
         ", ".join(f"{part} {made.onsets}" for part, made in song.parts.items()) + " Expert onsets" if song.parts

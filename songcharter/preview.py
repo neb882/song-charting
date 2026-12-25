@@ -10,7 +10,8 @@
         the stem's floor: hum or bleed switching on is no attack);
       - **rings past its sustain** (guitar and bass): as loud, but with no new attack, the level carrying on from the
         last note's end: the sustain stops before the sound does. A drum stem that rings on is not flagged;
-      - **notes in silence**: notes while the stem stays 25 dB or more below its P95 (assemble's SILENT_DB).
+      - **notes in silence**: notes while the stem stays 25 dB or more below its P95 (assemble's SILENT_DB). Not on a
+        part that report.json says is not judged by its silent stem (`"trim_silence": false`: the new engine's).
     Sections, star power (a cyan band along a row's top), solos (a green band under it, so the owner can judge where
     the solo trackers go), the tempo map and the end of song.ogg are drawn too. The flagged stretches also come back
     as text (`flags`), with **notes after audio** for notes that run past the end of song.ogg.
@@ -89,6 +90,7 @@ class Preview:
     stems: dict[str, str] = field(default_factory=dict)            # instrument -> stem name used ("a+b": summed)
     audio_end: float | None = None      # song.ogg's length; None without one
     missing: dict[str, str] = field(default_factory=dict)          # stem -> path report.json lists but not found
+    silence_ok: frozenset[str] = frozenset()   # instruments whose notes in silence are no flag (_silence_ok)
 
 
 @dataclass(frozen=True)
@@ -167,6 +169,15 @@ def stems_in(stems: Path, folder: Path) -> dict[str, Path]:
     return out
 
 
+def _silence_ok(report: dict) -> frozenset[str]:
+    """The instruments report.json says were charted with `"trim_silence": false`: a silent stem says nothing against
+    their notes. None when it does not say so (no report, or one from before a config was recorded)."""
+    config = report.get("config")
+    parts = config.get("parts") if isinstance(config, dict) else None
+    return frozenset(str(p.get("instrument")) for p in (parts if isinstance(parts, list) else [])
+                     if isinstance(p, dict) and p.get("trim_silence") is False)
+
+
 def _stem_names(instrument: str, stems) -> list[str]:
     if instrument == "guitar" and "guitar" in stems:
         return [s for s in GUITAR_MIX if s in stems]
@@ -236,7 +247,8 @@ def load(folder: Path | str, stems: dict[str, np.ndarray | str | Path] | None = 
     beats = _extend(np.array(song.beats, dtype=float), duration)
     measures = _extend(np.array(song.measures or list(song.beats[::4]), dtype=float), duration)
     measures = measures[(measures < duration) | (np.arange(len(measures)) == 0)]
-    pv = Preview(folder, song, beats, measures, duration, audio_end=audio_end, missing=missing)
+    pv = Preview(folder, song, beats, measures, duration, audio_end=audio_end, missing=missing,
+                 silence_ok=_silence_ok(r))
     for inst, (name, y) in arrays.items():
         pv.envelopes[inst] = _envelope(y, pad, duration)
         pv.stems[inst] = name
@@ -324,8 +336,8 @@ def _kind(row: dict, instrument: str) -> str | None:
 
 def flags(pv: Preview, difficulty: str = "expert", min_measures: int = 1) -> list[Flag]:
     """Stretches of measures where the stem plays and the chart is empty (gap, or rings past its sustain), or the
-    chart has notes and the stem is silent (notes in silence), merged across consecutive measures; and the notes
-    after the end of song.ogg. Only parts the chart has at `difficulty` are judged."""
+    chart has notes and the stem is silent (notes in silence; not for `pv.silence_ok`), merged across consecutive
+    measures; and the notes after the end of song.ogg. Only parts the chart has at `difficulty` are judged."""
     out = []
     for inst in INSTRUMENTS:
         part = pv.song.parts.get((inst, difficulty))
@@ -341,6 +353,8 @@ def flags(pv: Preview, difficulty: str = "expert", min_measures: int = 1) -> lis
         kind = None
         for row in measure_stats(pv, inst, difficulty) + [None]:
             k = None if row is None else _kind(row, inst)
+            if k == "notes in silence" and inst in pv.silence_ok:
+                k = None
             if k != kind and run:
                 if len(run) >= min_measures:
                     out.append(Flag(inst, kind, run[0]["start"], run[-1]["end"], len(run)))
@@ -427,7 +441,8 @@ def render_overview(pv: Preview, path: Path | str, difficulty: str = "expert") -
             if rows:
                 front.step(x + [rows[-1]["end"]], peaks + peaks[-1:], where="post", color=PEAK_COLOR, lw=1.4)
             front.axhline(GAP_DB, color=FLAG_COLORS["gap"], lw=1.2, ls=":")
-            front.axhline(SILENT_DB, color=FLAG_COLORS["notes in silence"], lw=1.2, ls=":")
+            if inst not in pv.silence_ok:
+                front.axhline(SILENT_DB, color=FLAG_COLORS["notes in silence"], lw=1.2, ls=":")
             front.set_ylim(-45, 3)
             front.axis("off")
         else:
