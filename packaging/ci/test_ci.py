@@ -622,6 +622,7 @@ class Repo:
 
 FILES = {"code": "songcharter/cli.py", "design": "docs/DESIGN.md", "report": "docs/reports/M9-made-up.md",
          "guide": "docs/guide/windows-wsl.md", "changes": "docs/CHANGES.md", "readme": "README.md",
+         "sheet": "docs/work-orders/new-engine-pc-check.md",
          "umlaut": "docs/größe und mehr.md",
          "workflow": ".github/workflows/ci.yml", "test": "tests/test_cli.py", "measure": "eval/stress.py",
          "hook": "packaging/ci/linux.d/30-made-up.sh", "scan": "tools/scan-chart/scan.cjs"}
@@ -649,7 +650,8 @@ def test_a_push_of_docs_after_a_green_commit_takes_the_short_path(made_up):
     assert scope(green, made_up.git("rev-parse", "HEAD"))[0]   # passed on another branch: still a docs push here
 
 
-@pytest.mark.parametrize("name", ["code", "guide", "changes", "readme", "workflow", "test", "hook", "scan", "measure"])
+@pytest.mark.parametrize("name", ["code", "guide", "changes", "sheet", "readme", "workflow", "test", "hook",
+                                  "scan", "measure"])
 def test_a_file_that_is_no_doc_runs_everything(made_up, name):
     green = made_up.commit(code="1", design="1", guide="1", changes="1", readme="1")
     made_up.commit(design="2", **{name: "2"})

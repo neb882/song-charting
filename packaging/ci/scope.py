@@ -14,8 +14,9 @@ pull request, a re-run, no passed commit within the checkout's history, nothing 
 (git, the network, an answer that is not one). ci.yml also runs in full when this script writes nothing.
 
 **What counts as docs:** docs/, but not docs/guide/ and docs/CHANGES.md, which the release is built from and tests
-read. A file whose only reader is a person belongs here; packaging/ci/test_ci.py fails when a test, a hook or
-the release build reads one. Standard library only.
+read, nor the owner's sheet for a candidate, whose figures a test holds against the installer. A file whose only reader
+is a person belongs here; packaging/ci/test_ci.py fails when a test, a hook or the release build reads one. Standard
+library only.
 """
 from __future__ import annotations
 
@@ -28,10 +29,11 @@ from collections.abc import Callable, Mapping
 
 EVENTS = ("push", "workflow_dispatch")   # whose runs tested the commit itself (a pull request's tests a merge)
 TIMEOUT_S = 30
+READ = ("docs/CHANGES.md", "docs/work-orders/new-engine-pc-check.md")   # docs that tests read
 
 
 def docs_only(path: str) -> bool:
-    return path.startswith("docs/") and not path.startswith("docs/guide/") and path != "docs/CHANGES.md"
+    return path.startswith("docs/") and not path.startswith("docs/guide/") and path not in READ
 
 
 def git(*args: str) -> str:
