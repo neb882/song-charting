@@ -14,6 +14,10 @@ marked (audit order 10, DESIGN.md 4.5).
     it does, by the choice's key; all of them when it is not named), is read as the default, never an error; nor is a
     file that does not read. A choice with one value offered is not made here, so sending a song leaves it as it was
     kept (Best, on a PC whose graphics card is away for a day).
+  * **The engine for guitar and bass** (order 5 of the new engine): "New" or "The one from 0.5" (`NAMES`, the page's
+    words). `FIRST_ENGINE` is the one a form without a habit starts with, and the only line that says so;
+    `TAKES_ENGINES` are those that Quick and Best are for. A song sent without an engine (by a page from before there were two) leaves
+    the habit as it was, and is charted by the old one, whatever comes first (jobs.ChartOptions).
 """
 from __future__ import annotations
 
@@ -28,6 +32,10 @@ from typing import Any, Callable, Mapping, Sequence
 from ..timed import DIFFICULTIES, INSTRUMENTS
 from .estimate import BEST_TAKES
 
+OLD, NEW = ENGINES = ("fretformer2", "fretformer3")   # pipeline.ENGINES (not imported: pipeline loads numpy)
+FIRST_ENGINE = OLD                 # the engine the form starts with, until somebody chooses the other
+TAKES_ENGINES = (OLD,)             # those that Quick and Best (1 or 4 guitar takes) are for: the new one has no takes
+NAMES = {NEW: "New", OLD: "The one from 0.5"}   # what the page, doctor's reader and the errors call them
 FILE = ("state", "choices.json")   # <home>/state/choices.json
 SPOT_PART = "spot_part"            # its key for the instrument of the last spot marked
 _lock = threading.Lock()           # one change at a time (the server's request threads)
@@ -40,8 +48,11 @@ def listed(names: Sequence[str], last: str = "and") -> str:
 
 
 def _how(options: Mapping[str, Any]) -> str | None:
-    """Quick or Best, which the form sends as the number of guitar takes; None for a number typed: neither."""
+    """Quick or Best, which the form sends as the number of guitar takes; None for a number typed (neither), or for an
+    engine that has no takes to choose."""
     takes = options.get("takes")
+    if options.get("engine", OLD) not in TAKES_ENGINES:
+        return None
     return "quick" if takes in (None, 1) else "best" if takes == BEST_TAKES else None
 
 
@@ -54,6 +65,7 @@ class Choice:
     sent: Callable[[Mapping[str, Any]], Any] | None = None   # its value in the options sent, when not under its key
     fits: Callable[[Mapping[str, Any]], bool] | None = None  # whether it can be made with the values of the choices
     # above it: its default when not, so the form never starts as one that is refused
+    named: Callable[[Mapping[str, Any]], bool] | None = None   # whether that line names it, by those values; None: yes
 
 
 CHOICES = (
@@ -61,8 +73,15 @@ CHOICES = (
     Choice("levels", DIFFICULTIES, ("expert",), listed),
     Choice("one_audio", (False, True), False, lambda v: "one audio file"),
     Choice("stems", (False, True), False, lambda v: "the separated instruments saved too"),
+    Choice("engine", (NEW, OLD), FIRST_ENGINE,
+           lambda v: "the new one for guitar and bass" if v == NEW else "the one from 0.5 for guitar and bass",
+           lambda options: options.get("engine"),
+           # the drums alone: kept in the form, for when another part is ticked, but nothing to tell
+           named=lambda values: "guitar" in values["instruments"] or "bass" in values["instruments"]),
     Choice("how", ("quick", "best"), "quick", lambda v: "Best chart", _how,
-           lambda values: "guitar" in values["instruments"]),   # Best is more guitar takes
+           lambda values: "guitar" in values["instruments"],   # they are takes of the guitar
+           # with an engine that has none it is ticked out of sight, for when the other engine is, and is not sent
+           named=lambda values: values["engine"] in TAKES_ENGINES),
 )
 
 
@@ -109,7 +128,7 @@ def form(home: Path, offered: Mapping[str, Sequence] | None = None) -> dict:
         defaults[c.key] = can[0] if default is None else default
         last = _fit(c, can, kept.get(c.key)) if c.fits is None or c.fits(values) else None
         values[c.key] = defaults[c.key] if last is None else last
-        if values[c.key] != defaults[c.key]:
+        if values[c.key] != defaults[c.key] and (c.named is None or c.named(values)):
             words.append(c.words(values[c.key]))
     said = ", ".join(words)
     return {"values": values, "defaults": defaults, "words": said[:1].upper() + said[1:]}

@@ -97,6 +97,23 @@ and split build came to 0.52-0.57 s a second, inside the 0.46-0.68 above, and th
 doubled from 16 s keeps its 1-take chart inside the range (5.3 against 4.0-13.3 minutes) [here]. None when a take
 was run again on the CPU after its GPU run failed (the event's `device`): that take's time is no longer the model's.
 
+**The new engine** (Fretformer 3 for guitar and bass, order 5; always on the CPU, whatever the rest runs on) grows
+with the song's length, not its square, and writes each part once: `NEW_FIRST` for the first part, which also separates
+the song and finds its beat, `NEW_LATER` for each one after it, which reads both from the engine's cache.
+  * **The evidence** (this container alone: 4 shared vCPUs, 3 threads; each part's own `seconds` in its take.json):
+    guitar first 0.59-0.73 s a second on the six public songs, 0.68-0.85 on four runs with other work beside them (175,
+    241, 288 and 600 s), 27 s for a 30-s clip; bass after it 0.09-0.19 s a second, 8 s for the clip. One run that shared
+    the machine with more took 1.16 s a second. The two together: 243 s for a 241-s song, 623 s for a 600-s one
+    (docs/reports/f3-pipeline.md).
+  * **The range** is wide, as no other PC has been timed: its high end is above all of those but the last one, its low end
+    a desktop CPU twice as fast [est.]. The page calls it an estimate and corrects it as the chart goes.
+  * **The time left** comes from its `progress` events, whose `share` never goes back: the time a share has taken so far,
+    times what is left of it, from 0.7 to 1.4 of that (`SHARE_RANGE`), once `SHARE_FROM` of it was worked for. On the six
+    songs' own event times (order 2's check 3a, bass after guitar) the time really left was 0.71 to 1.7 times that from a
+    share of 0.2 on, and inside the range on 69 of 72 looks; the other three were late in the shortest song, up to 7 s
+    off. A share that jumps by more than `SHARE_JUMP` in `JUMP_S` was not worked for (the engine's cache had the
+    separation and the beat): it counts as done, and not in the pace.
+
 `duration` reads the length ffmpeg's header gives (the container's, or one estimated from the bit rate), without a
 decode: a few hundredths of a second; only the container's own line, never a tag that holds "Duration: ...". None
 when ffmpeg cannot say.
@@ -111,6 +128,7 @@ from typing import Any
 
 DEVICES = ("cpu", "cuda")
 CUDA_TAKES = 1   # pipeline.CUDA_TAKES (not imported: pipeline loads numpy): 1 take by default on every device
+NEW = "fretformer3"   # remembered.NEW, the new engine (remembered imports this module)
 BEST_TAKES = 4   # the page's "Best chart" (--takes 4): slower, and only sometimes better (pipeline.guitar_takes)
 
 # The friend's RTX 4070 against the owner's RTX 5070, which the GPU's rates were measured on: the high rates times
@@ -136,6 +154,12 @@ STEMS = ((0.5, 2.0), (0.01, 0.04))   # "Save the stems" (M8-12), after the build
 # "Chart it differently" (M8-14) with the song's work folder still in the cache: the decode checked and the separation,
 # drums, bass and sections read from their caches (`cached`) [est.], then the guitar's takes and the build
 CACHED = ((5.0, 30.0), (0.01, 0.05))
+# the new engine (the module docstring): (fixed s, rate s a second), each as (low, high), for the first part and for
+# each one after it
+NEW_FIRST = ((0.0, 10.0), (0.30, 1.00))
+NEW_LATER = ((0.0, 5.0), (0.05, 0.20))
+SHARE_FROM, SHARE_RANGE = 0.2, (0.7, 1.4)
+SHARE_JUMP, JUMP_S = 0.1, 3.0
 
 # the container's own line, which ffmpeg prints indented by two spaces after the input's Metadata block; a tag's line
 # (its key, a value's later lines) is indented by four or more, so a tag holding "Duration: 1:00:00" is not read
@@ -162,12 +186,13 @@ def duration(path: Path | str, ffmpeg: str | None = None) -> float | None:
 
 
 def chart_seconds(seconds: float, takes: int, device: str, guitar: str | None = None, *, lyrics: bool = False,
-                  preview: bool = True, cached: bool = False) -> tuple[float, float]:
+                  preview: bool = True, cached: bool = False, new_parts: int = 0) -> tuple[float, float]:
     """The low and the high estimate of a chart's time in seconds, for a song of `seconds` with `takes` guitar takes
     (0: no guitar), the stages on `device` ("cpu" or "cuda") and the guitar on `guitar` (default: `device`), with or
     without lyrics and the preview (the module docstring). `cached`: every stage but the guitar's takes and the build
     comes from the work folder's caches (CACHED and ASSEMBLE instead of OTHER: "Chart it differently", M8-14); the
-    guitar's own separation and timing stay counted, as autochart's scratch folder may have gone."""
+    guitar's own separation and timing stay counted, as autochart's scratch folder may have gone. `new_parts`: how many
+    parts the new engine charts (`takes` is 0 then)."""
     guitar = device if guitar is None else guitar
     if device not in DEVICES or guitar not in DEVICES:
         raise ValueError(f"the devices are among {DEVICES}, not {device!r} and {guitar!r}")
@@ -181,6 +206,9 @@ def chart_seconds(seconds: float, takes: int, device: str, guitar: str | None = 
         total = sum(fixed[i] + rate[i] * d for fixed, rate in parts)
         if takes:
             total += GUITAR_ONCE[guitar][i] * d + takes * (TAKE_FIXED[i] + GUITAR_TAKE[guitar][i] * d * d)
+        if new_parts:   # the low end with everything cached: its own cache may have the separation and the beat
+            first = NEW_LATER if cached and i == 0 else NEW_FIRST
+            total += first[0][i] + first[1][i] * d + (new_parts - 1) * (NEW_LATER[0][i] + NEW_LATER[1][i] * d)
         out.append(total)
     return out[0], out[1]
 
@@ -205,25 +233,84 @@ def for_job(seconds: Any, options: Any, auto_device: str | None, guitar_device: 
     rate). The stages' device is the options' (the doctor summary's for "auto": `auto_device`); the guitar's takes are
     the options', else, as pipeline.guitar_takes, 1 on every device (CUDA_TAKES; the page's "Best chart" asks for
     BEST_TAKES). On CUDA, a guitar the doctor summary found on the CPU (`guitar_device`: autochart's CUDA provider did
-    not load) is timed there. `cached`: the song's other stages come from the cache (chart_seconds)."""
+    not load) is timed there. `cached`: the song's other stages come from the cache (chart_seconds). With the new engine
+    `takes` is 0, `device` "cpu", and `new_parts` says how many parts it charts (a key the old one's do not have)."""
     if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds < math.inf:
         return None
     device = options.device if options.device in DEVICES else auto_device
     if device not in DEVICES:
         return None
     guitar = "cuda" if device == "cuda" and guitar_device != "cpu" else "cpu"
-    if "guitar" not in options.instruments:
+    new = [i for i in ("guitar", "bass") if i in options.instruments] if options.engine == NEW else []
+    if new:
+        takes, guitar = 0, "cpu"
+    elif "guitar" not in options.instruments:
         takes = 0
     elif options.takes is not None:
         takes = int(options.takes)
     else:
         takes = CUDA_TAKES if guitar == "cuda" else 1   # 1 either way since 2026-11-09
     low_s, high_s = chart_seconds(seconds, takes, device, guitar, lyrics=options.lyrics is not None,
-                                  preview=bool(options.preview), cached=cached)
+                                  preview=bool(options.preview), cached=cached, new_parts=len(new))
     low_min, high_min = round_minutes(low_s, high_s)
     return {"seconds": float(seconds), "takes": takes, "device": guitar, "low_s": round(low_s, 1),
             "high_s": round(high_s, 1), "low_min": low_min, "high_min": high_min,
-            "audio": "one" if getattr(options, "one_audio", False) else "split"}
+            "audio": "one" if getattr(options, "one_audio", False) else "split",
+            **({"new_parts": len(new)} if new else {})}
+
+
+def _after(est: dict, plan: list, stage: str) -> list[float]:
+    """The low and the high time of the stages after `stage` in the plan: the build, the stems and the preview."""
+    after, d = plan[plan.index(stage) + 1:] if stage in plan else ["assemble", "preview"], est["seconds"]
+    build = ASSEMBLE_ONE if est.get("audio") == "one" else ASSEMBLE   # split by default, as an older estimate's
+    parts = [build] * ("assemble" in after) + [STEMS] * ("stems" in after) + [PREVIEW] * ("preview" in after)
+    return [sum(fixed[i] + rate[i] * d for fixed, rate in parts) for i in (0, 1)]
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _new_remaining(est: dict, events: Any) -> dict | None:
+    """`remaining` for a chart by the new engine (the module docstring): from the pace of its `progress` events, or,
+    once its stage has ended, the stages after it."""
+    if not _number(est.get("seconds")) or not est["seconds"] > 0:
+        return None
+    plan: list = []
+    start = at = None
+    share = jumped = 0.0
+    stage, ended = None, False
+    for e in events:
+        if not isinstance(e, dict) or not _number(e.get("at")) and e.get("event") != "plan":
+            continue
+        kind = e.get("event")
+        if kind == "plan" and isinstance(e.get("stages"), list):
+            plan = e["stages"]
+            stage = next((s for s in ("guitar", "bass") if s in plan), None)
+        elif stage is None or e.get("stage") != stage:
+            continue
+        elif kind == "stage_start":
+            start = at = e["at"]
+        elif kind == "stage_end":
+            at, ended = e["at"], True
+        elif kind == "progress" and start is not None and _number(e.get("share")):
+            if e["share"] - share > SHARE_JUMP and e["at"] - at < JUMP_S:
+                jumped += e["share"] - share
+            share, at = max(share, min(float(e["share"]), 1.0)), e["at"]
+    if at is None:
+        return None
+    rest = _after(est, plan, stage)
+    if ended:
+        low, high, share = *rest, 1.0
+    else:
+        worked = share - jumped
+        if worked < SHARE_FROM * (1 - jumped) or worked <= 0 or not at > start:
+            return None
+        left = (at - start) * (1 - share) / worked
+        low, high = (left * SHARE_RANGE[i] + rest[i] for i in (0, 1))
+    low_min, high_min = round_minutes(low, high)
+    return {"from": at, "low_s": round(low, 1), "high_s": round(high, 1), "low_min": low_min, "high_min": high_min,
+            "share": round(share, 2)}
 
 
 def remaining(est: Any, events: Any) -> dict | None:
@@ -231,7 +318,10 @@ def remaining(est: Any, events: Any) -> dict | None:
     `at`): {"from", "low_s", "high_s", "low_min", "high_min", "takes_left", "take_s", "first_s"} once the second take
     has started (`first_s` the timed take, `take_s` the range a take left is given) or the guitar has ended
     (`takes_left` 0, both None), counted from `from` (that event's `at`); None before, without a guitar or an
-    estimate, or after a take was run again on the CPU."""
+    estimate, or after a take was run again on the CPU. With the new engine (`new_parts`), from its latest `progress`
+    event: `share`, how much of its work is done, instead of the last three."""
+    if isinstance(est, dict) and est.get("new_parts") and isinstance(events, (list, tuple)):
+        return _new_remaining(est, events)
     if not isinstance(est, dict) or not est.get("takes") or not isinstance(events, (list, tuple)):
         return None
     d = est.get("seconds")
@@ -253,10 +343,7 @@ def remaining(est: Any, events: Any) -> dict | None:
             takes.append(e)
         elif kind == "stage_end" and e.get("stage") == "guitar":
             ended = e
-    after = plan[plan.index("guitar") + 1:] if "guitar" in plan else ["assemble", "preview"]
-    build = ASSEMBLE_ONE if est.get("audio") == "one" else ASSEMBLE   # split by default, as an older estimate's
-    parts = [build] * ("assemble" in after) + [STEMS] * ("stems" in after) + [PREVIEW] * ("preview" in after)
-    rest = [sum(fixed[i] + rate[i] * d for fixed, rate in parts) for i in (0, 1)]
+    rest = _after(est, plan, "guitar")
     if ended is not None:
         start, left, first, each = ended.get("at"), 0, None, None
         low, high = rest

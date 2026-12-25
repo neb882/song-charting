@@ -15,7 +15,7 @@ What the UI keeps is in $SONGCHARTER_HOME (`home`: the launcher sets it, ~/.loca
     state/update.json                           the update check's last answer, kept a day (updates.py, M5-07)
     state/queue.json, state/chart.pid           the queue's songs and the running chart (jobs.py, M8-10)
     state/feedback/<24 hex>.json                a chart's rating and marked spots, by its id (feedback.py, M8-14)
-    state/versions.json                         each song's last seed "Chart it differently" gave (M8-14)
+    state/versions.json                         each song's last seed that was a new number, and its engines' own (M8-14)
 """
 from __future__ import annotations
 

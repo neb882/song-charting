@@ -47,8 +47,8 @@ It downloads the installer, checks that it is the right file ("install.sh: OK"),
 "install.sh: FAILED" instead, it stops there and runs nothing: don't run it another way, ask whoever sent you this
 page.
 
-- It shows how much it will download (about 5 to 6 GB with an NVIDIA GPU) and how long that takes, then asks
-  "Continue? [Y/n]". Press Enter. (Enter answers yes to a question that ends in [Y/n].)
+- It shows how much it will download (about 5 to 6 GB with an NVIDIA GPU, 1 GB of it for the new guitar and bass
+  engine) and how long that takes, then asks "Continue? [Y/n]". Press Enter. (Enter answers yes to a question that ends in [Y/n].)
 - If it stops halfway, paste the same line again: it carries on from where it stopped.
 - If it says "this version of songcharter can no longer be installed", pasting the line again won't help: a file it
   needs is no longer on the internet. Get the newest version's line from
@@ -80,14 +80,24 @@ page.
 
 - **Chart first, play after.** While a song charts, songcharter uses most of the PC's memory: on a 16 GB PC, Windows
   has about 4 GB left until the chart is done. Don't run games then.
-- **How long it takes:** about 2 to 7 minutes for a 4-minute song with the default options (a busy or long song
+- **Who charts the guitar and bass:** at the top of the options you choose "New" or "The one from 0.5", for both
+  together. New finds more of the notes a person would chart, above all in fast guitar parts. Its guitar moves along
+  the neck more like a person's chart, and its bass has fewer extra notes. It can leave a gap in a song, though. The
+  drums are heard the same way with either, but their places can shift a little, and their levels below Expert can
+  differ. Not sure? Chart a song with one and then with the other: they are two charts of the song, version 1 and 2, and
+  both stay in "Your charts".
+- **If "New" cannot be chosen,** some of its files (about 1 GB) are not on your PC, and the page says what to do:
+  close songcharter, open Ubuntu from the Start menu and paste the install line again, which downloads only what is
+  missing. Until then your songs are charted by the one from 0.5.
+- **How long it takes:** with the one from 0.5, about 2 to 7 minutes for a 4-minute song with the default options (a busy or long song
   takes longer: a 9-minute song can take 20 minutes). The page says how long when the chart starts, and the browser
   tab's title says what it is doing. Most of that is the guitar. At the top of the options you choose "Quick chart"
-  (1 take of the guitar, the default) or "Best chart", which charts the guitar 4 times over (4 "takes") and combines
+  (1 take of the guitar, the default) or "Best chart" for it, which charts the guitar 4 times over (4 "takes") and combines
   them: about 4 to 14 minutes for a 4-minute song. Best is slower and only sometimes better: in our tests it gained
   very little, and it can make a song's repeated parts less alike, which is why Quick is the default. With Best the
   page shows which take it is on ("take 2 of 4"), and once the first take is done it says how many more minutes it
-  should take. These times are estimates. (On a PC without a graphics card songcharter makes 1 take, and the page
+  should take. These times are estimates. New makes one chart, always on the CPU: the page gives a first estimate, says what it is
+  doing and how much of it is done, and corrects the time left from how fast it goes on your PC. (On a PC without a graphics card songcharter makes 1 take, and the page
   says so.)
 - **If a guitar take fails on the graphics card** (a game, Clone Hero or a browser left open can take the memory it
   needs), songcharter runs that take again on the CPU, once a song, and carries on. The page says so: a note at the
@@ -103,11 +113,11 @@ page.
 - Drop the song file anywhere on the page (or use "Choose files"), then press "Chart it". It has to be the file
   itself, from a folder on your PC: a link dragged from a website is not a song, and the page says so. The options you
   rarely need (the number of takes, the device, the preview) are under "More options".
-- **The page remembers your choices:** the next song starts with the instruments, difficulties, audio and Quick or Best
-  you chose for the last one, and a line at the top says so: "As last time: ...". Press "Back to the defaults" there to
+- **The page remembers your choices:** the next song starts with the instruments, difficulties, audio, engine and Quick or
+  Best you chose for the last one, and a line at the top says so: "As last time: ...". Press "Back to the defaults" there to
   start afresh. A song you charted before gets the title and artist you gave it back too.
 - **Several songs for an evening:** drop several song files at once, or a folder of them (or choose several); up to 20
-  songs can wait, and folders inside the folder are not looked in. Then pick Best or Quick once for all of them, and
+  songs can wait, and folders inside the folder are not looked in. Then choose the options once for all of them, and
   press "Chart them": songcharter charts them one after the other, by itself, while you are away. The list under the
   chart shows each song: "Install" and "Look" (its own Done screen) once it is done, "Remove" while it waits; more
   songs can be dropped on the page while one charts. If you are looking at a finished song when the next one is done,
@@ -118,7 +128,8 @@ page.
   "Carry on". Lyrics and pictures are for one song at a time.
 - **If a song did not finish:** press "Try again", on its row in the list or on its own screen. It keeps the title,
   the options and its place in the list, also after you closed songcharter and started it again. If the song had
-  lyrics, it asks for them again. Two songs in a row that do not finish pause the list: "Try again" or "Carry on"
+  lyrics, it asks for them again. If the new engine could not chart it (it found no beat in the song, say), the first
+  button there charts it with the one from 0.5. Two songs in a row that do not finish pause the list: "Try again" or "Carry on"
   starts it again. A song file that cannot be read (damaged, or copy-protected) is refused when you drop it: use
   another copy.
 - **Your charts:** every song you have charted stays listed under "Your charts" on the first screen (folded once the
@@ -137,7 +148,9 @@ page.
   what to fix.
 - **Chart it differently:** if you don't like how a song's guitar came out, press "Chart it differently" (under
   "Ready", or beside the chart in "Your charts"). songcharter charts the guitar again another way, with the same
-  options; the bass, drums and sections stay as they were, so it takes about the guitar's time. The new chart is
+  options; the bass, drums and sections stay as they were, so it takes about the guitar's time. With both engines on
+  your PC it asks which one this time: "New" charts the guitar and the bass anew. Changing to the other one can also
+  shift the drums and sections a little. The new chart is
   "version 2" (then 3, and so on), listed beside the first in "Your charts"; nothing is overwritten. The versions
   install into the same Clone Hero folder, so only one is in the game at a time: Install asks before replacing the
   version that is there ("Version 1 of ... is in Clone Hero now. Replace it with version 2?"). songcharter keeps a
@@ -214,4 +227,6 @@ page.
 songcharter's code is MIT, apart from its port of the ADTOF drums model, which is for non-commercial use only. So
 are some of the models it downloads (see
 [NOTICE.txt](https://github.com/neb882/song-charting/blob/v{{VERSION}}/packaging/NOTICE.txt)). Charts you make are
-yours; song.ogg is made from your recording, and sharing it is sharing the song.
+yours; song.ogg is made from your recording, and sharing it is sharing the song. If you share charts: one made with
+the new engine is for non-commercial use only, so it may not be sold (NOTICE.txt says why). The guitar and bass
+engines: [Built with Autochart](https://github.com/dvar0/autochart).

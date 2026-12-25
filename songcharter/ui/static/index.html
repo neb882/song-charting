@@ -65,6 +65,14 @@
     <p id="edited-line" hidden></p>
     <form id="options" novalidate>
       <div id="choice-box">
+        <fieldset id="engine">
+          <legend>Who charts the guitar and bass</legend>
+          <label class="check"><input type="radio" name="engine" value="fretformer3" id="engine-new"> New</label>
+          <label class="check"><input type="radio" name="engine" value="fretformer2"> The one from 0.5</label>
+          <p class="small">New finds more of the notes a person would chart, above all in fast guitar parts. Its guitar moves along the neck more like a person's chart, and its bass has fewer extra notes. It can leave a gap in a song, though.</p>
+          <p id="engine-lost" class="warn-text" hidden></p>
+          <p class="small"><a class="credit" href="https://github.com/dvar0/autochart" target="_blank" rel="noopener">Built with Autochart</a></p>
+        </fieldset>
         <fieldset id="choice" hidden>
           <legend>Chart</legend>
           <label class="check"><input type="radio" name="how" value="quick" checked> <span id="quick-label">Quick chart (1 guitar take)</span></label>
@@ -118,7 +126,7 @@
       <details id="more" class="fold">
         <summary>More options</summary>
         <fieldset>
-          <label>Guitar takes <input name="takes" type="number" min="1" step="1" placeholder="default: 1 (Best chart: 4)"></label>
+          <label id="takes-label">Guitar takes <input name="takes" type="number" min="1" step="1" placeholder="default: 1 (Best chart: 4)"></label>
           <label>Device
             <select name="device">
               <option value="auto" selected>Auto: the GPU when it works (default)</option>
@@ -322,6 +330,7 @@
 </dialog>
 <footer>
   <p><a href="/api/diagnostics" download id="diagnostics">Diagnostics</a> <span class="small">This file holds logs and settings, the names of the songs you charted lately or rated, your ratings and notes, and the chart's notes around each spot you marked; no audio, no lyrics and no pictures.</span></p>
+  <p class="small"><a class="credit" href="https://github.com/dvar0/autochart" target="_blank" rel="noopener">Built with Autochart</a></p>
 </footer>
 </body>
 </html>

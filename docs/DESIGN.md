@@ -1832,7 +1832,7 @@ ced7d2a. The fair test of 2026-12-24 chose it for guitar and bass. autochart.py,
 - **Beside it in `report.json`:** `pipeline.fretformer3` (the app's commit, the install's hash, the seed, the device, the
   threads, the beats' hash, each part's onsets), and `takes` is null. No path. `pipeline.engines` names it for both parts.
 - **`progress` events** (`--events`) as it works: the part, what it is doing, and the share of the stage's work, which never
-  goes back. The page does not read them yet.
+  goes back. The page shows them and times what is left by them (§4.5, Two engines).
 - **How it runs:** Python writes the job file the engine's app would write and runs the engine's own command, once a part,
   against one cache a song, so the second part and every other seed reuse the separation and the beats. The one line of
   JavaScript of ours (`fretformer3_threads.cjs`, loaded before the engine) sets 3 threads a model: the engine has no
@@ -3803,10 +3803,42 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     Clone Hero already, from an earlier chart. Replace the older chart?" and replaced it; Look showed the chart's
     Done screen with its preview, flags, Listen and stems; no horizontal scroll at 700 px. The one console line was
     Chromium's own for the 409 the replace question rests on; no script error.
+- **Two engines for guitar and bass** (the new engine's order 5) [code]: "New" (`fretformer3`) and "The one from 0.5"
+  (`fretformer2`), one choice for both parts, at the top of the options.
+  - **Which comes first** is `remembered.FIRST_ENGINE`, one line; it is the old one until the proof on the 24 songs. The
+    page as written ticks neither: the upload's answer says which. A request that names no engine (a page from before there
+    were two, an old queue's song) is the old one's whatever that line says. `remembered.TAKES_ENGINES` holds those that have
+    Quick and Best and the "Guitar takes" box.
+  - **Without its files** "New" is there and cannot be ticked, and a line says why and the one thing to do
+    (`App.new_engine`, which asks `fretformer3.ready`): the end of what the install wrote in runtime.json's `warnings`,
+    which doctor shows as a note, so the two never ask for different things (a full disk, or a file its publisher took down,
+    where there is nothing to do); else the install line. One chosen before falls back to the old one, and is kept.
+  - **With the drums alone** the choice is grey and stays in its place, as it stands above the ticks; no engine is sent.
+  - **Another chart, not the same one** (`App.placed`): a song sent again replaces the chart that the form made with its
+    engine before, and never a version that "Chart it differently" added (`jobs.form_seed`): version 1, also where that was
+    deleted in Windows, as before there were two engines. Where the other engine has version 1, it gets the song's next
+    number, in `v<N>/`, under the first chart's folder name, so both install into one Clone Hero folder; versions.json
+    keeps which number that was. Waiting songs count as the charts they will be. So the queue's rule (the same upload and
+    seed are "already in the list") holds as it is.
+  - **Chart it differently** goes by the chart's own engine; where the other one is possible too, or the chart's own is
+    not, a panel asks which first (`jobs.again_engines`). The old one again moves only the guitar, so a chart of its own
+    without one is offered New alone.
+  - **When the new engine cannot,** its error names the old one where that is the way on, and the song's row and Done
+    screen then have "Chart it with the one from 0.5" before Try again (`jobs.other_engine`).
+  - **Try again,** with that button or without an engine named, keeps the song's version unless a chart by the engine
+    that is not charting now is there, or waits to be: then it is another chart, as above, and that one stays. (A first
+    try that failed or was cancelled leaves no chart, so the other engine's song took its version.)
+  - **Which engine made a chart** is said only where a song has a chart by each (Your charts, the Done screen with its
+    preview, two songs of the list).
+  - **Its time** (`estimate.NEW_FIRST`, `NEW_LATER`): linear in the song's length, from one machine's runs, so wide, and
+    called a first estimate. From a fifth of its `progress` share on, the time left comes from its own pace on this PC,
+    asked for again at every tenth.
+  - **The credit,** "Built with Autochart" with its link, is a condition of the weights' licence: beside the choice, at
+    the page's foot and in README.md, and a test holds it there.
 - **The page remembers your choices** (audit order 10) [code]: every song's form began again from the defaults, so who
   charts only drums, say, ticked the same boxes for each song.
   - **What** (`ui/remembered.py`): `CHOICES`, one line each: the instruments, the levels, one audio file, the stems,
-    Quick or Best. One more habit is one more line there and a field of that name in the form (a test compares the
+    the engine, Quick or Best. One more habit is one more line there and a field of that name in the form (a test compares the
     two). Only habits: never the device (a CPU tried once after a failure would make every later song slow, with no
     sign why), nor what is one song's: its title, lyrics, pictures, the names of its solo sections.
   - **Where:** `<home>/state/choices.json`, on the server: the page's port can change from one start to the next, and a
@@ -3819,6 +3851,7 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
   - **What is no longer offered** falls back to the default, never an error: a value this version does not know, a
     damaged file, Best on a PC whose guitar charts on the CPU (which leaves the Best kept, for when the card is back).
     Best with instruments that leave the guitar out starts as Quick too: it is more guitar takes, and is refused there.
+    With "New" ticked Best stays ticked out of sight, neither sent nor named, and is there when the old one is ticked.
   - **A song file charted before** gets the title and artist of its last chart in the library back in the form, when
     they are not what songcharter makes of the file by itself (`server.corrected`): a title you corrected once.
     Renaming the file corrects it too: upload.json keeps every name the file was dropped under (`names`), and a title

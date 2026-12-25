@@ -2,10 +2,13 @@
 the server, with the line that says so and the way back to the defaults; and a song file's corrected title and artist
 from its last chart (server.corrected). The page itself in a real browser is in tests/test_ui_browser.py. Made-up
 songs only; the chart program is a stand-in."""
+import dataclasses
 import errno
 import json
 import os
+import re
 import sys
+import types
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -20,12 +23,25 @@ from test_ui_feedback import (DOCTOR, by_id, call, get, lib, named, post, upload
 
 GPU = {**DOCTOR, "device": {"chosen": "cuda", "reason": None}, "guitar_device": "cuda"}
 DEFAULTS = {"instruments": ["guitar", "bass", "drums"], "levels": ["expert"], "one_audio": False, "stems": False,
-            "how": "quick"}
+            "engine": R.OLD, "how": "quick"}
 # the options as the page sends them (app.js readOptions), every one of them, for a song charted Best on two parts
 SENT = {"title": "A Made-Up Title", "artist": "A Made-Up Band", "album": "Zib", "year": "1999", "genre": "Zob",
         "instruments": ["guitar", "drums"], "levels": ["expert", "hard"], "solos": ["Zib Solo"], "takes": 4,
         "device": "cpu", "preview": False, "stems": True, "one_audio": True, "lyrics": "zib zab\n",
         "album_art": "a" * 16, "background": "b" * 16}
+
+
+def first_engine(monkeypatch, engine: str) -> None:
+    """The form as remembered.FIRST_ENGINE = `engine` makes it."""
+    monkeypatch.setattr(R, "CHOICES", tuple(dataclasses.replace(c, default=engine) if c.key == "engine" else c
+                                            for c in R.CHOICES))
+
+
+@pytest.fixture(autouse=True)
+def the_old_engine_first(monkeypatch):
+    """The tests here are written for the old engine first, and hold when that one line changes; those that say so
+    take both."""
+    first_engine(monkeypatch, R.OLD)
 
 
 def kept(home: Path) -> dict:
@@ -41,7 +57,7 @@ def test_only_the_habits_are_kept(tmp_path):
     R.keep(tmp_path, SENT)
     assert kept(tmp_path) == {"instruments": ["guitar", "drums"], "levels": ["expert", "hard"], "one_audio": True,
                               "stems": True, "how": "best"}
-    assert R.form(tmp_path) == {"values": kept(tmp_path), "defaults": DEFAULTS, "words": (
+    assert R.form(tmp_path) == {"values": {**kept(tmp_path), "engine": R.OLD}, "defaults": DEFAULTS, "words": (
         "Guitar and Drums, Expert and Hard, one audio file, the separated instruments saved too, Best chart")}
     R.keep(tmp_path, {"instruments": ["drums"]})   # what is not sent is its default (jobs.parse_options)
     assert R.form(tmp_path)["words"] == "Drums only"
@@ -136,11 +152,16 @@ def test_the_form_has_a_field_for_each_choice():
     Form().feed(S.static_files()["index.html"].decode("utf-8"))
     for c in R.CHOICES:
         made = fields[c.key]
+        if c.key == "engine":
+            assert {t for _, _, t in made} == {"radio"}
         if c.values == (False, True):
             assert made == [(None, c.default, "checkbox")], c.key
             continue
         assert tuple(v for v, _, _ in made) == tuple(c.values), c.key
         on = [v for v, checked, _ in made if checked]
+        if c.key == "engine":   # none is ticked in the page as written: the server's answer says which comes first
+            assert on == [], c.key
+            continue
         assert on == (list(c.default) if isinstance(c.default, tuple) else [c.default]), c.key
         assert {t for _, _, t in made} == {"checkbox" if isinstance(c.default, tuple) else "radio"}, c.key
     assert "device" not in {c.key for c in R.CHOICES}
@@ -277,3 +298,104 @@ def test_a_renamed_file_gets_its_new_name(named):
     chart(upload, "My Own Title", "Right Band")
     assert drop("Right Band - Right Title.wav")[1:] == (("My Own Title", "Right Band"), ("given", "file name"))
     assert drop("Third Band - Third Title.wav")[1:] == (("My Own Title", "Third Band"), ("given", "file name"))
+
+
+# ------------------------------------------------------------------------------------------------ the engine
+
+def test_the_engines_have_one_set_of_names():
+    """The page's two engines are the command line's, "The one from 0.5" is called so by the new one's errors too, and
+    one line says which comes first (breaks: a key renamed on one side; an error naming a choice the page has not)."""
+    from songcharter import pipeline
+    from songcharter.engines import fretformer3
+    assert set(R.ENGINES) == set(pipeline.ENGINES) and R.FIRST_ENGINE in R.ENGINES
+    assert fretformer3.OLD_ENGINE == f'"{R.NAMES[R.OLD]}"'
+
+
+@pytest.mark.parametrize("first", ["OLD", "NEW"])
+def test_one_line_says_which_engine_comes_first(tmp_path, first):
+    """The module with that one line written either way: the form starts so, and nothing else needs to change (break:
+    the form's default written beside it)."""
+    source = Path(R.__file__).read_text(encoding="utf-8")
+    line = re.compile(r"^FIRST_ENGINE = \w+", re.M)
+    assert len(line.findall(source)) == 1
+    module = types.ModuleType("songcharter.ui.remembered_either")
+    module.__package__ = "songcharter.ui"
+    sys.modules[module.__name__] = module   # where dataclass looks for it
+    try:
+        exec(compile(line.sub(f"FIRST_ENGINE = {first}", source), R.__file__, "exec"), module.__dict__)
+        assert module.form(tmp_path)["values"]["engine"] == module.form(tmp_path)["defaults"]["engine"] == getattr(R, first)
+    finally:
+        del sys.modules[module.__name__]
+
+
+@pytest.mark.parametrize("first, other, words", [
+    (R.OLD, R.NEW, "The new one for guitar and bass"), (R.NEW, R.OLD, "The one from 0.5 for guitar and bass")])
+def test_the_form_starts_with_the_first_engine_until_the_other_is_chosen(tmp_path, monkeypatch, first, other, words):
+    """Both values of the one line that says which comes first: a form without a habit starts with it and says nothing;
+    the other one chosen is there next time, with the line that says so; a song sent without one (by a page from before
+    there were two) changes nothing (breaks: the default written somewhere else too; an old page's song undoing the
+    habit)."""
+    first_engine(monkeypatch, first)
+    assert R.form(tmp_path)["values"]["engine"] == R.form(tmp_path)["defaults"]["engine"] == first
+    assert R.form(tmp_path)["words"] == ""
+    R.keep(tmp_path, {"engine": other})
+    assert (R.form(tmp_path)["values"]["engine"], R.form(tmp_path)["words"]) == (other, words)
+    R.keep(tmp_path, {})
+    assert R.form(tmp_path)["values"]["engine"] == other
+    R.keep(tmp_path, {"engine": first})
+    assert R.form(tmp_path)["words"] == ""
+
+
+@pytest.mark.parametrize("first", R.ENGINES)
+def test_an_engine_that_is_gone_is_the_old_one(tmp_path, monkeypatch, first):
+    """The new one chosen, then its files are gone: the form starts with the old one and says nothing of the other, with
+    either one first; songs charted meanwhile leave the choice as it was, for when the files are back (breaks: an error;
+    a form with neither ticked; the choice lost)."""
+    first_engine(monkeypatch, first)
+    R.keep(tmp_path, {"engine": R.NEW})
+    gone = {"engine": (R.OLD,)}
+    form = R.form(tmp_path, gone)
+    assert (form["values"]["engine"], form["defaults"]["engine"], form["words"]) == (R.OLD, R.OLD, "")
+    R.keep(tmp_path, {"engine": R.OLD}, gone)
+    assert R.form(tmp_path)["values"]["engine"] == R.NEW
+    (tmp_path / "state" / "choices.json").write_text('{"engine": "fretformer9"}', encoding="utf-8")
+    assert R.form(tmp_path)["values"]["engine"] == first
+
+
+def test_quick_and_best_go_with_the_old_engine(tmp_path, monkeypatch):
+    """Best is more takes of the old engine: with the new one chosen the line names no Best, a song by it leaves
+    Quick or Best as it was, and the form still has Best, for when the old one is ticked in it; one line would give the
+    new one the same choice (breaks: "Best chart" said of an engine without takes; Best forgotten; Quick in the form, and
+    kept over Best with the next song; the line not read)."""
+    R.keep(tmp_path, {"engine": R.OLD, "takes": 4})
+    R.keep(tmp_path, {"engine": R.NEW})
+    form = R.form(tmp_path)
+    assert (form["values"]["how"], form["words"]) == ("best", "The new one for guitar and bass")
+    gone = R.form(tmp_path, {"engine": (R.OLD,)})   # its files gone: the old one, and Best as it was left
+    assert (gone["values"]["how"], gone["words"]) == ("best", "Best chart")
+    R.keep(tmp_path, {"engine": R.OLD, "takes": 4})
+    assert R.form(tmp_path)["words"] == "Best chart"
+    monkeypatch.setattr(R, "TAKES_ENGINES", R.ENGINES)
+    R.keep(tmp_path, {"engine": R.NEW, "takes": 4})
+    assert R.form(tmp_path)["words"] == "The new one for guitar and bass, Best chart"
+
+
+def test_the_drums_alone_keep_the_engine_and_do_not_name_it(tmp_path):
+    """The new one chosen, then the drums alone: the form still has it, for when the guitar is ticked again, and the
+    line does not name it (breaks: the choice gone from the form; "for guitar and bass" said of a drum chart)."""
+    R.keep(tmp_path, {"engine": R.NEW})
+    R.keep(tmp_path, {"instruments": ["drums"]})
+    form = R.form(tmp_path)
+    assert (form["values"]["engine"], form["words"]) == (R.NEW, "Drums only")
+
+
+def test_the_choices_from_before_two_engines_are_read_as_they_are(tmp_path):
+    """choices.json from before there were two engines: everything in it as it was, and the first engine (break: an error, or Best
+    lost)."""
+    path = tmp_path / "state" / "choices.json"
+    path.parent.mkdir()
+    was = {"instruments": ["guitar", "bass"], "levels": ["expert", "hard"], "one_audio": True, "stems": False,
+           "how": "best", "spot_part": "guitar"}
+    path.write_text(json.dumps(was, indent=1) + "\n", encoding="utf-8")
+    spot = was.pop("spot_part")
+    assert R.form(tmp_path)["values"] == {**was, "engine": R.OLD} and R.spot_part(tmp_path) == spot

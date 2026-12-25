@@ -32,8 +32,12 @@ songcharter chart "song.mp3" --out "Songs/Artist - Title"
   A folder with files or pictures of your own in it is refused. `--keep-earlier DIR` moves the earlier folder into
   DIR instead, unless nobody touched its files and the new chart comes out the same.
 - **Expert only by default:** `--levels all` writes every difficulty.
-- **Guitar takes:** one try at the guitar by default. `--takes 4` makes four and joins the best of them, which is
-  slower and only sometimes better.
+- **Who charts the guitar and bass:** the page offers two engines, "New" and "The one from 0.5" (`--engine
+  fretformer3` or `fretformer2`; without it, the one from 0.5). The new one finds more of the notes a person would
+  chart, above all in fast guitar parts. Its guitar moves along the neck more like a person's chart, and its bass has
+  fewer extra notes. It can leave a gap in a song, though, and it runs on the CPU, also on a PC with a graphics card.
+- **Guitar takes,** for the engine from 0.5: one try at the guitar by default. `--takes 4` makes four and joins the
+  best of them, which is slower and only sometimes better.
 - **A take that fails on the GPU** is run again on the CPU, once per chart, and the page says so;
   `--no-cpu-retry` turns that off.
 - **Solos** go on the sections the section model labels as solos. `--solos "Solo 1,Solo 2"` names them yourself,
@@ -81,8 +85,11 @@ songcharter chart "song.mp3" --out "Songs/Artist - Title"
 ## Licence
 
 songcharter's own code is MIT (`LICENSE`), except `songcharter/engines/adtof.py`, treated as CC BY-NC-SA 4.0.
-What it downloads has its own licences, some of them non-commercial (Fretformer 2, the ADTOF weights,
-htdemucs_6s): `packaging/NOTICE.txt`, also at the root of each release's tarball.
+What it downloads has its own licences, some of them non-commercial (Fretformer 2, Fretformer 3 and its beat model,
+the ADTOF weights, htdemucs_6s): `packaging/NOTICE.txt`, also at the root of each release's tarball. A chart made
+with the new engine (Fretformer 3) is for non-commercial use only.
+
+The guitar and bass engines: [Built with Autochart](https://github.com/dvar0/autochart).
 
 ## Development
 

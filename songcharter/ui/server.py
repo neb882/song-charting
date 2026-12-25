@@ -70,10 +70,11 @@ Nothing is downloaded or installed; charting never waits for it.
     "edited"}: the song.ini values the chart would take from the tags or the file's name (pipeline.read_tags and
     song_metadata), but the title and artist he gave this file's last chart (`corrected`), where each came from, the
     song's length as ffmpeg's header gives it (estimate.duration; null when it cannot say),
-    the options screen's Quick or Best (M8-04, `App.choices`): {"gpu", "best", "quick"}, `gpu` when the doctor summary
-    charts the guitar on the GPU, `quick` estimate.for_job's range with every option at its default (1 take),
-    `best` with 4 takes (null off the GPU); `last` what the form starts with: remembered.form's {"values", "defaults",
-    "words"}, last time's instruments, levels, audio, stems and Quick or Best; `edited`: whether somebody changed files
+    the options screen's engine, and Quick or Best (M8-04, `App.choices`): {"gpu", "best", "quick", "new", "no_new",
+    "takes_engines"}, `gpu` when the doctor summary charts the guitar on the GPU, `quick` estimate.for_job's range with
+    every option at its default (1 take), `best` with 4 takes (null off the GPU), the rest as "Two engines" below;
+    `last` what the form starts with: remembered.form's {"values", "defaults",
+    "words"}, last time's instruments, levels, audio, stems, engine and Quick or Best; `edited`: whether somebody changed files
     in the folder of the chart it would replace (jobs.edited_by_hand).
     A file whose first 10 s do not decode (audio.head_seconds: damaged, or copy-protected) is a 415 in plain words, and
     nothing of it is kept.
@@ -113,14 +114,20 @@ Nothing is downloaded or installed; charting never waits for it.
     (after this song; 409 when none waits), /api/queue/carry-on, /api/queue/clear (every song but the charting
     one), /api/queue/remove {"entry"} (409 for the charting one or none): each answers the queue. A cancel ends the
     charting song only, and the next starts.
-  * **Try again**: POST /api/queue/retry {"entry", "device"?, "lyrics"?, "upload"?}: a song of the list that did not
-    finish or was cancelled, charted again in the row it has, with the options and the pictures the list keeps (a
+  * **Try again**: POST /api/queue/retry {"entry", "device"?, "engine"?, "lyrics"?, "upload"?}: a song of the list that
+    did not finish or was cancelled, charted again in the row it has, with the options and the pictures the list keeps (a
     job's snapshot does not say which pictures: jobs.Queue.retry); `device` "cpu" puts it on the CPU; `lyrics` as the
     page's form gives them (the entry's `lyrics` says whether it had some: they are never kept). 202 {"job", "entry",
     "state"} as POST /api/jobs, 409 for a song that charts, waits or is charted already (a double click makes one).
     400 {"error", "drop": true, "name"} when the song file is no longer among the uploads: the page asks for it, and
     sends its id as `upload`, which must be the same file's. An entry's `gpu` is true when its error was the GPU's
-    and the CPU is still to try.
+    and the CPU is still to try; its `other` is the engine to chart it with instead (`engine`), where the new engine's
+    error names the old one as the way on (jobs.other_engine), else null.
+  * **Two engines for guitar and bass** (DESIGN.md 4.5): the options' `engine`, "fretformer3" ("New" on the page) or
+    "fretformer2" ("The one from 0.5"; also for a request that names none: a page from before there were two). The
+    upload's `choices` say whether the new one is whole here (`no_new`: why not, null when it is) and how long it takes
+    (`new`). A song charted by one and sent again with the other is another chart, a version of the song in a folder of
+    its own (App.placed), never "already in the list".
   * **By job id** (M8-10): every route below on "current" also takes a job's id (/api/jobs/<yyyyMMdd-HHmmss[-n]>/...,
     JOB_PATH), for a finished song's Done screen once the next has started: the current job, or the queue's record
     of a finished one (jobs.Kept, from queue.json after a restart too), or, once the list has dropped it (Clear the
@@ -154,8 +161,8 @@ Nothing is downloaded or installed; charting never waits for it.
     `spots` (how many). All of them for the notes.chart in the chart's folder now: a rating given to an earlier chart
     made into that folder (a plain chart again with other options) is not this one's (feedback.as_now; `earlier`: its
     rating and spot count, for the page's line).
-  * **Chart it differently** (M8-14): POST /api/jobs/<id>/again {"upload"?, "lyrics"?}: the chart's song again, with
-    the options its report.json records (jobs.rechart; its given pictures, which are in its folder, become image
+  * **Chart it differently** (M8-14): POST /api/jobs/<id>/again {"upload"?, "lyrics"?, "engine"?}: the chart's song
+    again, with the options its report.json records (jobs.rechart; its given pictures, which are in its folder, become image
     uploads again; no stems, which the seed does not change), the chart's own folder's name (`name`: every version
     goes into one Clone Hero folder; the review's F1) and the next seed for its song (`App.next_seed`: one more than
     any its versions, the queue's songs and <home>/state/versions.json have used; versions.json is written only once
@@ -167,7 +174,10 @@ Nothing is downloaded or installed; charting never waits for it.
     file; 400 {"error", "drop": true, "name"} when its song file is no longer among the uploads (kept 7 days): the
     page asks for it to be dropped again, then sends its upload id. `lyrics` as /api/jobs takes them (a chart made
     with lyrics had them pasted again: they are never kept). The results (GET .../results) carry `library`: {"id",
-    "version", "guitar", "lyrics", "rating", "spots"} of the chart, or null.
+    "version", "guitar", "lyrics", "engine", "again", "both", "rating", "spots"} of the chart, or null. `engine`: the
+    one that charts it, else the one that made the chart. A chart's `again` lists those it can be charted with now, its
+    own first (the new one changes the bass too, so a chart with either part can be), and `both` says that its song has
+    a chart by each (App.engines).
 
 **After the build** (M4-06). The routes on "the chart" use the job's `result` event (the current one's, or by id); those that export or
 install need one that passed its gate (else 400): a .failed folder is for a look, not for Clone Hero. A job whose
@@ -271,16 +281,17 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Callable, Iterable
 from urllib.parse import quote, unquote, urlsplit
 
-from .. import __version__, cache, clonehero, device, diagnostics, listen, updates, wsl
+from .. import __version__, cache, clonehero, device, diagnostics, launch, listen, updates, wsl
 from .. import art as ART
 from ..errors import InputError, ToolError
 from ..timed import DIFFICULTIES, INSTRUMENTS
 from . import estimate, feedback, remembered
 from . import home as default_home
-from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
-                   NotRunning, Queue, QueueFull, chart_folders, chart_id, chart_seed, edited_by_hand, entry_seed,
-                   find_chart, last_chart_is, library, parse_options, queued_uploads, read_chart,
-                   read_report, rechart, song_named, stop_orphan, upload_of, version_of)
+from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, VERSIONS, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
+                   NotRunning, Queue, QueueFull, again_engines, chart_folders, chart_id, chart_seed, charts_of,
+                   edited_by_hand, entry_seed, find_chart, form_key, form_seed, last_chart_is, library, parse_options,
+                   queued_uploads, read_chart, read_report, rechart, song_named, stop_orphan, upload_of, version_of,
+                   versions_kept)
 
 APP = "songcharter"
 PORTS = range(8765, 8785)          # 8765-8784
@@ -336,7 +347,11 @@ RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")   # one byte range (the audio player'
 JOB_PATH = re.compile(r"^/api/jobs/(current|\d{8}-\d{6}(?:-\d{1,4})?|[0-9a-f]{16}(?::|%3[Aa])[^/]+)(/.*)?$")
 # a job's id as a request's body names it: the current one, a job's, or a library chart's (M8-13)
 JOB_REF = re.compile(r"^(?:current|\d{8}-\d{6}(?:-\d{1,4})?)$")
-VERSIONS = ("state", "versions.json")   # <home>/state/versions.json: each song's last seed asked for (M8-14)
+# the options screen's line when the new engine is not whole on this PC (App.new_engine); the end is the install's own
+# words when it said why (runtime.engine3_lost, which doctor notes too), so that the two never ask for different things
+NO_NEW = '"New" cannot be chosen: it is not whole on this PC. '
+GET_NEW = ("Close songcharter, open Ubuntu from the Start menu and paste the install line again: it downloads what is "
+           "missing (up to 1 GB).")
 
 
 def console_line(text: str, fd: int = 1) -> None:
@@ -530,11 +545,13 @@ class App:
 
     # --- the options screen's choice (M8-04)
     def choices(self, seconds: Any) -> dict:
-        """Quick or Best for a song of `seconds`: {"gpu", "best", "quick"}. `gpu`: the doctor summary charts the guitar
-        on the GPU (its device CUDA, the guitar not found on the CPU), where the page offers the two; `quick` is
-        estimate.for_job's range with every option at its default (1 take, on every device since the owner's decision
-        of 2026-11-09), `best` with estimate.BEST_TAKES (4) takes (None off the GPU). A bug in the estimate is logged,
-        and both are None."""
+        """What a song of `seconds` can be charted with: {"gpu", "best", "quick", "new", "no_new", "takes_engines"}.
+        `gpu`: the doctor summary charts the guitar on the GPU (its device CUDA, the guitar not found on the CPU), where
+        the page offers Quick and Best; `quick` is estimate.for_job's range with every option at its default (1 take, on
+        every device since the owner's decision of 2026-11-09), `best` with estimate.BEST_TAKES (4) takes (None off the
+        GPU), both by the old engine; `new` the new one's. A bug in the estimate is logged, and the three are None.
+        `no_new`: why the new engine cannot be chosen (`new_engine`), or null; `takes_engines`: those with Quick and
+        Best (remembered.TAKES_ENGINES)."""
         doctor = self.doctor()
         auto = (doctor.get("device") or {}).get("chosen")
         guitar = doctor.get("guitar_device")
@@ -542,10 +559,29 @@ class App:
         try:
             quick = estimate.for_job(seconds, ChartOptions(), auto, guitar)
             best = estimate.for_job(seconds, ChartOptions(takes=estimate.BEST_TAKES), auto, guitar) if gpu else None
+            new = estimate.for_job(seconds, ChartOptions(engine=remembered.NEW), auto, guitar)
         except Exception:  # noqa: BLE001  the choice is offered without its minutes
             self.log(f"estimate: internal error:\n{traceback.format_exc()}", console=False)
-            best = quick = None
-        return {"gpu": gpu, "best": best, "quick": quick}
+            best = quick = new = None
+        return {"gpu": gpu, "best": best, "quick": quick, "new": new, "no_new": self.new_engine(),
+                "takes_engines": list(remembered.TAKES_ENGINES)}
+
+    def new_engine(self) -> str | None:
+        """None when the new engine can chart here (fretformer3.ready: its files, and what the install says of them),
+        else why not and the one thing to do, for the options screen: what the install said of it (runtime.json's
+        `warnings`, doctor's note), else to paste the install line again."""
+        from ..engines import fretformer3   # numpy loads with it
+        try:
+            fretformer3.ready()
+            return None
+        except fretformer3.EngineError:
+            pass
+        kept = launch.load_runtime(self.home)
+        kept = kept if isinstance(kept, dict) else {}
+        said = [w[w.index("Missing: "):] for w in kept.get("warnings") or [] if isinstance(w, str) and "Missing: " in w
+                and "guitar and bass engine" in w]
+        whole = isinstance(kept.get("engine3"), dict) and kept["engine3"].get("ready")
+        return NO_NEW + (said[0] if said and not whole and launch.finished(kept) else GET_NEW)
 
     def gpu(self) -> bool:
         """Whether the doctor summary charts the guitar on the GPU."""
@@ -554,8 +590,9 @@ class App:
 
     def offered(self) -> dict:
         """The remembered choices that not every PC has: the values this one offers, by the choice's key. Best is
-        offered where the guitar charts on the GPU (`choices`)."""
-        return {} if self.gpu() else {"how": ("quick",)}
+        offered where the guitar charts on the GPU (`choices`), the new engine where it is whole (`new_engine`)."""
+        return {**({} if self.gpu() else {"how": ("quick",)}),
+                **({} if self.new_engine() is None else {"engine": (remembered.OLD,)})}
 
     def last(self) -> dict:
         """What the options form starts with (remembered.form): last time's choices, those this PC offers."""
@@ -669,7 +706,54 @@ class App:
             folder = folders.get(c["id"])
             c.update(feedback.summary(feedback.read(self.home, c["id"], folder)))
             c["clone_hero"] = there(c["upload"], feedback.notes_id(folder)) if songs and folder else None
+        self.engines(charts)
         return {"charts": charts}
+
+    def engines(self, charts: list[dict]) -> None:
+        """Into each of `charts` (read_chart's): `again`, the engines it can be charted again with (again_engines), and
+        `both`, whether its song has a chart by each engine, so that a line saying which made it helps to choose."""
+        new = bool(charts) and self.new_engine() is None
+        made: dict[str, set] = {}
+        for c in charts:
+            made.setdefault(c["upload"], set()).add(c["engine"])
+        for c in charts:
+            c["again"] = again_engines(c, new)
+            c["both"] = {remembered.OLD, remembered.NEW} <= made[c["upload"]]
+
+    def made(self, upload: str) -> list[tuple[int, str | None]]:
+        """The song's (seed, engine) pairs: its charts in the library, and its songs that wait or chart, which count as the
+        charts they will be."""
+        return [(s, e) for s, e, _ in charts_of(self.home, upload)] + [
+            (entry_seed(e.get("options")), (e.get("options") or {}).get("engine") or remembered.OLD)
+            for e in self.queue.snapshot_entries()
+            if (e.get("upload") or {}).get("id") == upload and e.get("state") in ("waiting", "charting")]
+
+    def placed(self, upload: str, options: Any) -> tuple[Any, bool]:
+        """The options of a song sent from the form, with the version it goes to, and whether that number is a new one
+        (keep_seed's to record, once the queue has the song): the one the form made with its engine before, whose chart it
+        replaces, or version 1, or, where the other engine has that, the next number, in a folder of its own
+        (jobs.form_seed). The name of the song's folder is then its first chart's, unless another title or artist was
+        given, so that the two go into one folder in Clone Hero, as versions do."""
+        if not isinstance(options, dict) or options.get("seed") is not None:
+            return options, False
+        engine, parts = options.get("engine") or remembered.OLD, options.get("instruments")
+        if engine not in remembered.ENGINES or isinstance(parts, list) and not {"guitar", "bass"} & {
+                p.strip().lower() for p in parts if isinstance(p, str)}:
+            return options, False   # neither part: today's chart, whoever would have made them
+        charts = charts_of(self.home, upload)
+        seed = form_seed(versions_kept(self.home), upload, self.made(upload), engine)
+        fresh = seed is None
+        if fresh:
+            seed = self.next_seed(upload)
+        if not seed:
+            return options, False
+        options = {**options, "seed": seed}
+        first = min(charts, default=None, key=lambda c: (c[0], str(c[2])))
+        if first is not None and options.get("name") is None:
+            has = song_named(first[2])
+            if all(options.get(k) in (None, "", has[k]) for k in ("title", "artist")):
+                options["name"] = first[2].name.removesuffix(".failed")
+        return options, fresh
 
     def next_seed(self, upload: str) -> int:
         """The seed "Chart it differently" gives the song of this upload next (M8-14): one more than the largest its
@@ -679,30 +763,21 @@ class App:
         seeds = {c["seed"] for c in library(self.home, None) if c["upload"] == upload}
         seeds |= {entry_seed(e.get("options")) for e in self.queue.snapshot_entries() if
                   (e.get("upload") or {}).get("id") == upload}
-        path = self.home.joinpath(*VERSIONS)
-        try:
-            kept = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            kept = {}
-        kept = kept if isinstance(kept, dict) else {}
-        last = kept.get(upload)
+        last = versions_kept(self.home).get(upload)
         if isinstance(last, int) and not isinstance(last, bool):
             seeds.add(last)
         return max(seeds | {0}) + 1
 
-    def keep_seed(self, upload: str, seed: int) -> None:
-        """<home>/state/versions.json records the seed the queue has just taken for this upload's song (next_seed); a
-        file that cannot be written is logged, and the song charts all the same."""
+    def keep_seed(self, upload: str, seed: int, form: str | None = None) -> None:
+        """<home>/state/versions.json records the seed the queue has just taken for this upload's song (next_seed), and for
+        a song placed as the form's are (`placed`) that it is the one of its engine, `form`; a file that cannot be
+        written is logged, and the song charts all the same."""
         path = self.home.joinpath(*VERSIONS)
-        try:
-            kept = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            kept = {}
-        kept = kept if isinstance(kept, dict) else {}
+        kept = {**versions_kept(self.home), upload: seed, **({form_key(upload, form): seed} if form else {})}
         tmp = path.with_name(path.name + ".part")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(json.dumps({**kept, upload: seed}, indent=1) + "\n", encoding="utf-8")
+            tmp.write_text(json.dumps(kept, indent=1) + "\n", encoding="utf-8")
             os.replace(tmp, path)
         except OSError as e:
             tmp.unlink(missing_ok=True)
@@ -960,7 +1035,11 @@ class Handler(BaseHTTPRequestHandler):
             upload = read_upload(app.home, body.get("upload"))
             if upload is None:
                 raise Refused(400, f"no such upload: {body.get('upload')!r} (upload the song file again)")
-            entry, job = self._add(upload, body.get("options"))
+            with app.again_lock:
+                options, fresh = app.placed(upload["id"], body.get("options"))
+                entry, job = self._add(upload, options)
+                if fresh:
+                    app.keep_seed(upload["id"], options["seed"], options.get("engine") or remembered.OLD)
             app.remember(body.get("options"))
             return self._json(202, {"job": job.id if job is not None else None, "entry": entry["id"],
                                     "state": "charting" if job is not None else "waiting"})
@@ -1083,14 +1162,17 @@ class Handler(BaseHTTPRequestHandler):
         return folder
 
     def _library_info(self, job) -> dict | None:
-        """The results' `library`: the chart's id, version, whether it has a guitar part and pasted lyrics, its
-        rating and how many spots it has, or None (no result yet, or not in the library)."""
+        """The results' `library`: the chart's id, version, whether it has a guitar part and pasted lyrics, its engine
+        and what it can be charted again with (App.engines), its rating and how many spots it has, or None (no result
+        yet, or not in the library)."""
         try:
             folder = self._library_chart(job)
         except Refused:
             return None
         c = read_chart(folder, None)
-        return {**{k: c[k] for k in ("id", "version", "guitar", "lyrics")},
+        song = c["upload"]
+        self.app.engines([c, *({"upload": song, "engine": e} for _, e, _ in charts_of(self.app.home, song))])
+        return {**{k: c[k] for k in ("id", "version", "guitar", "lyrics", "engine", "again", "both")},
                 **feedback.summary(feedback.read(self.app.home, c["id"], folder))}
 
     def _feedback(self, job, body: dict | None = None) -> None:
@@ -1120,18 +1202,27 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, feedback.public(record, length, parts, remembered.spot_part(app.home)))
 
     def _again(self, job, body: dict) -> None:
-        """POST /api/jobs/<id>/again (the module docstring): the chart's song again with the next seed."""
+        """POST /api/jobs/<id>/again (the module docstring): the chart's song again with the next seed, by the engine
+        that made it or by the one asked for."""
         app = self.app
         folder = self._library_chart(job)
         info, report = read_chart(folder, None), read_report(folder) or {}
         name = info["name"]
         if not info["readable"]:
             raise Refused(400, f"{name}'s report cannot be read, so songcharter does not know how it was charted")
-        if not info["guitar"]:
+        engine = body.get("engine")
+        if engine is None:   # a page from before there were two says none: the chart's own
+            engine = info["engine"] or remembered.OLD
+        if engine not in remembered.ENGINES:
+            raise Refused(400, f"engine is {' or '.join(remembered.ENGINES)}, not {engine!r}")
+        if engine not in again_engines(info, new=True):
             raise Refused(400, f"{name} has no guitar part: charting it again changes only the guitar, so it would "
                                "come out the same")
+        lost = app.new_engine() if engine == remembered.NEW else None
+        if lost:
+            raise Refused(400, lost)
         try:
-            options = rechart(report)
+            options = {**rechart(report), "engine": engine}
         except InputError as e:
             raise Refused(400, str(e)) from None
         song = upload_of(folder)
@@ -1230,9 +1321,11 @@ class Handler(BaseHTTPRequestHandler):
         return chart
 
     def _retry(self, body: dict) -> None:
-        """POST /api/queue/retry (the module docstring): a song that did not finish, or was cancelled, again."""
+        """POST /api/queue/retry (the module docstring): a song that did not finish, or was cancelled, again, by
+        the engine it had or by the other (`engine`). It keeps its version, unless a chart by an engine that is not this
+        one is there by now, or waits to be: then it goes where a song from the form would (App.placed)."""
         app = self.app
-        ref, given, on, lyrics = (body.get(k) for k in ("entry", "upload", "device", "lyrics"))
+        ref, given, on, lyrics, engine = (body.get(k) for k in ("entry", "upload", "device", "lyrics", "engine"))
         entry = next((e for e in app.queue.snapshot_entries() if e["id"] == ref), None)
         if entry is None:
             raise Refused(409, "That song is not in the list any more: drop it again.")
@@ -1240,6 +1333,8 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(409, NOT_RETRIED[entry["state"]])
         if on not in (None, "cpu"):
             raise Refused(400, f"device is cpu or not given, not {on!r}")
+        if engine is not None and engine not in remembered.ENGINES:
+            raise Refused(400, f"engine is {' or '.join(remembered.ENGINES)}, or not given, not {engine!r}")
         if lyrics is not None and not isinstance(lyrics, str):
             raise Refused(400, "lyrics is text")
         name, song = entry["upload"].get("name") or "the song", entry["upload"].get("id")
@@ -1255,7 +1350,16 @@ class Handler(BaseHTTPRequestHandler):
             if options.get(key) is not None and read_upload(app.home, options[key], kind="image") is None:
                 raise Refused(400, f"songcharter no longer has the {what} you chose for {name}: drop the song again, "
                                    "and choose the picture again.")
-        entry, job = self._add(upload, options, lyrics if lyrics and lyrics.strip() else None, retry=ref)
+        with app.again_lock:
+            fresh, was = False, options.get("engine") or remembered.OLD
+            by = engine or was
+            if by != was:
+                options["engine"] = by
+            if any(s == entry_seed(options) and e not in (by, None) for s, e in app.made(song)):
+                options, fresh = app.placed(song, {k: v for k, v in options.items() if k not in ("seed", "name")})
+            entry, job = self._add(upload, options, lyrics if lyrics and lyrics.strip() else None, retry=ref)
+            if fresh:
+                app.keep_seed(song, options["seed"], by)
         return self._json(202, {"job": job.id if job is not None else None, "entry": entry["id"],
                                 "state": "charting" if job is not None else "waiting"})
 
