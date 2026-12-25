@@ -1527,7 +1527,8 @@ def test_a_guitar_take_that_fails_on_cuda_is_run_again_on_the_cpu(charted, tmp_p
 
     def run_record(planned, made, devices, retries, fallbacks, asked=4):   # chart_it's "Best chart" (--takes 4)
         # the gate advisor's 6: the threads asked for (none), and each take's engine stages and its cached stages
-        return {"threads": None, "device": {"asked": "auto", "chosen": "cuda"},
+        return {"asked": {"instruments": ["guitar"], "solos": "labels"},   # what the other engine is asked for too
+                "threads": None, "device": {"asked": "auto", "chosen": "cuda"},
                 "takes": {"asked": asked, "planned": planned, "made": made, "devices": devices, "cpu_retries": retries,
                           "stage_devices": [{"demucs": d, "transcriber": d} for d in devices],
                           "cached_stages": [[]] + [["demucs", "timing"]] * (len(devices) - 1)},
