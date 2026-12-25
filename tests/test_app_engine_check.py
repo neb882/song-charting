@@ -240,6 +240,13 @@ def test_a_trim_of_the_engines_part_fails_even_where_it_took_nothing(scan_chart,
     assert clean(got["seed 1 guitar"]) and not got["seed 2 guitar"]["unexplained"]
     assert got["seed 2 guitar"]["books"] == [
         "the guitar was trimmed by the guitar stem (0 onsets), and the app does not trim the engine's parts"]
+    results = everything()
+    results["creep"]["check1"].update(got)
+    said = C.summarise("public6", results)
+    assert said["check1"]["unexplained"] == said["check1"]["added"] == [] and said["check1"]["verdict"] == "FAILS"
+    text, ok = C.render("public6", results, [], {})
+    assert not ok and "**NOT everything held.**" in text
+    assert "- the counts disagree: creep seed 2 guitar: the guitar was trimmed by the guitar stem (0 onsets)" in text
 
 
 def test_a_wrong_chord_limit_in_the_app_does_not_explain_itself(monkeypatch):

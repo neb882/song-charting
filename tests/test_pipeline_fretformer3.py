@@ -151,8 +151,10 @@ def with_strays():
 
         def guitar(self, *args, **kwargs):
             runs = super().guitar(*args, **kwargs)
-            for run in runs:
-                write(run.path, strings("Single", guitar_times() + [(t, 0) for t in STRAYS["guitar"]]))
+            for run in runs:                           # takes 2 and 3 miss a note each, or they would be no other takes
+                lost = {"seed_101": 40, "seed_202": 80}.get(run.path.parent.name)
+                played = [x for j, x in enumerate(guitar_times()) if j != lost]
+                write(run.path, strings("Single", played + [(t, 0) for t in STRAYS["guitar"]]))
             return runs
 
     def strings(name, notes):
@@ -160,15 +162,16 @@ def with_strays():
     return Strays()
 
 
-@pytest.mark.parametrize("engine", ["fretformer2", "fretformer3"])
-def test_each_part_is_trimmed_by_its_stem_unless_the_new_engine_wrote_it(new, engine):
+@pytest.mark.parametrize("engine, takes", [("fretformer2", 1), ("fretformer2", 3), ("fretformer3", None)])
+def test_each_part_is_trimmed_by_its_stem_unless_the_new_engine_wrote_it(new, engine, takes):
     """Each engine's rule on its own part, in one chart. Today's engine, the bass rules and ADTOF lose the notes before their
     stem first plays and after it stops, whichever engine has the strings; the new engine's guitar and bass lose none, are
-    counted in report.json, and nobody is warned of them. Today's engine's config has no word for it."""
-    result = new.chart(engine=engine, engines=with_strays(), takes=1 if engine == "fretformer2" else None)
+    counted in report.json, and nobody is warned of them. Today's engine's config has no word for it, with one take or several."""
+    result = new.chart(engine=engine, engines=with_strays(), takes=takes)
     assert result.ok
     config, report = json_of(result.work / "assemble.json"), json_of(result.folder / "report.json")
     strings = {"guitar", "bass"} if engine == "fretformer3" else set()
+    assert [len(p.get("takes", [])) for p in config["parts"] if p["instrument"] == "guitar"] == [(takes or 1) - 1]
     assert {p["instrument"]: p["trim_silence"] for p in config["parts"] if "trim_silence" in p} == dict.fromkeys(strings, False)
     for part, x in report["parts"].items():
         if part in strings:
