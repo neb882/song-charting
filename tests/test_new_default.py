@@ -77,7 +77,7 @@ def test_the_files_not_there_the_page_says_who_charts(web, monkeypatch):
     b = web.open()
     b.wait("document.getElementById('guitar').innerText !== ''")
     assert b.text("#guitar") == ("The GPU separates the instruments and finds the drums. The one from 0.5 charts the "
-                                 "guitar on the GPU")
+                                 "guitar on the GPU.")
     filled(web, "Glass Harbour")
     line = b.text("#engine-lost")
     assert 'Until it is, "The one from 0.5" charts your songs.' in line and "paste the install line again" in line
@@ -127,7 +127,7 @@ def test_a_song_that_waited_in_0_5_1_is_charted_as_it_was_asked(two):
      'The GPU separates the instruments and finds the drums. "New" charts the guitar and bass on the CPU. The one from '
      "0.5 charts the guitar on the CPU: made up"),
     ({"device": {"chosen": "cuda"}, "guitar_device": "cuda", "new_engine": False},
-     "The GPU separates the instruments and finds the drums. The one from 0.5 charts the guitar on the GPU"),
+     "The GPU separates the instruments and finds the drums. The one from 0.5 charts the guitar on the GPU."),
     ({"device": {"chosen": "cpu", "reason": "no NVIDIA GPU found"}, "guitar_device": "cpu", "guitar_reason": "no GPU",
       "new_engine": True}, "")])   # "CPU mode: no NVIDIA GPU found" stands above it
 def test_the_header_says_what_the_graphics_card_does(web, status, line):

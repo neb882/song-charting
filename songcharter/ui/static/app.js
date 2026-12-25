@@ -190,7 +190,7 @@ function progressTitle(what) { setTitle(queuePrefix() + what); }
 function workLine(st) {
   if ((st.device || {}).chosen !== "cuda") return "";
   const card = "The GPU separates the instruments and finds the drums. ";
-  const old = st.guitar_device === "cpu" ? `on the CPU: ${st.guitar_reason || ""}` : "on the GPU";
+  const old = st.guitar_device === "cpu" ? `on the CPU: ${st.guitar_reason || ""}` : "on the GPU.";
   if (st.new_engine === false) return `${card}The one from 0.5 charts the guitar ${old}`;
   return `${card}"New" charts the guitar and bass on the CPU.` +
     (st.guitar_device === "cpu" ? ` The one from 0.5 charts the guitar ${old}` : "");

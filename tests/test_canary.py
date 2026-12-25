@@ -146,7 +146,7 @@ def test_the_new_engine_step(tmp_path, state, helps, green, says):
             runtime_dir / "env/bin/python": f'case $1 in /ci/*) echo "the clip is checked"; exit {0 if green else 1} ;; esac\n'
                                             f'exec "{sys.executable}" "$@"',
             home / ".local/bin/songcharter": f'[ "$2" = --help ] && echo "{helps}" || '
-                                             'echo "charts by ${*: -1}"; case ${*: -2} in "--engine fretformer"[23]) ;; *) exit 1 ;; esac'}.items():
+                                             '{ echo "charts by ${*: -1}"; [[ "${*: -2}" = "--engine fretformer"[23] ]]; }'}.items():
         path.parent.mkdir(parents=True)
         path.write_text(f"#!/usr/bin/env bash\n{text}\n", encoding="utf-8")
         path.chmod(0o755)
