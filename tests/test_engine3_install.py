@@ -259,7 +259,8 @@ class Checkout:
                 (self.engine / "models3" / rel).write_bytes(data)
         modules = self.engine / "node_modules"
         self.marker = modules / ".setup-lock.json"
-        self.provider = modules / "onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime_providers_cuda.so"
+        self.binding = modules / "onnxruntime-node/bin/napi-v6/linux/x64/onnxruntime_binding.node"
+        self.provider = self.binding.with_name("libonnxruntime_providers_cuda.so")
         self.old = tmp / "the older engine"
         self.git("init", "-q", str(self.old))
         (self.old / "engine.txt").write_text("the pinned one")
@@ -272,12 +273,13 @@ class Checkout:
                             (ROOT / "eval/tools/autochart/setup.sh").read_text(encoding="utf-8"))
         assert n == 1
         (self.engine / "setup.sh").write_text(script, encoding="utf-8")
-        self.stand_in(self.engine / "fetch_models.sh", 'echo "fetch_models" >> "$LOG"')
-        # npm ci: node_modules is emptied, then filled; NPM=fails stops it half way
+        self.stand_in(self.engine / "fetch_models.sh", 'echo "fetch_models" >> "$LOG"; [ "$MODELS" != fail ]')
+        # npm ci: node_modules is emptied, then filled; NPM=fails stops it half way, NPM=skips leaves the provider out
         self.stand_in(self.bin / "npm", f'''echo "npm $1" >> "$LOG"
-rm -rf node_modules; mkdir -p "{self.provider.parent.relative_to(self.engine)}"
+rm -rf node_modules; mkdir -p "{self.binding.parent.relative_to(self.engine)}"
 [ "$NPM" != fails ] || exit 1
-echo provider > "{self.provider.relative_to(self.engine)}"''')
+echo binding > "{self.binding.relative_to(self.engine)}"
+[ "$NPM" = skips ] || echo provider > "{self.provider.relative_to(self.engine)}"''')
         # git: a clone comes from the stand-in; CLONE=killed ends it and setup.sh outright, as a power cut would
         self.stand_in(self.bin / "git", f'''[ "$1" = clone ] || exec "{shutil.which("git")}" "$@"
 echo "git clone" >> "$LOG"
@@ -301,7 +303,7 @@ exec "{shutil.which("git")}" clone -q "{self.old}" "$3"''')
         return subprocess.run(["bash", str(self.engine / "setup.sh"), *which], capture_output=True, text=True, timeout=60,
                               env={**os.environ, "SONGCHARTER_AUTOCHART3_URL": self.pc.server.url + "/3.zip",
                                    "PYTHONDONTWRITEBYTECODE": "1", "PATH": f"{self.bin}:{os.environ['PATH']}",
-                                   "LOG": str(self.log), "NPM": "", "CLONE": "", **env})
+                                   "LOG": str(self.log), "NPM": "", "CLONE": "", "MODELS": "", **env})
 
     @property
     def ran(self) -> list[str]:
@@ -358,14 +360,45 @@ def test_a_checkouts_setup_sh_runs_again_after_a_clone_that_was_killed(pc, check
 
 def test_a_checkouts_setup_sh_runs_npm_until_it_finished(checkout):
     """A failed npm ci stops setup.sh and is not taken for finished; nor is a folder without the marker, with another
-    lock's, or without the CUDA provider."""
+    lock's, or without the library that both engines load."""
     failed = checkout.setup("fretformer3", NPM="fails")
     assert failed.returncode != 0 and "setup ok" not in failed.stdout and not checkout.marker.exists()
     assert checkout.setup("fretformer3").returncode == 0 and checkout.ran == ["npm ci"]
-    for spoil in (checkout.marker.unlink, lambda: checkout.marker.write_text("another lock"), checkout.provider.unlink):
+    for spoil in (checkout.marker.unlink, lambda: checkout.marker.write_text("another lock"), checkout.binding.unlink):
         spoil()
         assert checkout.setup("fretformer3").returncode == 0 and checkout.ran == ["npm ci"]
-        assert checkout.provider.exists() and checkout.setup("fretformer3").returncode == 0 and checkout.ran == []
+        assert checkout.binding.exists() and checkout.setup("fretformer3").returncode == 0 and checkout.ran == []
+
+
+def test_a_checkouts_setup_sh_leaves_a_working_folder_alone_without_the_cuda_provider(checkout):
+    """onnxruntime-node's installer ends well without its CUDA provider. That is said in one line, with how to fetch it, and
+    the next run empties nothing: without a network, npm ci would leave neither engine."""
+    note = "note: no CUDA provider"
+    first = checkout.setup(NPM="skips")
+    assert first.returncode == 0 and checkout.ran.count("npm ci") == 1 and first.stdout.count(note) == 1
+    again = checkout.setup(NPM="fails")
+    assert again.returncode == 0 and "npm ci" not in checkout.ran and checkout.binding.exists(), again.stderr
+    [line] = [x for x in again.stdout.splitlines() if x.startswith(note)]
+    assert line.endswith(f'(cd "{checkout.engine}" && npm rebuild onnxruntime-node)')
+    checkout.provider.write_text("provider")
+    assert note not in checkout.setup(NPM="fails").stdout
+
+
+def test_a_checkouts_setup_sh_puts_the_older_engine_back_at_its_commit(checkout):
+    """A src/ that holds the pinned commit but stands at another one would chart with the wrong program."""
+    assert checkout.setup("fretformer2").returncode == 0
+    src = str(checkout.engine / "src")
+    pinned = checkout.git("-C", src, "rev-parse", "HEAD")
+    checkout.git("-C", src, "checkout", "-q", "origin/HEAD")
+    assert not checkout.older()
+    done = checkout.setup("fretformer2")
+    assert done.returncode == 0 and "git clone" not in checkout.ran, done.stderr
+    assert checkout.older() and checkout.git("-C", src, "rev-parse", "HEAD") == pinned
+
+
+def test_a_checkouts_setup_sh_is_not_ok_without_the_older_engines_models(checkout):
+    failed = checkout.setup(MODELS="fail")
+    assert "fetch_models" in checkout.ran and failed.returncode != 0 and "setup ok" not in failed.stdout
 
 
 @pytest.mark.parametrize("short, in_wsl", [("the disk", False), ("the disk", True), ("drive C:", True)])
@@ -621,6 +654,40 @@ def test_the_owners_sheet_asks_for_the_room_the_installer_wants(tmp_path, lane, 
     if lane != "cpu":
         low, high = map(int, re.search(r"whole install \((\d+) to (\d+) GB with an NVIDIA card\)", sheet).groups())
         assert low <= float(re.search(r"^about ([\d.]+) GB: ", p.stdout, re.M)[1]) <= high
+
+
+def test_the_sheets_commands_print_no_names(tmp_path):
+    """What a session on the owner's PC sends back holds no title, file or account name, so the commands of rows 0, 1 and 4
+    print none. On what doctor, the installer and a chart write, with made-up names. This test goes
+    when the sheet does."""
+    rows = {row[2]: re.findall(r"`([^`]+)`", row.split(" | ")[2].replace("\\|", "|"))
+            for row in (ROOT / "docs/work-orders/new-engine-pc-check.md").read_text(encoding="utf-8").splitlines()
+            if re.match(r"\| \d ", row)}
+    share, bin_ = tmp_path / "somebody" / "share", tmp_path / "bin"
+    for folder in ("logs", "runtime/autochart/src3", "runtime/autochart/models3"):
+        (share / folder).mkdir(parents=True)
+    bin_.mkdir()
+    lines = device.summary({
+        "songcharter": "0.6.0", "build": "abcdef0123", "python": {"version": "3.12", "executable": "/home/me/python"},
+        "wsl": {"documents": {"windows": r"C:\Users\<name>\Documents"}, "windows_build": "10.0"},
+        "new_engine": {"ready": True}, "problems": ["somebody's disk is full"]})
+    (bin_ / "songcharter").write_text("#!/bin/sh\ncat <<'END'\n" + "\n".join([*lines, "doctor: 1 problem"]) + "\nEND\n")
+    (bin_ / "songcharter").chmod(0o755)
+    (share / "logs/install-1.log").write_text("lane cpu needs about 12 GB (unpacked)\nfree: 90 GB in /home/me\n"
+                                              "about 2.8 GB: the Python packages\nContinue? [Y/n] \n")
+    (share / "logs/job-1.log").write_text(
+        "[1/7] decode: First Song, 1.0 s.mp3\n[1/7] decode: 240.96 s of audio in decode.wav (cached), 2.4 s\n"
+        "[6/7] assemble: gate OK (0 errors), /home/me/library/Somebody - First Song, 39.4 s\n")
+
+    def said(row: str, command: str) -> list[str]:
+        [line] = [x for x in rows[row] if x.startswith(command)]
+        return subprocess.run(["bash", "-c", line], capture_output=True, text=True, check=True, cwd=tmp_path,
+                              env={**os.environ, "H": str(share), "PATH": f"{bin_}:{os.environ['PATH']}"}).stdout.splitlines()
+    assert said("0", "songcharter doctor |") == ["build: abcdef0123", "the new engine: ready", "doctor: 1 problem"]
+    assert said("4", "sed ") == ["[1/7] decode 2.4 s", "[6/7] assemble 39.4 s"]
+    assert [x.split("\t")[1] for x in said("1", "(cd $H/runtime/autochart ")] == ["src3", "models3"]
+    assert said("1", "grep ") == ["lane cpu needs about 12 GB (unpacked)", "about 2.8 GB: the Python packages"]
+    assert not any(x.startswith("du ") for x in rows["1"]) and "; (cd $H && du -sm runtime)" in rows["1"][0]
 
 
 # ------------------------------------------------------------------------------------------------ the pins, the licences

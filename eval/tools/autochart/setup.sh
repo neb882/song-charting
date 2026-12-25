@@ -3,22 +3,26 @@
 # checkout: both, or the one named. Idempotent: what is there and whole is not fetched again. Does not run autochart code.
 #   fretformer3, songcharter's default for guitar and bass: its program in src3/, its models in models3/ (1 GB)
 #   fretformer2, the one from 0.5, guitar only: src/ and models/ (0.5 GB)
-# GPU, fretformer2 only: run.sh with AC_DEVICE=cuda. onnxruntime-node needs its CUDA provider on Linux; if the engine log says
-# "falling back to CPU", reinstall onnxruntime-node with its CUDA option (see the onnxruntime-node README) or try
-# AC_DEVICE=webgpu.
+# GPU, fretformer2 only: run.sh with AC_DEVICE=cuda. onnxruntime-node needs its CUDA provider on Linux, a download of its own
+# that can fail alone: this script then says so, with the command that fetches it, and reinstalls nothing. If the engine log
+# says "falling back to CPU" with the provider there, try AC_DEVICE=webgpu.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMMIT=b5a41e8e44db84d4c7288c946cf35aa2264dcbf5
 WANT="${1:-both}"
 case "$WANT" in both|fretformer2|fretformer3) ;; *) echo "usage: setup.sh [fretformer2|fretformer3]" >&2; exit 2 ;; esac
 
-# npm ci empties node_modules first, so our copy of the lock in it says that it finished for this lock. onnxruntime-node's
-# own installer ends well when the line drops, so its CUDA provider is looked for too
+# npm ci empties node_modules first, so it runs only where it must: our copy of the lock in there says that it finished for
+# this lock, and the library that both engines load is looked for. The CUDA provider alone is no reason to empty a folder
+# that works: onnxruntime-node's own installer ends well without it (the line dropped, or it was told to skip it)
 LOCK="$HERE/node_modules/.setup-lock.json"
-PROVIDER="$HERE/node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime_providers_cuda.so"
-if ! cmp -s "$HERE/package-lock.json" "$LOCK" || [ ! -s "$PROVIDER" ]; then
+ORT="$HERE/node_modules/onnxruntime-node/bin/napi-v6/linux/x64"
+if ! cmp -s "$HERE/package-lock.json" "$LOCK" || [ ! -s "$ORT/onnxruntime_binding.node" ]; then
   (cd "$HERE" && npm ci --no-audit --no-fund)
   cp "$HERE/package-lock.json" "$LOCK"
+fi
+if [ ! -s "$ORT/libonnxruntime_providers_cuda.so" ]; then
+  echo "note: no CUDA provider, so Fretformer 2 cannot run on CUDA (Fretformer 3 needs none). To fetch it: (cd \"$HERE\" && npm rebuild onnxruntime-node)"
 fi
 
 # the default engine first, so that nothing wrong with the older one keeps it away
