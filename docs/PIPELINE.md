@@ -177,6 +177,8 @@ A plan fixes each question's bar before any number is seen, and each order resta
      every variable it names set. Read `report.md`: the pooled F1 per part, and the engines that ran.
      - Each engine for guitar and bass has golden charts of its own, a run and a diff for each. A release up to 0.5.1 has
        only the one from 0.5 (`--engine fretformer2`): against it the new engine's charts are compared with main's.
+     - When the release's version number is new, both of the old engine's runs need `--rerun bass` as well: the bass
+       engine's key holds songcharter's version (`versions()` in `songcharter/engines/bass.py`), so without it the run stops.
      - `golden diff` exits 1 on WORSE too: a pooled F1@50 or beat F1 down more than 0.002, on a part `--expect` names as well.
        A meant fall is let through with `--accept-drop part:difficulty=size`, by the orchestrator, and the merge's report says
        which and why. A base made before a scorer change is scored again first (`python -m eval.golden rescore OLD`).
