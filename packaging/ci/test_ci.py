@@ -426,7 +426,7 @@ ANSWER = {"seconds": 30.0, "bpm": 120.0, "times": {
     "drums": EIGHTHS, "bass": EIGHTHS, "guitar": EIGHTHS[16:], "kick": EIGHTHS[::4], "snare": EIGHTHS[2::4]}}
 
 
-def charted_clip(path: Path, late=0.0, bpm=120, then=None, drop=None, double=None, guitar=23,
+def charted_clip(path: Path, late=0.0, bpm=120, then=None, drop=None, double=None, more=None, guitar=23,
                  kick=0, snare=1, engine=None) -> tuple[Path, Path]:
     """A song folder whose chart is ANSWER's music behind a lead-in of 4 s, or is not quite; and ANSWER in a file.
     The notes keep their seconds at any tempo: bpm, and from 16 s on `then`. `engine`: the guitar's, as report.json
@@ -443,6 +443,8 @@ def charted_clip(path: Path, late=0.0, bpm=120, then=None, drop=None, double=Non
     events: dict[str, list] = {"ExpertDrums": [], "ExpertDoubleBass": [], "ExpertSingle": []}
     times = {**ANSWER["times"], **({} if drop is None else {drop: ANSWER["times"][drop][::2]}),
              **({} if double is None else {double: [t + d for t in ANSWER["times"][double] for d in (0, 0.125)]})}
+    if more:                                    # (part, how many): that many 16ths between its first notes
+        times[more[0]] = times[more[0]] + [t + 0.125 for t in times[more[0]][:more[1]]]
     for name, section, notes in (("drums", "ExpertDrums", (2, 66)), ("kick", "ExpertDrums", (kick,)),
                                  ("snare", "ExpertDrums", (snare,)), ("bass", "ExpertDoubleBass", (3,)),
                                  ("guitar", "ExpertSingle", (0, 1))):
@@ -529,6 +531,32 @@ def test_a_chart_of_the_new_engine_that_is_not_the_clip_fails(tmp_path, name):
     got = out.splitlines()[1:]
     assert code == 1 and len(got) == len(failures), out
     assert all(line.startswith(f"  {want}") for line, want in zip(got, failures)), out
+
+
+EXTRAS = {   # with --extras: (the chart, the engine, its failures)
+    "MoreNotesThanTheClip": (dict(more=("bass", 20)), "fretformer3", []),
+    "TwiceTheBass": (dict(double="bass"), "fretformer3", ["bass: 120 of the clip's 120 notes in place, 240 charted"]),
+    "HalfTheGuitar": (dict(drop="guitar"), "fretformer3", ["guitar: 52 of the clip's 104 notes in place, 52 charted"]),
+    "HalfTheKicks": (dict(drop="kick"), "fretformer3", ["kick: F1 0.667 against the clip, under 0.95"]),
+    "LateGuitarToo": (dict(late=0.0313), "fretformer3",
+                      [f"{x}: 31.2 ms late" for x in ("drums", "kick", "snare", "bass", "guitar")]),
+    "TheOtherEngine": (dict(more=("bass", 20)), None, ["bass: F1 0.923 against the clip, under 0.95"]),
+}
+
+
+@pytest.mark.parametrize("name", list(EXTRAS))
+def test_extras_let_only_the_new_engine_write_a_few_notes_more(tmp_path, name):
+    """check_gate's --extras: the bass of the 34-s clip as one of GitHub's two processors charts it passes; notes that are
+    missing, late or twice as many do not, nor another engine's (break: any of the four let through)."""
+    how, engine, failures = EXTRAS[name]
+    folder, answer = charted_clip(tmp_path, guitar=104 if engine else 23, engine=engine, **how)
+    code, out = check_gate(folder, answer, "--extras")
+    got = out.splitlines()[1:]
+    assert code == (1 if failures else 0) and len(got) == len(failures), out
+    assert all(line.startswith(f"  {want}") for line, want in zip(got, failures)), out
+    if name == "MoreNotesThanTheClip":
+        assert "bass: F1 0.923 against the clip, under 0.95" in check_gate(folder, answer)[1]   # not without the flag
+    assert run([sys.executable, HERE / "check_gate.py", folder, answer, "--more"])[0] == 2
 
 
 def test_a_clip_of_another_length_has_no_guitar_number(tmp_path):

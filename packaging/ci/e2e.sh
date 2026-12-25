@@ -20,7 +20,7 @@
 #                    its cache is cold and the guitar's take sends its `take` event: the clip phase's is cached
 #     offline        (the hook has cut the network) the clip into a new folder, a clip never charted (34 s) into
 #                    another, so every stage runs offline too, and the first clip by the engine from 0.5 into a third:
-#                    each exits 0 and passes check_gate.py, by the engine it was to be
+#                    each exits 0 and passes check_gate.py (the 34-s clip with --extras), by the engine it was to be
 #     uninstall-keep (the network still cut) `songcharter uninstall` answering No: the launcher and the app go, and
 #                    runtime/env, the pipeline's models (~/.cache/songcharter/models) and uv's cache (songcharter's
 #                    own, runtime/uv-cache) stay, each file of the last two still there; then the install again,
@@ -110,11 +110,11 @@ clip() {   # PATH SECONDS: make_clip.py's clip, made by the installed Python
   "$py" /ci/make_clip.py "$1" "$2"
 }
 
-chart() {   # CLIP SONG-FOLDER LOG [ENGINE]: `songcharter chart` on the CPU, then check_gate.py with the clip's own answer.
-  # With no ENGINE none is named, and it must be the new one's chart
+chart() {   # CLIP SONG-FOLDER LOG [ENGINE [--extras]]: `songcharter chart` on the CPU, then check_gate.py with the clip's
+  # own answer (and --extras). With no ENGINE, or an empty one, none is named, and it must be the new one's chart
   local gate="$3.gate"
   logged "$3" songcharter chart "$1" --out "$2" --device cpu ${4:+--engine "$4"}
-  "$py" /ci/check_gate.py "$2" "$1.json" >"$gate" || { cat "$gate"; return 1; }
+  "$py" /ci/check_gate.py "$2" "$1.json" ${5:+"$5"} >"$gate" || { cat "$gate"; return 1; }
   cat "$gate"
   case ${4:-fretformer3} in
     fretformer3) grep -q "; guitar by fretformer3;" "$gate" || die "not a chart of the new engine" ;;
@@ -307,7 +307,7 @@ phase_offline() {
   check "a clip never charted (34 s)" clip "$clips/new clip.wav" 34
   start=$SECONDS
   check "the new clip, offline, into $songs/New clip offline" chart "$clips/new clip.wav" "$songs/New clip offline" \
-    "$logs/offline-new.log"
+    "$logs/offline-new.log" "" --extras
   figure offline_new_chart_s $((SECONDS - start))
   check "its stage times (none cached)" stages "$logs/offline-new.log" "$e2e/offline-new"
   start=$SECONDS
