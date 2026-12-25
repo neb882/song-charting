@@ -178,9 +178,9 @@ https://github.com/neb882/song-charting/actions/runs/51696150550
   engine's parts. They are no longer trimmed by their stem. At most the whole song's level may take a note away: before anything plays, or
   after everything has stopped. That rule has no number chosen on these songs. The old engine keeps its trim: there 0.159 of the trimmed
   notes had a human partner (docs/reports/M8-video-review3.md).
-- **That is right on balance, not on every song** (an advisor's reading, worked out from the rows): of the trimmed guitar notes about .74 (f03),
-  .85 (f09), .86 (f11) and 1.00 (f13) had a human partner, but only about .15 on f01, and 15 of 59 on the public kimochi_warui, seed 1. A song
-  like those two gets its unsupported notes back, and f01's row falls to about .756. The loss of taking out every note over silence (-0.030) also
+- **That is right on balance, not on every song**: of the trimmed guitar notes .74 (f03), .76 (f09), .86 (f11) and 1.00 (f13) had a human
+  partner, but only .03 on f01 (4 of 137), and 15 of 59 on the public kimochi_warui, seed 1. (Counted in the second reading; this note first
+  had estimates from the F1s, .85 for f09 and .15 for f01.) A song like those two gets its unsupported notes back, and f01's row falls to about .756. The loss of taking out every note over silence (-0.030) also
   comes mostly from two songs, f03 and f09. A rule to try on other songs: silence in the guitar, other and piano stems together.
 - The same bars are then read a second time on these songs, and the report will say so. That reading can show that our rules
   take nothing away any more; it cannot be a fresh test of a trim.
@@ -239,9 +239,8 @@ worked out again with other code: the same. Only the six parts that had been tri
 | f13 | .8119 | .8525 | .8525 | .7757 | 100 | 100 | 100 |
 
 - Four songs gain .021 to .047. **f01 loses .022, as expected, and is now below v0.5.0 on guitar**, with f04, f07, f14 and f21, which already were.
-- 402 of the 621 notes that came back have a partner (.65). On f01 it is 4 of 137: 114 of them stand before the human's guitar part starts or after it ends. The shares under
-  "At the landing" for f01 (.15) and f09 (.85) were estimated from the F1s; counted, they are .03 and .76. The other three are as given there. That makes f01's harm
-  larger than was said, not the balance different.
+- 402 of the 621 notes that came back have a partner (.65). On f01 it is 4 of 137: 114 of them stand before the human's guitar part starts or after it ends. That is a larger
+  harm on f01 than was estimated before this reading, not another balance.
 - What is left of the differences (f06 +.0023, f15 +.0055, f09 -.0006, f19 bass +.0011) was there before the change, apart from f09's, which the trim had
   covered. The onsets are the engine's in all four, so it is where they stand, at most 3.0 ms apart. No single note was traced.
 
@@ -252,3 +251,4 @@ worked out again with other code: the same. Only the six parts that had been tri
 - It does not show that no trim is right on new songs. The case for that is reading 1's five songs, four to one, and on the public kimochi_warui the
   notes that came back made the chart a little worse. Nothing in the app tells a song like f01 from the others.
 - The engine did not run here; these are its kept files, two seeds. Nobody has played a chart, and no picture was looked at in this reading.
+- The rows are in `f3-proof-rows-2.csv`, beside reading 1's.
