@@ -229,6 +229,17 @@ def test_a_damaged_file_in_uvs_cache_too_is_downloaded_again(project, server):
     assert "the environment: installing all of it again (still not whole: bigpkg)" in p.stdout.splitlines()
 
 
+def test_a_half_linked_package_that_left_uvs_cache_is_downloaded_again(project, server):
+    """The cache is emptied when a release changes a lock, so it need not hold what an install left half linked (breaks:
+    only the offline reinstall, which then fails at every paste)."""
+    assert project.sync().returncode == 0 and project.whole()
+    for i in range(FILES // 2):
+        (project.site / "bigpkg" / f"d{i % 9}" / f"f{i}.py").unlink()
+    shutil.rmtree(project.tmp / "uv-cache")
+    p = project.sync()
+    assert p.returncode == 0 and project.whole(), p.stdout + p.stderr
+
+
 @pytest.mark.parametrize("left", ["no pyvenv.cfg", "an empty pyvenv.cfg", "a pyvenv.cfg of zeros", "no python"])
 def test_a_folder_that_is_no_environment_is_made_again(tmp_path, left):
     """uv takes a folder with a Python link and no pyvenv.cfg for the Python it links to, and replaces *its* packages

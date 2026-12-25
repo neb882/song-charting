@@ -109,7 +109,8 @@ def test_a_saved_folder_that_is_not_there_is_asked_about(windows, monkeypatch):
 def test_the_folder_around_songs_means_the_songs_in_it(windows, inner):
     """He gives ...\\Clone Hero: its Songs folder, in any case, is the one saved and installed into. One named Songs
     is taken as it is, a Songs folder inside it or not, and so is a folder with none. A parent folder saved by an
-    earlier version is read as its Songs folder too (breaks: no inner_songs in set_songs_folder; in songs_folder)."""
+    earlier version is read as its Songs folder too (breaks: no inner_songs in set_songs_folder; in songs_folder; any
+    folder inside taken for the Songs folder, so that every install goes into his first song's)."""
     parent = windows.c / "Games" / "Clone Hero"
     (parent / inner).mkdir(parents=True)
     assert C.set_songs_folder(windows.home, "C:\\Games\\Clone Hero") == parent / inner
@@ -121,6 +122,9 @@ def test_the_folder_around_songs_means_the_songs_in_it(windows, inner):
     other = windows.c / "Games" / "Rhythm"
     other.mkdir()
     assert C.set_songs_folder(windows.home, str(other)) == other
+    for song in ("Another Band - Old One", "Some Band - Older One"):   # a Songs folder by another name, with his songs
+        (other / song).mkdir()
+    assert C.set_songs_folder(windows.home, str(other)) == other and C.songs_folder(windows.home) == (other, "saved")
 
 
 def test_outside_wsl_only_the_saved_folder(tmp_path, monkeypatch):
