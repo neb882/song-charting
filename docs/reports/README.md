@@ -115,3 +115,4 @@ ones then, but the CI runs they link still name the old ones.
 | `pipeline-review.md` | an advisor's review of how work is run (2026-11-04), finding by finding, with what was done |
 | `takes-experiment.md`, `takes-experiment-verifier.md` | spliced guitar takes against one take, and the verifier's corrections (which win where they differ) |
 | `strumming-research.json` | the pick-noise detector for sparse guitar stretches, and why no fill was built |
+| `v0.6.0-gate.md` | the release gate for v0.6.0, the first version that charts guitar and bass with the new engine: the golden charts by both engines, the full review and its fixes, two songs charted through the page, the advisor; what was not run, and what is left for the owner |
