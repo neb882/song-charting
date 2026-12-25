@@ -9,12 +9,12 @@ newest entry at the top of the release's guide as "What's new", and refuses to b
 
 ## 0.6.0
 
-- A new engine charts guitar and bass. On our 24 test songs it came closer to charts made by people, above all on bass. It works on the processor, also with a graphics card. You can still choose the one from 0.5, and every chart says who made it.
+- A new engine charts guitar and bass. On our 24 test songs it came closer to charts made by people, above all on bass.
+- It works on the processor, also with a graphics card. You can still choose the one from 0.5, and every chart says who made it.
 - Good charts are no longer refused over style. Shuffled songs keep their swing: notes land where the band plays them, not on straight lines.
 - Chart a song again and your earlier chart is kept, hand changes too. Install says what is in Clone Hero already before it replaces it.
-- Finding the sections takes less than half the memory, so long songs fit on a 16 GB PC. A bad spot you mark now says which instrument.
 - One bad file no longer stops the list, "Try again" is one click, and the page stays on your song, takes drops anywhere and remembers your choices.
-- An install that lost its connection or was closed halfway goes on, and is put right, when you paste the line again.
+- Finding the sections takes less than half the memory, so long songs fit on a 16 GB PC. An install that broke off goes on when you paste the line again.
 
 ## 0.5.1
 
