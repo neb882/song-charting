@@ -34,7 +34,8 @@ So this set could not settle a gain near 0.01 either way.
 
 ## What could make it wrong
 1. **Part of the gain is seed 1's luck.** The vote starts from seed 1 and keeps its frets, and on these songs seed 1 happens to be better than the four's mean: hand +0.0120
-   [+0.0042, +0.0203], F1@50 +0.0030 [-0.0017, +0.0079]. Most of the hand gain is that. The fairer figures for a user are those against seed 1 alone: F1@50 +0.006, hand +0.005.
+   [+0.0042, +0.0203], F1@50 +0.0030 [-0.0017, +0.0079]. Most of the hand gain is that. Against seed 1 alone it is F1@50 +0.006, hand +0.005. On a new song seed 1
+   is not better than another take, so a user can expect a gain between the two: F1@50 +0.006 to +0.009.
    On bass seed 1 was the worst of the four, so there the same thing works the other way.
 2. **One song carries a quarter of it.** Without f24 the mean is +0.0070 [+0.0031, +0.0109]. The median song gains +0.0086.
 3. **The choice of rule was a judgement on thin evidence.** On the six public songs vote was +0.0076, splice +0.0023, medoid 0.0000 on guitar F1@50, and vote's lead was mostly
@@ -136,5 +137,5 @@ warnings: {}
 
 ## At the landing (the orchestrator, 2026-12-25)
 
-The bar stands: not built. A person who charts once gets seed 1's chart, and against that the vote gains 0.006 for two to four more
+The bar stands: not built. A person who charts once gets one take, and against that the vote gains 0.006 to 0.009 for two to four more
 minutes a song; nobody has shown that this can be felt. It is kept as `inconclusive` in PROGRESS with what would reopen it.

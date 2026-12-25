@@ -43,7 +43,13 @@ def alive(pid: int) -> bool:
         return True
     try:
         stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii", errors="replace")
-    except OSError:
+    except OSError:   # no /proc here; or a zombie that was reaped since the signal, which does not exist any more
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
         return True
     return stat.rpartition(")")[2].split()[:1] != ["Z"]   # the state follows the command's closing parenthesis
 
