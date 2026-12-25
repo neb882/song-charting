@@ -9,7 +9,10 @@ one (further down, not for you to read). At the end: how the files you were give
 ## What you do
 
 You were given a folder named `songcharter-0.6.0-try` with four files in it, and with it a **build**: ten letters and
-digits. Put the folder in your **Downloads**. You need about 2 GB free on C:.
+digits. Put the folder in your **Downloads**.
+
+Step 3 needs about 10 GB free on C:, and the copies you make in steps 1 and 2 take some room before it. To see what is
+free: File Explorer, This PC.
 
 Choose two or three songs that you charted with songcharter 0.5.1 and still have in Clone Hero, and have their song
 files ready: **the same files** as then. Songs you know well are best, one of them fast.
@@ -29,15 +32,18 @@ To paste a line: copy it, right-click in the Ubuntu window, press Enter.
    then paste it on the Desktop. You should see: a second Songs folder there. (Not enough room? Copy only the folders of
    the songs you chose.)
 
-3. **Put 0.6.0 on.** In the Ubuntu window, paste:
+3. **Put 0.6.0 on.** Look at C: again first: it should still have about 10 GB free. Then, in the Ubuntu window, paste:
 
    ```
    cd "$(dirname "$(ls /mnt/c/Users/*/Downloads/songcharter-0.6.0-try/install.sh 2>/dev/null | head -n 1)")" && sha256sum -c SHA256SUMS && bash install.sh --from "$PWD"
    ```
 
-   It asks "Continue? [Y/n]": press Enter. It downloads about 1 GB. You should see, near the end:
-   `songcharter 0.6.0 is installed`. If you see `No such file` instead, the folder is not in Downloads, or has another
-   folder inside it. If it stops for another reason, paste the same line again: it goes on from there.
+   It asks "Continue? [Y/n]": press Enter. Just above that it names the size of a whole install (5 to 6 GB with an
+   NVIDIA card), but most of it is on your PC already: it should download about 1 GB. You should see, near the end:
+   `songcharter 0.6.0 is installed`. If not:
+   - `No such file`: the folder is not in Downloads, or has another folder inside it.
+   - `not enough free disk`: nothing was changed. Free some space on C:, then paste the line again.
+   - Anything else: paste the same line again. It goes on from there.
 
 4. **Open songcharter** from the Start menu, and look at the very bottom of its page. You should see:
    `songcharter 0.6.0, build` and the ten letters and digits you were given. Other ones? Stop here and say so.

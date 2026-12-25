@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from test_install import Install, last, sparse, tree
+from test_install import VERSION, Install, last, sparse, tree
 from test_runtime import Server, listing, sha, zip_of
 
 from songcharter import device, wsl
@@ -468,6 +468,35 @@ def test_an_update_with_too_little_disk_stops_before_it_changes_anything(tmp_pat
     assert p.returncode == 2 and "not enough free disk: lane cpu needs about 9 GB, of which 3.0 GB is here" in last(p)
     assert "== [6/10]" not in p.stdout and tree(i.home) == before
     assert free(6.1).returncode == 0 and [x.name for x in (i.share / "app").iterdir()] == ["0.0.2"]
+
+
+@pytest.mark.parametrize("lane, installed", [("cu132", 7.4), ("cpu", 2.8)])   # as measured: docs/reports/release-gate.md, CI
+def test_the_owners_sheet_asks_for_the_room_the_installer_wants(tmp_path, lane, installed):
+    """0.6.0 over 0.5.1 with the room that the owner's sheet names is not refused, and leaves what the page wants free
+    before it charts; with too little, the installer says what the sheet quotes, and nothing is changed (break: the
+    sheet's 2 GB, the download alone). The size it announces is the sheet's too. This test goes when the sheet does."""
+    sheet = " ".join((ROOT / "docs/work-orders/new-engine-pc-check.md").read_text(encoding="utf-8").split())
+    [room] = {int(gb) for gb in re.findall(r"about (\d+) GB free", sheet)}
+    download = int(re.search(r"it should download about (\d+) GB", sheet)[1])
+    i = Install(tmp_path)
+
+    def update(gigabytes: float) -> subprocess.CompletedProcess:
+        (i.fake / "bin" / "df").write_text(f"#!/bin/sh\nprintf 'Avail\\n{int(gigabytes * 1e9)}\\n'\n", encoding="utf-8")
+        return i.run("--from", str(i.dist), "--lane", lane)
+
+    assert update(100).returncode == 0
+    sparse(i.share / "runtime" / "autochart" / "models" / "m.onnx", installed)
+    i.release("0.0.2")
+    p = update(install_sh(f"need_gb {lane}") - installed - 0.1)
+    assert p.returncode == 2 and "not enough free disk" in last(p) and "`not enough free disk`: nothing was changed" in sheet
+    assert [x.name for x in (i.share / "app").iterdir()] == [VERSION]
+    p = update(room)
+    assert p.returncode == 0, p.stderr
+    assert [x.name for x in (i.share / "app").iterdir()] == ["0.0.2"]
+    assert room - download >= device.MIN_FREE / 1e9
+    if lane != "cpu":
+        low, high = map(int, re.search(r"whole install \((\d+) to (\d+) GB with an NVIDIA card\)", sheet).groups())
+        assert low <= float(re.search(r"^about ([\d.]+) GB: ", p.stdout, re.M)[1]) <= high
 
 
 # ------------------------------------------------------------------------------------------------ the pins, the licences
