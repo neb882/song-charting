@@ -156,6 +156,8 @@ solo would move.
   a decode or separation that does not answer (their samples or settings changed) too: then delete the kept folders to
   make them again. A change to the separation's code alone does not show at all, because every run reads the kept
   stems.
+  When songcharter's version number is new, both runs with `--engine fretformer2` need `--rerun bass`, because the key
+  of its bass holds that number (`versions()` in `songcharter/engines/bass.py`).
 - **`--engine`**: each engine for guitar and bass has golden charts of its own, and a run always tells the build which.
   A change to the charting path is compared for both. `diff` flags two runs by different engines.
   - **`fretformer3`, the new engine** (the default since 0.6.0, as songcharter's). Its charts are made from the engine's
@@ -163,9 +165,9 @@ solo would move.
     restart. The kept files are in `--engine-files` (default: beside `--work`, so
     `$SONGCHARTER_GOLDEN/work-fretformer3/<id>`). A song without them stops the run (exit 2) before anything is built;
     `--make-engine-files` lets the engine run once for such a song and keeps what it writes (3 to 6 minutes a song).
-    `SONGCHARTER_AUTOCHART` must be the engine folder that made them (`src3/` and `models3/` in it), or the run stops
-    (exit 2). Never commit them: they hold a song's notes. When `engines/fretformer3.py` or its two data files changed
-    since they were made, `run` warns and `diff` fails, as for the other engines: pass `--rerun guitar` to both runs (it
+    `SONGCHARTER_AUTOCHART` must be the engine folder that made them (`src3/` and `models3/` in it, which autochart's
+    `setup.sh` fetches: step 6 below), or the run stops (exit 2). Never commit them: they hold a song's notes. When
+    `engines/fretformer3.py` or its two data files changed since they were made, `run` warns and `diff` fails, as for the other engines: pass `--rerun guitar` to both runs (it
     makes the guitar and the bass; the kept files stay as they are).
   - **`fretformer2`, the engine from 0.5**: its guitar take and bass are in the kept work folders. A checkout from
     before 0.6.0's two engines (a release up to 0.5.1) can only be built with this one:
@@ -301,7 +303,7 @@ uv venv eval/.venv && uv pip install --python eval/.venv/bin/python -r eval/requ
 eval/build_refs.sh /path/to/test-song.mp3          # reference set, plus the test song
 TORCH_INDEX=https://download.pytorch.org/whl/cu128 eval/tools/strum/setup.sh
 TORCH_INDEX=https://download.pytorch.org/whl/cu128 eval/tools/chartgen/setup.sh
-eval/tools/autochart/setup.sh
+eval/tools/autochart/setup.sh fretformer2
 ```
 
 Then run it the way Overclock renders, as a job of its own that no Claude session has to babysit:
@@ -473,9 +475,9 @@ all of it except the test song. This is the order to run it on a fresh Linux mac
 dev container (4 cores, CPU only, 2 threads per job); a step marked "unconfirmed" was not run or recorded there.
 The whole rebuild is about 2 to 3 hours of machine time and about 14 GB of disk (the container's pieces: 6.1 GB
 Python environment, 4.8 GB kept folders, 3.6 GB separation cache, 1.1 GB autochart, 0.5 GB references, 0.5 GB model
-cache; a cpu-lane environment should be smaller, see step 3).
+cache; a cpu-lane environment should be smaller, see step 3), and 1 GB more since 0.6.0 for the new engine's files.
 
-Pick one folder for all of it, on a disk with about 15 GB free (the kept folders hard-link the stems from the
+Pick one folder for all of it, on a disk with about 16 GB free (the kept folders hard-link the stems from the
 separation cache, so keep `$DEV/sepcache` and `$DEV/golden` on one filesystem):
 
 ```sh
@@ -571,12 +573,20 @@ The golden set is these seven songs (`docs/PROGRESS.json`, golden). The test son
 (`13506d568d...`) is a hash of its decoded samples, so a different encode of the same song gives other keys and
 the kept folders made from the container's will not answer; use the same file.
 
-### 6. autochart (about 15 minutes, 1.1 GB)
+### 6. autochart, both engines (about 15 minutes, 2 GB)
 
 ```sh
-eval/tools/autochart/setup.sh        # clones dvar0/autochart at b5a41e8e to ./src, npm ci, then fetch_models.sh
+eval/tools/autochart/setup.sh        # npm ci, then Fretformer 2 (src/, models/) and Fretformer 3 (src3/, models3/)
 export SONGCHARTER_AUTOCHART=$PWD/eval/tools/autochart
 ```
+
+Both engines share the folder and its `node_modules`; `setup.sh fretformer2` or `setup.sh fretformer3` fetches one alone.
+Run it again after a cut line or a stop: it checks what is there and fetches only what is missing.
+
+- **Fretformer 3**, the engine songcharter charts with unless told otherwise: its program from dvar0/autochart at `ced7d2a`
+  (`src3/`, 18 MB) and its models (`models3/`, 1 GB), by the code that fetches them for an install (`songcharter/runtime.py`),
+  every file against `packaging/autochart/engine3-files.sha256` and `models3-files.sha256`.
+- **Fretformer 2**, the engine from 0.5: dvar0/autochart cloned at `b5a41e8` to `src/`, and its models by `fetch_models.sh`.
 
 `npm ci` installs onnxruntime-node 1.27.0 (502 MB; its postinstall downloads the Linux x64 binaries, including
 the CUDA execution provider, so nothing extra is needed for CPU runs). `fetch_models.sh` downloads Fretformer 2
@@ -631,7 +641,8 @@ export SONGCHARTER_SCAN_CHART=$PWD/tools/scan-chart/scan.cjs     # or leave it u
 ```
 
 The new engine's own files come after them, once: the same command with another `--out` and `--make-engine-files` in
-place of `--engine fretformer2` (3 to 6 minutes a song, into `$SONGCHARTER_GOLDEN/work-fretformer3`).
+place of `--engine fretformer2` (3 to 6 minutes a song, into `$SONGCHARTER_GOLDEN/work-fretformer3`). It runs the engine
+from step 6's `src3/` and `models3/`.
 
 Later runs cost about 6.5 minutes for the set (the kept folders are only read). Keep `--stems` out of them.
 
@@ -642,7 +653,7 @@ Later runs cost about 6.5 minutes for the set (the kept folders are only read). 
 | `EVAL_DATA` | the folder that holds `refs/` (step 5); default `eval/data` |
 | `EVAL_PY` | the Python `build_refs.sh` runs its helpers with; default `eval/.venv/bin/python` |
 | `SONGCHARTER_GOLDEN` | the folder that holds `work/`, the kept folders (step 8); default the user cache's `golden/` |
-| `SONGCHARTER_AUTOCHART` | the autochart install, `eval/tools/autochart` after `setup.sh` (step 6); `run` uses the checkout's when unset |
+| `SONGCHARTER_AUTOCHART` | the folder with both engines, `eval/tools/autochart` after `setup.sh` (step 6); `run`, and `songcharter` in a checkout, use the checkout's when unset |
 | `SONGCHARTER_ALLIN1_PYTHON` | the `python` of allin1's own environment (step 4); unset means the librosa fallback and golden exits 2 |
 | `SONGCHARTER_SCAN_CHART` | `scan.cjs` of `tools/scan-chart` (step 2); unset means the checkout's |
 | `STRESS_LOCAL` | the owner's list of the stress set's packages (Stress songs, above); default `$EVAL_DATA/stress.local.json` |
@@ -663,7 +674,7 @@ SONGCHARTER_SCAN_CHART=$PWD/tools/scan-chart/scan.cjs uv run python -m pytest -q
   depend on that exact file.
 - The reference charts: downloaded from Chorus Encore by `eval/build_refs.sh`; they need the network and the
   service staying up (the md5s are pinned, a removed file is not recoverable).
-- The model weights (Demucs, allin1, ADTOF, Fretformer 2): downloaded by the code at pinned revisions and checked by
+- The model weights (Demucs, allin1, ADTOF, Fretformer 2, Fretformer 3): downloaded by the code at pinned revisions and checked by
   SHA-256, so they need Hugging Face, GitHub and the network.
 - The first container's exact charts (step 9: `eval/baseline/summary.json` of 2026-11-03, in the history, holds their
   hashes and F1s), and its `sepcache/prep.py` (the snippet in step 7 stands in for it).

@@ -28,9 +28,12 @@ dist/
 eval/data/
 eval/.venv/
 eval/tools/*/src/
+eval/tools/*/src3/
+eval/tools/*/src3.part/
 eval/tools/*/src_dl/
 eval/tools/*/venv/
 eval/tools/*/models/
+eval/tools/*/models3/
 eval/tools/*/node_modules/
 eval/tools/*/runs/
 eval/tools/*/test/

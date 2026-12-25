@@ -33,5 +33,6 @@ while read -r source path size sha; do
   fi
   echo "ok $source $path $size $sha"
 done < "$MODELS/.filelist.$COMPONENT"
-curl -sS -L --fail -o "$MODELS/HF_README_$REV.md" "$BASE/README.md"
+README="$MODELS/HF_README_$REV.md"
+[ -s "$README" ] || { curl -sS -L --fail -o "$README.part" "$BASE/README.md"; mv "$README.part" "$README"; }
 echo "revision $REV verified ($COMPONENT)"

@@ -244,6 +244,36 @@ def test_offline_the_install_ends_well_too(pc, monkeypatch):
     assert pc.runtime["engine3"]["missing"][0] == "src3 (it is not here)" and len(pc.runtime["warnings"]) == 1
 
 
+def test_a_checkouts_setup_sh_makes_the_same_engine(pc):
+    """eval/tools/autochart/setup.sh, for people who build from the repository: the program and the models an install
+    has, in the folder songcharter looks in there. Run again it fetches nothing; with a file damaged it does not say ok."""
+    engine = pc.app / "eval" / "tools" / "autochart"
+    pc.engine = engine
+    script = shutil.copy(ROOT / "eval/tools/autochart/setup.sh", engine)
+    (pc.app / "songcharter").symlink_to(ROOT / "songcharter")
+    provider = engine / "node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime_providers_cuda.so"
+    provider.parent.mkdir(parents=True)
+    provider.write_bytes(b"npm ci has run")
+    shutil.copy(engine / "package-lock.json", engine / "node_modules/.setup-lock.json")
+    for rel, data in pc.models.items():   # the models' hosts are constants: they are here already, the program is not
+        if rel not in LICENCES:
+            (engine / "models3" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (engine / "models3" / rel).write_bytes(data)
+
+    def setup(**env):
+        pc.server.requests.clear()
+        return subprocess.run(["bash", script, "fretformer3"], capture_output=True, text=True, env={
+            **os.environ, "SONGCHARTER_AUTOCHART3_URL": pc.server.url + "/3.zip", "PYTHONDONTWRITEBYTECODE": "1", **env})
+
+    done = setup()
+    assert done.returncode == 0 and "ok: Fretformer 3" in done.stdout, done.stderr
+    assert pc.whole() and pc.asked == ["/3.zip"] and not (engine / "src").exists()
+    assert setup().returncode == 0 and pc.asked == []
+    (engine / "models3" / ONE).write_bytes(b"half")
+    lost = setup(SONGCHARTER_OFFLINE="1")
+    assert lost.returncode == 1 and "Fretformer 3 is not whole" in lost.stderr and "setup ok" not in lost.stdout
+
+
 @pytest.mark.parametrize("short, in_wsl", [("the disk", False), ("the disk", True), ("drive C:", True)])
 def test_a_nearly_full_disk_is_left_alone(pc, monkeypatch, tmp_path, short, in_wsl):
     """1 GB stays free. install.sh has checked the disk by then, but it may have filled since: a download that took the
