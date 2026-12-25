@@ -101,9 +101,12 @@ You need [uv](https://docs.astral.sh/uv/) 0.13.5 (`pyproject.toml` pins it) and 
 ```sh
 uv sync --frozen --extra cpu --extra app --extra dev   # for an NVIDIA GPU: cu132 (or cu126) instead of cpu
 (cd tools/scan-chart && npm ci)   # the offline chart check (scan-chart, as used by Chorus Encore)
-bash eval/tools/autochart/setup.sh   # the guitar and bass engines and their models; without it: --instruments bass,drums
+bash eval/tools/autochart/setup.sh   # the guitar and bass engines and their models, 2 GB; run again, it fetches only what is missing
 uv run songcharter chart "song.mp3" --out "Songs/Artist - Title"
 ```
+
+Without `setup.sh`, add `--instruments drums` for the drums alone, or `--instruments bass,drums --engine fretformer2`: the
+engine from 0.5 leaves the bass to songcharter's own rules, which need no download.
 
 The tests:
 

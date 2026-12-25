@@ -63,8 +63,12 @@ page.
   line and a **Copy** button (the page looks once a day, or an hour after a look that failed). To update: close the songcharter window, open Ubuntu from
   the Start menu, paste the line (a right-click or Ctrl+V) and press Enter, as above. If it says songcharter is still
   running, it has changed nothing: close the songcharter window, then paste the line again. Your charts, your Clone
-  Hero folder and the big downloads are kept, so it fetches only what changed: usually a minute or two. "Later" hides
-  the box until the page is opened again.
+  Hero folder and the big downloads are kept, so it fetches only what changed: often that takes a minute or two.
+  "Later" hides the box until the page is opened again.
+- **Updating from 0.5.1 or older takes longer:** it also downloads the new guitar and bass engine, about 1 GB (about 5
+  minutes on a 25 Mbit/s line), and it wants about 10 GB free on C:. To see what is free: File Explorer, This PC. If
+  there is too little room, it says "not enough free disk" and how much more it needs, and changes nothing: free some
+  space, then paste the line again.
 - **A song you charted with an older version and chart again:** "Install into Clone Hero" asks whether to replace
   the older chart, even when its folder has another name, so Clone Hero does not list the song twice.
 
