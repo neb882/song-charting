@@ -10,7 +10,7 @@ newest entry at the top of the release's guide as "What's new", and refuses to b
 ## 0.6.0
 
 - A new engine charts guitar and bass. On our 24 test songs it came closer to charts made by people, above all on bass.
-- It works on the processor, also with a graphics card. You can still choose the one from 0.5, and every chart says who made it.
+- It runs on the processor, graphics card or not. The one from 0.5 is still there, also if "New" hears no guitar or bass. Every chart says who made it.
 - Good charts are no longer refused over style. Shuffled songs keep their swing: notes land where the band plays them, not on straight lines.
 - Chart a song again and your earlier chart is kept, hand changes too. Install says what is in Clone Hero already before it replaces it.
 - One bad file no longer stops the list, "Try again" is one click, and the page stays on your song, takes drops anywhere and remembers your choices.

@@ -608,7 +608,7 @@ def test_the_results_name_the_chart_in_the_library(lib):
     res = json.loads(body)
     assert res["library"] == {"id": f"{A}:{FIRST}:v3", "version": 3, "guitar": True, "lyrics": False, "rating": None,
                               "spots": 0, "engine": "fretformer2", "again": ["fretformer2"],
-                              "parts": ["guitar", "bass"], "silent": []}
+                              "parts": ["guitar"], "silent": []}
     assert post(lib, f"/api/jobs/{answer['job']}/feedback", {"rating": 5})[1]["chart"] == f"{A}:{FIRST}:v3"
     assert json.loads(call(lib.port, "GET", f"/api/jobs/{answer['job']}/results")[2])["library"]["rating"] == 5
 

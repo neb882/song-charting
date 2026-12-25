@@ -26,8 +26,9 @@ being imported instead.
     (No keeps runtime/, which holds uv's cache, runtime/uv-cache, and the models, so a reinstall downloads only
     install.sh and the app, about 1 MB, none of it with install.sh's --from; it prints the one line that deletes what
     is left but the charts, state/, which holds what the person told the page (ratings, marked spots, notes, the list),
-    and, while a song waits, uploads/; and where these are). The launcher goes last, so an uninstall that was stopped can be run again; a
-    file that cannot be deleted ends it with a plain line, the launcher kept (exit 2). It counts and deletes only songcharter's own folders: never the person's ~/.cache/uv, which other uv
+    and, while a song waits, uploads/; and where these are). The launcher goes last, so an uninstall that was stopped
+    can be run again; a file that cannot be deleted ends it with a plain line, the launcher kept (exit 2). It counts and
+    deletes only songcharter's own folders: never the person's ~/.cache/uv, which other uv
     projects share. It offers to restore the .wslconfig songcharter backed up, and never deletes .wslconfig. `--yes`
     answers yes to both questions.
 """

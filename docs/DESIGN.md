@@ -1720,8 +1720,9 @@ ending any player sees.
   same seed always does. The separation, drums, bass and sections do not depend on the guitar's seed: a chart with
   another seed takes them from the work folder's caches, and only the guitar and assemble run [tests/test_seed.py].
 - **The record** (report.json's `pipeline`, `pipeline.folder_record`): `song`, the first 16 hex of the song file's
-  SHA-256 (None with `--work`); `seed`; `threads` (as asked; None for the
-  default); the device asked for and chosen; the takes asked for, planned and made, with `seeds` (each take's), each
+  SHA-256 (None with `--work`); `asked`, the instruments and the solos asked for (the config has only the parts that an
+  engine found notes in, and no solos without a guitar); `seed`; `threads` (as asked; None for the default); the
+  device asked for and chosen; the takes asked for, planned and made, with `seeds` (each take's), each
   take's transcriber device, the seeds run again on the CPU, and each take's `stage_devices` (the driver's devices,
   every engine stage's: demucs, timing, transcriber) and `cached_stages` (the driver's cachedStages: the stages its
   engine took from its own cache), short names only (`pipeline._names`: a path or a message dropped); each
@@ -1858,7 +1859,8 @@ ced7d2a. The fair test of 2026-12-24 chose it for guitar and bass. autochart.py,
   (`beats`, `downbeats`, `source`). Parts with different SyncTracks never go into one chart: a kept one is made again on the
   new beats, else the run stops.
 - **When it gives nothing:** a part without notes is left out with today's warning; when no part has any, the drums go on
-  alone if they were asked for, else the chart stops with a sentence of its own (`NoNotesFound`). A song without a beat stops with "Choose
+  alone if they were asked for, else the chart stops with a sentence of its own (`NoNotesFound`; the song's own fault,
+  as no beat is: the page's list goes on past it). A song without a beat stops with "Choose
   "The one from 0.5" and chart it again" (told by the number of beats: on silence this engine says only that its
   transcription failed [here]). Files missing or cut short (an empty file, a list that does not read), stopped from outside,
   too long, a full disk and any other failure each stop with one thing to do. Nothing falls back to today's engine by itself.
@@ -3335,7 +3337,9 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
   starts; a second one waits 5 seconds, then stops and says that another is still running.
 - **Uninstall** asks the page's ports first (with the standard library alone, 3 s for each, as the installer) and
   changes nothing under a running songcharter; its own command goes last. The line it prints on No, which deletes what
-  is left, leaves out `library/` and `replaced/`, the charts and their earlier versions, and it says where they are.
+  is left, leaves out `library/` and `replaced/`, the charts and their earlier versions; `state/`, a few small files with
+  what he told the page (ratings, marked spots, notes, the list); and `uploads/` while a song waits, as its file is
+  there. It says where each of them is, by what is on the disk.
 - **Checked** by tests/test_install_repair.py (the real uv, small made-up packages, offline), tests/test_install.py (an
   update killed at each step, with stand-ins) and `packaging/ci/linux.d/30-install.sh` (a real install killed while uv
   links, then pasted again, then again over the healthy one).
@@ -3449,7 +3453,9 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
        file written into it, MANIFEST.txt too, has the Linux home (`Path.home()`) as `~` and a Windows profile's name
        as `<user>` in each spelling (`C:\Users\<user>`, its backslashes doubled as JSON writes them, forward slashes,
        `/mnt/c/Users/<user>`, `\\wsl.localhost\<distro>\home\<user>` and `\\wsl$\...`), the name found by a pattern
-       on the paths; a bare name elsewhere is not chased, and song and folder names stay. The guard and the manifest's
+       on the paths, which runs over a shell's escapes too (an install's log begins with its command, shell-quoted:
+       `O\'Up`, `Made\ Up`, `$'...\303\251'`) and stops at the next folder; a bare name
+       elsewhere is not chased, and song and folder names stay. The guard and the manifest's
        sizes judge what is written (`diagnostics.scrub`, its docstring).
 - **The update notice** (M5-07) [code; decided by the owner on 2026-11-05 over a one-click updater, M5-00 section 8]:
   after the first page is served (never on the startup path), a daemon thread runs `updates.check` once per server
@@ -3678,7 +3684,8 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
   - **Cancel** ends the charting song only, and the next starts; **Pause after this song** lets it finish and starts
     none; a waiting song has **Remove**; no reordering. **Two songs in a row that do not finish** (exit 2 or 3,
     killed, or one whose file is gone) pause the list, as exit 2 is often the machine; a failed check is a finished
-    chart, and a song file that cannot be read (below) says nothing about the machine: neither counts.
+    chart, and a song file that cannot be read (below), or a song the new engine finds no beat or no notes in, says
+    nothing about the machine (the error's kind "song"): none of these counts.
     **The disk** is measured before each song the queue starts itself (`device.refresh_disk`), and under
     doctor's 6 GB the list pauses with "C: is nearly full ...": the cache keeps every work folder used in the last
     24 hours whatever its 5 GB budget, so an evening of 10 songs keeps about 7-12 GB (the rule for a queue's own
@@ -3845,7 +3852,11 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     seed are "already in the list") holds as it is.
   - **Chart it differently** goes by the chart's own engine; where the other one is possible too, or the chart's own is
     not, a panel asks which first (`jobs.again_engines`). The old one again moves only the guitar, so a chart of its own
-    without one is offered New alone.
+    without one is offered New alone. The other engine is asked for every part the song was asked for, also those the
+    first one heard nothing in (`jobs.silent_parts`, from the report's `pipeline.asked`; for an older chart from the
+    engines that ran, the new one's empty parts and the warnings), and the panel says it tries them; the same one only for
+    the parts it found. So a chart left with the drums alone, because its engine heard no guitar and no bass, can go to
+    the other one; drums that were asked for alone cannot.
   - **When the new engine cannot,** its error names the old one where that is the way on, and the song's row and Done
     screen then have "Chart it with the one from 0.5" before Try again (`jobs.other_engine`).
   - **Try again,** with that button or without an engine named, keeps the song's version unless a chart by the engine
@@ -3954,17 +3965,19 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     saying why, and the manifest says so; still over, it stays out, and the manifest says the ratings are kept in
     songcharter's state/feedback folder (the gate review's F2: the whole file, every rating, was left out, and the
     manifest said it was there).
-  - **Chart it differently** (on the Done screen and on each chart in Your charts with a guitar part, a failed check
-    too): `POST /api/jobs/<id>/again` charts the song again with the next seed for its song (`App.next_seed`: one more
+  - **Chart it differently** (on the Done screen and on each chart in Your charts that can come out another way, a failed
+    check too): `POST /api/jobs/<id>/again` charts the song again with the next seed for its song (`App.next_seed`: one more
     than any its versions in the library, its songs in the queue and `<home>/state/versions.json` have used, so a
     version he deleted in Windows is never made again by it; versions.json is written only once the queue has taken
     the song, so a refused press uses no number: the review's F3) and the options its report.json records
-    (`jobs.rechart`: the parts it charted, the levels, the solos, one audio file or split, the song.ini's values, the
+    (`jobs.rechart`: the parts it charted, and for the other engine every one asked for, the levels,
+    the solos, one audio file or split, the song.ini's values, the
     device and takes asked for; a picture he gave, which is in the chart's folder, as an image upload again; not the
     stems, which do not change with the seed: the first chart's are the same). It joins the queue as any song does,
     with an estimate of the guitar's takes and the build when the song's work folder is still in the cache (its other
     stages come from there: `estimate.CACHED` [est.]), else a whole chart's.
-    A chart without a guitar part would come out the same: refused, in words. One press, one version: while its
+    A chart that the engine chosen would make the same again (the old one without a guitar part, or either one where it
+    heard nothing) is refused, in words. One press, one version: while its
     request is out, the chart's buttons (the row's or the Done screen's, and the lyrics panel's two) wait, and a
     second press sends nothing (the second review's R1: a double click queued two versions). And one version of a
     song at a time: the route answers in milliseconds, so two presses 150 to 300 ms apart still queued two (v0.5.0

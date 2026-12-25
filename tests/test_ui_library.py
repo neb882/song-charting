@@ -106,22 +106,23 @@ def test_the_library_lists_every_chart_newest_first(tmp_path):
           for c in charts}
     # M8-14: each chart's song file, version and seed (all the first's here: tests/test_ui_feedback.py has versions)
     assert all((c["upload"], c["version"], c["seed"]) == (c["id"][:16], 1, 0) for c in charts)
+    strings = {"parts": [], "silent": [], "tried": None}   # none of these says a guitar or a bass
     assert by[FIRST] == {"folder": FIRST, "name": "First Song", "artist": "Made-Up Band", "readable": True, "ok": True,
                          "audio": "split", "stems": True, "look": True, "guitar": False, "lyrics": False,
-                         "engine": None}
+                         "engine": None, **strings}
     assert by[SECOND] == {"folder": SECOND, "name": "Second Song", "artist": "Other Made-Up Band", "readable": True,
                           "ok": False, "audio": "one", "stems": True, "look": False, "guitar": False, "lyrics": False,
-                         "engine": None}
+                         "engine": None, **strings}
     assert by[DAMAGED] == {"folder": DAMAGED, "name": DAMAGED, "artist": None, "readable": False, "ok": False,
                            "audio": "one", "stems": False, "look": False, "guitar": False, "lyrics": False,
-                         "engine": None}
+                         "engine": None, **strings}
     assert by[OLD] == {"folder": OLD, "name": OLD, "artist": None, "readable": True, "ok": True, "audio": "one",
                        "stems": False, "look": False, "guitar": False, "lyrics": False,
-                         "engine": None}
+                         "engine": None, **strings}
     for name in SHAPES:   # break: the shape check weakened (`isinstance(gate, dict)`): a KeyError, the list a 500
         assert by[name] == {"folder": name, "name": name, "artist": None, "readable": False, "ok": False,
                             "audio": "one", "stems": False, "look": False, "guitar": False, "lyrics": False,
-                         "engine": None}, name
+                         "engine": None, **strings}, name
     assert J.library(home, None)[2]["look"] is False   # no cache: no Look
     shutil.rmtree(root / "work" / f"song-{A}")   # the cache pruned it: no Look, the chart stays listed
     assert [c["look"] for c in J.library(home, root)] == [False] * 8
