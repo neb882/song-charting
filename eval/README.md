@@ -581,7 +581,10 @@ export SONGCHARTER_AUTOCHART=$PWD/eval/tools/autochart
 ```
 
 Both engines share the folder and its `node_modules`; `setup.sh fretformer2` or `setup.sh fretformer3` fetches one alone.
-Run it again after a cut line or a stop: it checks what is there and fetches only what is missing.
+Run it again after a cut line or a stop: it checks what is there and fetches only what is missing. The one exception is the
+CUDA provider, which only Fretformer 2 on a graphics card needs: when that alone is missing, `setup.sh` says so and changes
+nothing. `npm rebuild onnxruntime-node` in `eval/tools/autochart` fetches it (not while `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`
+is set).
 
 - **Fretformer 3**, the engine songcharter charts with unless told otherwise: its program from dvar0/autochart at `ced7d2a`
   (`src3/`, 18 MB) and its models (`models3/`, 1 GB), by the code that fetches them for an install (`songcharter/runtime.py`),
