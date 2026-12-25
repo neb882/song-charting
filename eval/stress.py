@@ -16,7 +16,7 @@ the repository, `$EVAL_DATA/stress.local.json` (refs.json's shape, plus `alts`: 
 charters), never committed. The primary chart is the one with the most parts (ties: more Expert guitar notes).
 `eval/build_refs.sh --set stress` builds `$EVAL_DATA/stress/<id>/` from the primary as a reference is built, and
 `<id>/alt/<md5>/` from each other chart; `python -m eval.golden run --refs $EVAL_DATA/stress --work
-$SONGCHARTER_GOLDEN/stress-work --out RUN_DIR` builds and scores songcharter's charts as for the golden set.
+$SONGCHARTER_GOLDEN/stress-work --engine fretformer2 --out RUN_DIR` (the baseline's engine) builds and scores songcharter's charts as for the golden set.
 
 **score** runs eval/scorer/score.py (with --windows) for each song of a run: our chart against the primary and every
 other human chart, and each other chart against the primary (the humans' agreement: the ceiling of every measure).

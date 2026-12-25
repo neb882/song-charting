@@ -785,7 +785,7 @@ class NewEngineChart(FakeChart):
         self.program = program
 
     def __call__(self, args, env, log):
-        if "--engine" not in args:
+        if args[args.index("--engine") + 1] == "fretformer2":
             return super().__call__(args, env, log)
         assert args[args.index("--engine") + 1] == "fretformer3"
         work, out = Path(args[args.index("--work") + 1]), Path(args[args.index("--out") + 1])
@@ -816,7 +816,7 @@ def test_the_new_engines_output_is_kept_once_and_fed_to_every_later_run(tmp_path
     songs, chart = G.reference_set(refs), NewEngineChart()
     today, _ = G.run(songs, context(tmp_path, refs, chart=chart))
     base = kept_state(tmp_path / "work")
-    first, code = G.run(songs, context(tmp_path, refs, out="f1", chart=chart, engine="fretformer3"))
+    first, code = G.run(songs, context(tmp_path, refs, out="f1", chart=chart, engine="fretformer3", make_engine_files=True))
     kept = tmp_path / "work-fretformer3"                                              # beside --work, as documented
     was = {s: G.manifest(kept / s) for s in base}
     assert code == 0 and all(t["engine_cold"] and t["ran"] == ["guitar"] and t["unasked"] == []
@@ -838,13 +838,13 @@ def test_the_new_engines_output_is_kept_once_and_fed_to_every_later_run(tmp_path
 
 def test_kept_files_of_another_program_stop_the_run(tmp_path, refs):
     songs = G.reference_set(refs, ("song_a",))
-    G.run(songs, context(tmp_path, refs, chart=NewEngineChart(), engine="fretformer3"))
+    G.run(songs, context(tmp_path, refs, chart=NewEngineChart(), engine="fretformer3", make_engine_files=True))
     with pytest.raises(G.Refused, match="the new engine's kept files did not answer"):
         G.run(songs, context(tmp_path, refs, out="out2", chart=NewEngineChart("p2"), engine="fretformer3"))
     assert not (tmp_path / "out2" / "summary.json").exists()
     # kept apart, they are kept too; the diff of the two says that the engine's files are not the same
     other = context(tmp_path, refs, out="out3", chart=NewEngineChart("p2"), engine="fretformer3",
-                    engine_files=tmp_path / "other")
+                    engine_files=tmp_path / "other", make_engine_files=True)
     assert G.run(songs, other)[1] == 0 and (tmp_path / "other" / "song_a" / "f3" / "beats.json").is_file()
     code, md, js = diff(tmp_path, *(json.loads((tmp_path / o / "summary.json").read_text()) for o in ("out", "out3")),
                         "guitar,bass,drums")
@@ -875,10 +875,49 @@ def test_what_cannot_go_with_the_new_engine_is_refused(tmp_path, refs, capsys):
     base = ["run", "--out", str(tmp_path / "out"), "--refs", str(refs), "--work", str(tmp_path / "work")]
     assert G.main([*base, "--engine", "fretformer3", "--rerun", "bass"]) == 2
     assert "--rerun guitar runs it again" in capsys.readouterr().err
-    assert G.main([*base, "--engine-files", str(tmp_path / "x")]) == 2
-    assert "give --engine fretformer3 with it" in capsys.readouterr().err
-    song = G.reference_set(refs)[0]
-    assert "--engine" not in G.chart_args(song, tmp_path, tmp_path, True, 3)      # today's command, for an older checkout
+    assert G.main([*base, "--engine", "fretformer2", "--engine-files", str(tmp_path / "x")]) == 2
+    assert "leave --engine fretformer2 out" in capsys.readouterr().err
+    assert G.main([*base, "--engine", "fretformer2", "--make-engine-files"]) == 2
+
+
+def test_a_golden_run_never_starts_the_new_engine_by_itself(tmp_path, refs, capsys):
+    """0.6.0's default engine is golden's too, and a run of it is made from the kept output: a song without it stops
+    the run before anything is built, and says both ways on; the old engine's golden charts are a run of their own."""
+    songs, chart = G.reference_set(refs), NewEngineChart()
+    with pytest.raises(G.Refused, match="no kept files of the new engine for song_a, test_song in .*--engine-files.*"
+                                        "--make-engine-files.*--engine fretformer2"):
+        G.run(songs, context(tmp_path, refs, chart=chart, engine="fretformer3"))
+    assert chart.calls == [] and not (tmp_path / "work-fretformer3").exists()
+    G.run(songs[:1], context(tmp_path, refs, chart=chart, engine="fretformer3", make_engine_files=True))
+    with pytest.raises(G.Refused, match="for test_song in"):   # one song's files are not another's
+        G.run(songs, context(tmp_path, refs, chart=chart, engine="fretformer3"))
+    # the command's own default, with nothing said: refused for the same reason, not another engine
+    assert G.main(["run", "--out", str(tmp_path / "o"), "--refs", str(refs), "--work", str(tmp_path / "w")]) == 2
+    err = capsys.readouterr().err
+    assert "no kept files of the new engine" in err or "scan-chart" in err or "node" in err, err
+
+
+def test_a_build_is_always_told_its_engine(tmp_path, refs):
+    """Whatever a checkout's own default is, so one that has two is told which; one from before there were two has no
+    such option, and is the old engine's."""
+    def code(name, text):
+        (tmp_path / name / "songcharter").mkdir(parents=True)
+        (tmp_path / name / "songcharter" / "cli.py").write_text(text)
+        return tmp_path / name
+    two, one = code("two", 'c.add_argument("--engine")'), code("one", 'c.add_argument("--takes")')
+    assert [G.engine_args(two, e) for e in G.RUN_ENGINES] == [["--engine", "fretformer2"], ["--engine", "fretformer3"]]
+    assert G.engine_args(one, "fretformer2") == []
+    with pytest.raises(G.Refused, match="has no --engine.*give --engine fretformer2"):
+        G.engine_args(one, "fretformer3")
+    assert '"--engine"' in (G.ROOT / "songcharter" / "cli.py").read_text()   # what it looks for is what is there
+    seen = []
+
+    class Told(FakeChart):
+        def __call__(self, args, env, log):
+            seen.append(args[args.index("--engine") + 1])
+            return super().__call__(args, env, log)
+    G.run(G.reference_set(refs)[:1], context(tmp_path, refs, chart=Told()))
+    assert seen == ["fretformer2"] * 2   # the kept folder's build, and the golden chart's
 
 
 def test_a_refused_or_killed_run_leaves_no_summary_for_a_diff(tmp_path, refs, monkeypatch):

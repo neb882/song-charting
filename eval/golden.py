@@ -3,7 +3,7 @@ to touch is seen (DESIGN.md 3.6). Run from the root of a checkout (Linux or WSL)
 
     python -m eval.golden run --out DIR [--code CHECKOUT] [--rerun drums,bass,sections,guitar] [--songs id,id]
                               [--refs DIR] [--work DIR] [--stems DIR] [--threads N]
-                              [--engine fretformer3 [--engine-files DIR]]
+                              [--engine fretformer2 | --engine-files DIR [--make-engine-files]]
     python -m eval.golden diff OLD NEW --expect PARTS [--accept-drop PART=SIZE,...] [--out DIR]
     python -m eval.golden rescore DIR [--refs DIR]
 
@@ -44,15 +44,20 @@ Logs go to <out>/logs/, score.py's full output to <out>/scores/.
   * **The sections backend** of every build must be the kept folder's (allin1, or librosa when allin1's Python is
     not found): a build whose sections came from another one stops the run (exit 2), because every star power phrase
     and solo would move.
-  * **--engine fretformer3** builds with the new engine (`songcharter chart --engine fretformer3`: guitar and bass are its,
-    on its beats; the drums, the sections and the stems are the kept folders' as ever). Its own output is kept apart, in
+  * **--engine**: who charts guitar and bass, as `songcharter chart`'s own option, and each engine's golden charts are a
+    run of their own. The build is always told which, whatever the checkout's default is.
+  * **fretformer3, the new engine** (the default, as songcharter's since 0.6.0): guitar and bass are its, on its beats;
+    the drums, the sections and the stems are the kept folders' as ever. Its own output is kept apart, in
     --engine-files (default: beside --work, its name with "-fretformer3" after it), <id>/f3/ there with a golden.json, as
-    a machine that was restarted need not write the same bytes again: a run that finds none lets the engine run and
-    keeps what it wrote; every later one is fed from it, through the module that reads it, which takes it only for the
-    same decode, program, models and settings. So the engine folder ($SONGCHARTER_AUTOCHART) has to be the one that made
+    a machine that was restarted need not write the same bytes again. So a run never starts the engine by itself: a song
+    without kept files stops it before anything is built (exit 2), but with --make-engine-files the engine runs for
+    such a song and what it wrote is kept. Every run is fed from the kept files, through the module that reads them,
+    which takes them only for the same decode, program, models and settings. So the engine folder ($SONGCHARTER_AUTOCHART) has to be the one that made
     them. `run` says which engine files it read (`engine_files`, a hash), and `diff` flags two runs that read different
     ones, or that were made with different engines. Its stage is called guitar: `--rerun guitar` runs it again, for this
     run only, and there is no bass to rerun.
+  * **fretformer2, the engine from 0.5**: its guitar take and bass are in the kept work folders, which it makes. A
+    checkout from before there were two has no --engine: it is built without, and only as this engine.
   * **The output folder** is locked first and cleared of what an earlier run or diff left there (summary.json,
     report.md, report.json, logs/, scores/, the song folders its summary names) before anything else is checked, so a
     run that is refused, fails or is killed leaves no summary for a diff to read.
@@ -111,7 +116,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Callable, Iterator, Sequence
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -134,7 +139,8 @@ ENGINE_FILES = {
                                                                                        # driver: in the take's key
 }
 NEW_ENGINE = "fretformer3"                  # run --engine: songcharter chart's own words (pipeline.ENGINES)
-RUN_ENGINES = ("fretformer2", NEW_ENGINE)
+OLD_ENGINE = "fretformer2"
+RUN_ENGINES = (OLD_ENGINE, NEW_ENGINE)
 NEW_ENGINE_FILES = ("songcharter/engines/fretformer3.py", "songcharter/engines/fretformer3_settings.json",
                     "songcharter/engines/fretformer3_threads.cjs")   # as ENGINE_FILES; its program and models: in its key
 TEST_SONG = "test_song"                     # the reference set's song with no human chart
@@ -440,8 +446,9 @@ class Context:
     refs: Path
     stems: Path | None = None
     rerun: tuple[str, ...] = ()
-    engine: str = "fretformer2"
+    engine: str = OLD_ENGINE
     engine_files: Path | None = None   # the new engine's kept files, <id>/f3 (default: beside `work`)
+    make_engine_files: bool = False    # the engine runs for a song that has none, and what it wrote is kept
     threads: int | None = None
     env: dict = field(default_factory=dict)
     runs: Path | None = None     # <work>/.runs/<this run>
@@ -469,15 +476,27 @@ class Context:
                                   stderr=subprocess.STDOUT).returncode
 
 
+def engine_args(code: Path, engine: str) -> list[str]:
+    """The checkout's own words for `engine`: always named, as its default may be either; a checkout from before there
+    were two engines (its cli.py has no --engine) is the old one's, with nothing to say."""
+    try:
+        knows = '"--engine"' in (code / "songcharter" / "cli.py").read_text(encoding="utf-8")
+    except OSError:
+        knows = True
+    if not knows and engine == NEW_ENGINE:
+        raise Refused(f"{code} has no --engine: it is from before there were two, so give --engine {OLD_ENGINE}")
+    return ["--engine", engine] if knows else []
+
+
 def chart_args(song: Song, out: Path, work: Path, every_level: bool, threads: int | None,
-               engine: str = "fretformer2") -> list[str]:
-    """`songcharter chart` for golden: one take, no preview, the CPU, and every level for the summary's builds."""
+               engine: Sequence[str]) -> list[str]:
+    """`songcharter chart` for golden: one take, no preview, the CPU, and every level for the summary's builds;
+    `engine` is engine_args'."""
     args = ["-m", "songcharter.cli", "chart", str(song.input), "--out", str(out), "--work", str(work),
             "--takes", "1", "--device", "cpu", "--no-preview", "--title", song.title, "--artist", song.artist]
     args += ["--levels", "all"] if every_level else []
     args += ["--threads", str(threads)] if threads else []
-    args += ["--engine", engine] if engine != "fretformer2" else []   # an older checkout has no such option
-    return args
+    return [*args, *engine]
 
 
 def _stages(pipeline: dict | None) -> list[dict]:
@@ -561,7 +580,7 @@ def prepare(song: Song, kept: Path, ctx: Context, log: Path) -> dict:
         ctx.say(f"  {song.id}: stems " + (f"hard-linked from {seeded['from']}" if seeded["linked"]
                                           else f"not seeded ({seeded['why']}): the build separates"))
     out = ctx.runs / f"prepare-{song.id}"
-    code = ctx.build(chart_args(song, out, kept, False, ctx.threads), log)
+    code = ctx.build(chart_args(song, out, kept, False, ctx.threads, engine_args(ctx.code, OLD_ENGINE)), log)
     for f in (out, out.with_name(out.name + ".failed")):
         shutil.rmtree(f, ignore_errors=True)
     if code not in (0, 1):
@@ -628,7 +647,7 @@ def build_song(song: Song, ctx: Context, logs: Path) -> tuple[dict, dict]:
             shutil.copytree(engine_kept / "f3", private / "f3")
         kept_backend = _backend(_stages(read_json(kept / "pipeline.json")))
     kept_from = (marker.get("code") or {}).get("commit")
-    engine_cold = ctx.new_engine and engine_marker is None
+    engine_cold = ctx.new_engine and ctx.make_engine_files and engine_marker is None
     if engine_cold:
         ctx.say(f"  {song.id}: none of the new engine's files in {engine_kept}: it runs, and they are kept")
     # files this very run makes are this code's
@@ -649,7 +668,7 @@ def build_song(song: Song, ctx: Context, logs: Path) -> tuple[dict, dict]:
     for f in (out, failed):
         shutil.rmtree(f, ignore_errors=True)
     t1 = time.perf_counter()
-    code = ctx.build(chart_args(song, out, private, True, ctx.threads, ctx.engine), log)
+    code = ctx.build(chart_args(song, out, private, True, ctx.threads, engine_args(ctx.code, ctx.engine)), log)
     timing["build_seconds"] = round(time.perf_counter() - t1, 1)
     pipeline = read_json(private / "pipeline.json")
     if pipeline is not None:
@@ -797,6 +816,14 @@ def run(songs: list[Song], ctx: Context, *, holding: bool = False) -> tuple[dict
         if not _apart(a.resolve(), b.resolve()):
             raise Refused(f"{'--out' if a == ctx.out else '--work'} {a} and {what} {b} must be apart, neither inside the "
                           "other")
+    engine_args(ctx.code, ctx.engine)
+    if ctx.new_engine and not ctx.make_engine_files and "guitar" not in ctx.rerun:
+        none = [s.id for s in songs if engine_finished(ctx.engine_files / s.id) is None]
+        if none:
+            raise Refused(f"no kept files of the new engine for {', '.join(none)} in {ctx.engine_files}, and a golden run "
+                          "is made from kept ones: give their folder with --engine-files, or let the engine run once for "
+                          "these songs and keep what it writes with --make-engine-files (3 to 6 minutes a song). The "
+                          f"engine from 0.5 has golden charts of its own: --engine {OLD_ENGINE}")
     logs = ctx.out / "logs"
     logs.mkdir(exist_ok=True)
     ctx.work.mkdir(parents=True, exist_ok=True)
@@ -897,7 +924,9 @@ def _cmd_run(a: argparse.Namespace, out: Path) -> int:
         raise Refused(f"--rerun bass: with --engine {NEW_ENGINE} one engine makes the guitar and the bass: --rerun guitar "
                       "runs it again")
     if a.engine_files and not new:
-        raise Refused(f"--engine-files are the new engine's: give --engine {NEW_ENGINE} with it")
+        raise Refused(f"--engine-files are the new engine's: leave --engine {OLD_ENGINE} out")
+    if a.make_engine_files and not new:
+        raise Refused(f"--make-engine-files are the new engine's: leave --engine {OLD_ENGINE} out")
     code = Path(a.code or ROOT).resolve()
     if not (code / "songcharter" / "cli.py").is_file():
         raise Refused(f"--code {code} is not a songcharter checkout")
@@ -919,7 +948,8 @@ def _cmd_run(a: argparse.Namespace, out: Path) -> int:
     golden = os.environ.get("SONGCHARTER_GOLDEN")
     work = Path(a.work or (Path(golden) if golden else cache.user_cache() / "golden") / default_work(refs)).resolve()
     ctx = Context(out=out, work=work, code=code, refs=refs, stems=stems, rerun=rerun, threads=a.threads, env=env,
-                  engine=a.engine, engine_files=Path(a.engine_files).resolve() if a.engine_files else None)
+                  engine=a.engine, engine_files=Path(a.engine_files).resolve() if a.engine_files else None,
+                  make_engine_files=a.make_engine_files)
     head = checkout(code)
     ctx.say(f"golden run: {len(songs)} songs from {code} ({(head['commit'] or '?')[:12]}"
             f"{', with changes' if head['dirty'] else ''}); rerun {', '.join(rerun) or 'none'}; kept folders in {work}"
@@ -1018,7 +1048,7 @@ def run_findings(old: dict, new: dict) -> list[dict]:
         return ", ".join(sorted({_short(t[by]) for t in songs(s).values() if t.get(by)})) or "?"
 
     def made(s: dict) -> str:
-        return (s.get("options") or {}).get("engine") or RUN_ENGINES[0]
+        return (s.get("options") or {}).get("engine") or OLD_ENGINE   # a run by the new one says so
 
     def commit(s: dict) -> str:
         return _short((s.get("code") or {}).get("commit"))
@@ -1326,10 +1356,12 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--stems", help="a separation cache (separate.py's <key>/ folders) to hard-link stems from when a "
                                    "kept folder is made")
     r.add_argument("--rerun", metavar="ENGINES", help=f"engines to run again for this run ({','.join(ENGINES)})")
-    r.add_argument("--engine", choices=RUN_ENGINES, default=RUN_ENGINES[0],
+    r.add_argument("--engine", choices=RUN_ENGINES, default=NEW_ENGINE,
                    help="who charts guitar and bass, as songcharter chart's --engine (default: %(default)s)")
-    r.add_argument("--engine-files", metavar="DIR", help="with --engine fretformer3: where its output is kept, outside the "
+    r.add_argument("--engine-files", metavar="DIR", help="fretformer3's: where its output is kept, outside the "
                    "repository (default: beside --work, its name with -fretformer3 after it)")
+    r.add_argument("--make-engine-files", action="store_true", help="fretformer3's: let the engine run for a song without "
+                   "kept files, and keep what it writes (else such a song stops the run)")
     r.add_argument("--songs", metavar="IDS", help="only these songs (comma-separated ids)")
     r.add_argument("--threads", type=int, metavar="N", help="threads for the models and BLAS (default: theirs)")
     d = sub.add_parser("diff", help="compare two summaries and write report.md and report.json")

@@ -105,7 +105,7 @@ export EVAL_DATA=...            # the reference set is $EVAL_DATA/refs (default:
 export SONGCHARTER_GOLDEN=...   # the kept work folders: $SONGCHARTER_GOLDEN/work (default: <user cache>/golden/work)
 export SONGCHARTER_AUTOCHART=... SONGCHARTER_ALLIN1_PYTHON=...   # the installs that made the kept folders
 git worktree add --detach /dev/shm/golden-old <the commit before the change>
-RERUN=""      # the same for both runs, e.g. RERUN="--rerun bass": see --rerun below
+RERUN=""      # the same for both runs, e.g. RERUN="--rerun drums": see --rerun below
 EXPECT=none   # or the parts the change was meant to touch, e.g. EXPECT=bass:hard
 rm -rf /dev/shm/golden/old /dev/shm/golden/new &&
 python -m eval.golden run --code /dev/shm/golden-old --out /dev/shm/golden/old --threads 2 $RERUN &&
@@ -113,13 +113,15 @@ python -m eval.golden run --out /dev/shm/golden/new --threads 2 $RERUN &&
 python -m eval.golden diff /dev/shm/golden/old /dev/shm/golden/new --expect $EXPECT
 ```
 
+These are the new engine's golden charts, made from its kept output (`--engine` below); the engine from 0.5 has its own,
+by the same three lines with `--engine fretformer2`, and against a release up to 0.5.1 those are the only ones.
 Each run must exit 0, and then the diff must exit 0; the `&&` stops at the first that does not. `run` passes the
 same `SONGCHARTER_SCAN_CHART` and `SONGCHARTER_AUTOCHART` to both builds (autochart from this checkout's
 `eval/tools/autochart`, and scan-chart from its `tools/scan-chart`, when they are unset). Without
 `SONGCHARTER_ALLIN1_PYTHON` the sections fall back to librosa, and `run` stops (exit 2): every star power phrase and
 solo would move.
 
-- **`run`** builds each song with `songcharter chart --levels all --takes 1 --device cpu --no-preview` from the checkout
+- **`run`** builds each song with `songcharter chart --engine E --levels all --takes 1 --device cpu --no-preview` from the checkout
   `--code` (default: this one), and writes the song folders, `summary.json`, `logs/` and `scores/` into `--out`. For
   each song, part and difficulty, the summary has the onsets, the notes and scan-chart's track hash, read through
   `scorer/scan_notes.cjs` as Clone Hero reads the folder (the hash covers the tempo map, star power, solos, drum fills
@@ -152,18 +154,24 @@ solo would move.
   a decode or separation that does not answer (their samples or settings changed) too: then delete the kept folders to
   make them again. A change to the separation's code alone does not show at all, because every run reads the kept
   stems.
-- **`--engine fretformer3`** builds the same songs with the new engine (guitar and bass, on its own beats). Its output is
-  made once and kept in `--engine-files` (default: beside `--work`, so `$SONGCHARTER_GOLDEN/work-fretformer3/<id>`), and
-  every later run is fed from it: the engine's bytes repeat within one boot of a machine, not always after a restart.
-  `SONGCHARTER_AUTOCHART` must be the engine folder that made them (`src3/` and `models3/` in it), or the run stops
-  (exit 2). Never commit them: they hold a song's notes. When `engines/fretformer3.py` or its two data files changed since
-  they were made, `run` warns and `diff` fails, as for the other engines: pass `--rerun guitar` to both runs (it makes the
-  guitar and the bass, 3 to 6 minutes a song). For a change to the charting path, compare both entries:
+- **`--engine`**: each engine for guitar and bass has golden charts of its own, and a run always tells the build which.
+  A change to the charting path is compared for both. `diff` flags two runs by different engines.
+  - **`fretformer3`, the new engine** (the default since 0.6.0, as songcharter's). Its charts are made from the engine's
+    kept output, never from a new run of it: the engine's bytes repeat within one boot of a machine, not always after a
+    restart. The kept files are in `--engine-files` (default: beside `--work`, so
+    `$SONGCHARTER_GOLDEN/work-fretformer3/<id>`). A song without them stops the run (exit 2) before anything is built;
+    `--make-engine-files` lets the engine run once for such a song and keeps what it writes (3 to 6 minutes a song).
+    `SONGCHARTER_AUTOCHART` must be the engine folder that made them (`src3/` and `models3/` in it), or the run stops
+    (exit 2). Never commit them: they hold a song's notes. When `engines/fretformer3.py` or its two data files changed
+    since they were made, `run` warns and `diff` fails, as for the other engines: pass `--rerun guitar` to both runs (it
+    makes the guitar and the bass; the kept files stay as they are).
+  - **`fretformer2`, the engine from 0.5**: its guitar take and bass are in the kept work folders. A checkout from
+    before 0.6.0's two engines (a release up to 0.5.1) can only be built with this one:
 
   ```sh
-  python -m eval.golden run --code /dev/shm/golden-old --out /dev/shm/golden/old3 --engine fretformer3 --threads 2 &&
-  python -m eval.golden run --out /dev/shm/golden/new3 --engine fretformer3 --threads 2 &&
-  python -m eval.golden diff /dev/shm/golden/old3 /dev/shm/golden/new3 --expect none
+  python -m eval.golden run --code /dev/shm/golden-old --out /dev/shm/golden/old2 --engine fretformer2 --threads 2 $RERUN &&
+  python -m eval.golden run --out /dev/shm/golden/new2 --engine fretformer2 --threads 2 $RERUN &&
+  python -m eval.golden diff /dev/shm/golden/old2 /dev/shm/golden/new2 --expect $EXPECT
   ```
 - **`diff`** compares two summaries. `--expect` names the parts the change was meant to touch: `none`, or parts and
   `part:difficulty` pairs. A part and difficulty whose hash changed, appeared or vanished is "changed" when it is
@@ -215,7 +223,7 @@ export EVAL_DATA=... SONGCHARTER_GOLDEN=...                      # as for the go
 export SONGCHARTER_AUTOCHART=... SONGCHARTER_ALLIN1_PYTHON=... SONGCHARTER_SCAN_CHART=...
 eval/build_refs.sh --set stress                                  # $EVAL_DATA/stress/<id>/ and <id>/alt/<md5>/
 python -m eval.golden run --refs $EVAL_DATA/stress --work $SONGCHARTER_GOLDEN/stress-work \
-    --out $SONGCHARTER_GOLDEN/stress-new --threads 2             # add --code CHECKOUT for another commit
+    --out $SONGCHARTER_GOLDEN/stress-new --threads 2 --engine fretformer2    # the baseline's engine; --code CHECKOUT for another commit
 python eval/stress.py score $SONGCHARTER_GOLDEN/stress-new       # stress_scores.json and the feel report
 python eval/stress.py compare eval/baseline/stress $SONGCHARTER_GOLDEN/stress-new   # exit 1 on a regression
 python eval/stress.py lyrics troop --run $SONGCHARTER_GOLDEN/stress-new            # the lyrics timing check
@@ -617,8 +625,11 @@ all. It is the baseline run as well: run it at the commit you mean to compare ag
 ```sh
 export SONGCHARTER_GOLDEN=$DEV/golden
 export SONGCHARTER_SCAN_CHART=$PWD/tools/scan-chart/scan.cjs     # or leave it unset
-.venv/bin/python -m eval.golden run --out $DEV/golden/base --threads 2 --stems $DEV/sepcache/cache
+.venv/bin/python -m eval.golden run --out $DEV/golden/base --threads 2 --stems $DEV/sepcache/cache --engine fretformer2
 ```
+
+The new engine's own files come after them, once: the same command with another `--out` and `--make-engine-files` in
+place of `--engine fretformer2` (3 to 6 minutes a song, into `$SONGCHARTER_GOLDEN/work-fretformer3`).
 
 Later runs cost about 6.5 minutes for the set (the kept folders are only read). Keep `--stems` out of them.
 
