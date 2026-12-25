@@ -46,11 +46,11 @@ def riff(n=40, start=5.0):
     return out
 
 
-NOTHING = {"trim": 0, "clip": 0, "spacing": 0, "limits": 0}
+NOTHING = {"clip": 0, "spacing": 0, "limits": 0}
 
 
-def same(engine, app, said=NOTHING, span=(1.0, END), end=END):
-    return C.same_notes(engine, app, span=span, audio_end=end, resolution=RES, said=said)
+def same(engine, app, said=NOTHING, end=END):
+    return C.same_notes(engine, app, audio_end=end, resolution=RES, said=said)
 
 
 def clean(got):
@@ -91,12 +91,6 @@ def test_a_planted_fault_in_the_notes_fails(name):
 
 def test_a_named_rule_explains_only_what_it_does():
     engine = riff()
-    # the trim: the stem starts at 6.1 s and stops at 14 s
-    inside = [o for o in engine if 6.1 <= o.t < 14.0]
-    n = len(engine) - len(inside)
-    assert clean(same(engine, inside, {**NOTHING, "trim": n}, (6.1, 14.0)))
-    lost_more = same(engine, inside[1:], {**NOTHING, "trim": n + 1}, (6.1, 14.0))
-    assert lost_more["unexplained"] == [[6.25, "gone", [0], None]]
     # the clip: the audio ends as the last note starts
     assert clean(same(engine, engine[:-1], {**NOTHING, "clip": 1}, end=14.75))
     assert same(engine, engine[:-1], {**NOTHING, "clip": 1}, end=14.80)["unexplained"]
@@ -132,8 +126,8 @@ def test_the_chord_limits_explain_their_own_answer_and_the_state_after_it():
 
 def test_a_removal_that_report_json_does_not_own_up_to_fails():
     engine = riff()
-    got = same(engine, engine[4:], NOTHING, (6.0, END))        # outside the stem's playing, but no trim was recorded
-    assert not got["unexplained"] and got["books"] == ["trim: 4 here, 0 in report.json"]
+    got = same(engine, engine[:-1], NOTHING, end=14.75)        # past the audio's end, but no clip was recorded
+    assert not got["unexplained"] and got["books"] == ["clip: 1 here, 0 in report.json"]
     assert same(engine, engine, {**NOTHING, "limits": 2})["books"] == ["limits: 0 here, 2 in report.json"]
 
 
@@ -143,11 +137,6 @@ def test_the_scripts_own_rules_are_what_the_app_does_today():
     apps = lambda f: tuple(sorted(-1 if x == OPEN else x for x in C.Q.limit_chord([OPEN if x < 0 else x for x in f], "expert")))   # noqa: E731
     assert len(frets) == 63 and all(C.limited(f) == apps(f) for f in frets)
     assert all((C.limited(f) != f) == C.breaks_limits(f) for f in frets)
-    rng = np.random.default_rng(3)
-    for k in range(30):
-        levels = np.where(rng.random(300) < 0.1, -20.0, -90.0) if k else np.full(5, -20.0)
-        assert C.played(levels) == pytest.approx(C.ASM.active_span(levels), abs=1e-9)
-    assert C.played(np.array([])) is None
     for before in frets:
         for note in frets:
             for gap in (64, 65, 66):
@@ -183,9 +172,10 @@ def notes_of(onsets):
 LEVELS = np.full(600, -20.0)       # a stem that plays for the whole minute
 
 
-def kept_song(folder, app=lambda onsets: onsets, seeds=C.SEEDS, said=None, levels=None, parts=("guitar",)):
+def kept_song(folder, app=lambda onsets: onsets, seeds=C.SEEDS, said=None, levels=None, parts=("guitar",), trimmed=None):
     """A song's kept folder: the engine's part(s) twice, the app's 2.5 s later and, for `seeds`, changed by `app`; report.json
-    says of `seeds` that the rules did what `said` has. `levels`: the stems'."""
+    says of `seeds` that the rules did what `said` has, and that the stem's silence took the onsets `trimmed` (None: that the app
+    did not trim). `levels`: the stems'."""
     sections = {"guitar": "ExpertSingle", "bass": "ExpertDoubleBass"}
     for seed in C.SEEDS:
         does = {**NOTHING, **(said or {})} if seed in seeds else NOTHING
@@ -195,7 +185,8 @@ def kept_song(folder, app=lambda onsets: onsets, seeds=C.SEEDS, said=None, level
         (folder / f"seed{seed}" / "report.json").write_text(json.dumps({
             "lead_in": {"pad_seconds": PAD}, "audio": {"samples": int(END * A.SAMPLE_RATE)},
             "parts": {p: {"quantize": {"expert": {"dropped": does["spacing"], "limited": does["limits"]}},
-                          "trimmed": {"stem": p, "onsets": {"expert": [0.0] * does["trim"]}},
+                          **({"trimmed": {"stem": p, "onsets": {"expert": trimmed} if trimmed else {}}}
+                             if trimmed is not None and seed in seeds else {}),
                           "clipped": {"levels": {"expert": {"onsets_dropped": does["clip"]}}}} for p in parts}}))
     np.savez(folder / "levels.npz", **{"guitar": LEVELS, "bass": LEVELS, **(levels or {})})
     return C.check_song(folder, {"parts": list(parts)})
@@ -227,22 +218,39 @@ def test_each_count_of_report_json_reaches_check_1(scan_chart, tmp_path, rule):
     assert clean(got["seed 1 guitar"]) and got["seed 2 guitar"]["books"] == [f"{rule}: 0 here, 2 in report.json"]
 
 
-def test_a_part_is_trimmed_by_its_own_stem(scan_chart, tmp_path):
-    late = np.where(np.arange(600) < 60, -80.0, -20.0)                    # the bass comes in at 6 s, the guitar plays throughout
+def test_a_note_gone_in_a_silent_stem_is_unexplained(scan_chart, tmp_path):
+    """The bass's stem comes in at 6 s, and the app leaves the bass's notes before that out: they are lost, whether report.json
+    owns up to a trim or not, and the report's first line says that not everything held."""
+    late = {"bass": np.where(np.arange(600) < 60, -80.0, -20.0)}
     cut = lambda onsets: [o for o in onsets if o.t >= 5.8]                # noqa: E731
-    got = kept_song(tmp_path / "a", cut, said={"trim": 4}, levels={"bass": late}, parts=("bass",))
-    assert all(clean(x) and x["counts"]["trim"] == 4 for x in got.values())
-    got = kept_song(tmp_path / "b", cut, said={"trim": 4}, levels={"bass": late}, parts=("guitar",))
-    assert all(len(x["unexplained"]) == 4 for x in got.values())
+    gone = [[5.0, "gone"], [5.25, "gone"], [5.5, "gone"], [5.75, "gone"]]
+    for name, trimmed, books in (("a", None, []), ("b", [5.0, 5.25, 5.5, 5.75], [
+            "the bass was trimmed by the bass stem (4 onsets), and the app does not trim the engine's parts"])):
+        got = kept_song(tmp_path / name, cut, levels=late, parts=("bass",), trimmed=trimmed)
+        assert all([u[:2] for u in x["unexplained"]] == gone and x["books"] == books for x in got.values()), name
+        results = everything()
+        results["creep"]["check1"].update(got)
+        text, ok = C.render("public6", results, [], {})
+        assert not ok and "**NOT everything held.**" in text and "- unexplained: creep seed 1 bass at 5.0 s: gone" in text
+        assert ("- the counts disagree: creep seed 2 bass: the bass was trimmed by" in text) == bool(books)
 
 
-def test_a_wrong_trim_in_the_app_does_not_explain_itself(scan_chart, tmp_path, monkeypatch):
-    """An app whose active_span ends 50 s early drops notes, and says so in report.json: they are lost all the same."""
-    real = C.ASM.active_span
-    monkeypatch.setattr(C.ASM, "active_span", lambda levels, *a: (real(levels, *a)[0], real(levels, *a)[1] - 50))
+def test_a_trim_of_the_engines_part_fails_even_where_it_took_nothing(scan_chart, tmp_path):
+    got = kept_song(tmp_path, seeds=(2,), trimmed=[])
+    assert clean(got["seed 1 guitar"]) and not got["seed 2 guitar"]["unexplained"]
+    assert got["seed 2 guitar"]["books"] == [
+        "the guitar was trimmed by the guitar stem (0 onsets), and the app does not trim the engine's parts"]
+    results = everything()
+    results["creep"]["check1"].update(got)
+    said = C.summarise("public6", results)
+    assert said["check1"]["unexplained"] == said["check1"]["added"] == [] and said["check1"]["verdict"] == "FAILS"
+    text, ok = C.render("public6", results, [], {})
+    assert not ok and "**NOT everything held.**" in text
+    assert "- the counts disagree: creep seed 2 guitar: the guitar was trimmed by the guitar stem (0 onsets)" in text
+
+
+def test_a_wrong_chord_limit_in_the_app_does_not_explain_itself(monkeypatch):
     monkeypatch.setattr(C.Q, "limit_chord", lambda frets, level: (min(frets),))
-    got = kept_song(tmp_path, lambda onsets: [o for o in onsets if o.t < 10.05], said={"trim": 19})
-    assert all(len(x["unexplained"]) == 19 and x["books"] for x in got.values())
     assert C.limited((0, 1, 2, 4)) == (0, 1, 3)
 
 
@@ -355,7 +363,6 @@ def test_engine_files_of_something_else_are_refused(tmp_path, field, value, says
 # ------------------------------------------------------------------------------------------ one whole song
 
 BEATS = set(range(118))              # the stand-in engine's notes, one a beat of half a second from 0.0
-TRIMMED = set(range(9))              # its strings come in at 4.5 s: the app takes these
 LEFT_OUT = {                         # what each file lacks, so that no two of them give the same number
     ("engine 1", "guitar"): {20, 21}, ("engine 2", "guitar"): set(range(30, 50)),
     ("engine 1", "bass"): {25, 26, 27}, ("engine 2", "bass"): set(range(60, 90)),
@@ -400,7 +407,7 @@ def whole_song(tmp_path, monkeypatch, scan_chart, own_cache):                   
     texts = {"human": whole, "old": whole}
     for (who, part), gone in LEFT_OUT.items():
         if who in texts:
-            texts[who] = leave_out(texts[who], part, gone, 0 if part == "drums" else len(TRIMMED))
+            texts[who] = leave_out(texts[who], part, gone)
     (human / "notes.chart").write_text(texts["human"])
     assert texts["old"].count("  0 = TS 4\n") == 1                    # v0.5.0's lines are wrong, and it counts half as fast
     (places.old / label / "notes.chart").write_text(texts["old"].replace("  0 = TS 4\n", "  0 = TS 3\n"))
@@ -469,9 +476,8 @@ def test_a_whole_song_from_the_engines_files_to_its_numbers(whole_song):
     assert {s: m["gate_ok"] for s, m in made["seeds"].items()} == {"1": True, "2": False}
     got = json.loads((kept / "song.json").read_text())
     assert set(got["check1"]) == {f"seed {s} {p}" for s in C.SEEDS for p in C.STRINGS}
-    for what, x in got["check1"].items():                            # the song's strings start late: the trim takes the lead
-        assert clean(x) and x["counts"]["trim"] == 9, what
-        assert x["app_onsets"] == x["onsets"] - len(TRIMMED), what
+    for what, x in got["check1"].items():                            # the strings' stems play from 4.5 s: all the notes stay
+        assert clean(x) and x["app_onsets"] == x["onsets"], what
     for seed in C.SEEDS:                                             # each seed's own engine file
         for part in C.STRINGS:
             assert (kept / f"engine-seed{seed}" / part / "notes.chart").read_bytes() == Path(
@@ -482,13 +488,13 @@ def test_a_whole_song_from_the_engines_files_to_its_numbers(whole_song):
     def f1(ours, theirs):
         return pytest.approx(2 * len(ours & theirs) / (len(ours) + len(theirs)), abs=2e-4)
     for part in C.STRINGS:
-        human, old = (BEATS - TRIMMED - LEFT_OUT[who, part] for who in ("human", "old"))
-        engine = [BEATS - {0} - LEFT_OUT[f"engine {seed}", part] for seed in C.SEEDS]     # 0.0 s is before the human's first
+        human, old = (BEATS - LEFT_OUT[who, part] for who in ("human", "old"))
+        engine = [BEATS - LEFT_OUT[f"engine {seed}", part] for seed in C.SEEDS]
         row = got["scores"][part]
         assert [x["f1"] for x in row["f3"]] == [f1(e, human) for e in engine], part
-        assert [x["f1"] for x in row["app"]] == [f1(e - TRIMMED, human) for e in engine], part
+        assert [x["f1"] for x in row["app"]] == [f1(e, human) for e in engine], part       # the app lost nothing
         assert row["old"]["f1"] == f1(old, human), part
-        numbers = [x["f1"] for x in [*row["f3"], *row["app"], row["old"]]]
+        numbers = [x["f1"] for x in [*row["f3"], row["old"]]]
         assert min(abs(a - b) for k, a in enumerate(numbers) for b in numbers[:k]) > 0.002, (part, numbers)
     hits = set(range(len({n["tick"] for n in C.S.tracks_by_key(C.S.scan(str(kept / "seed1")))["drums", "expert"]})))
     human, old = (hits - LEFT_OUT[who, "drums"] for who in ("human", "old"))
@@ -499,16 +505,30 @@ def test_a_whole_song_from_the_engines_files_to_its_numbers(whole_song):
     assert got["rates"]["tempo_ratio"] == pytest.approx(2.0, abs=0.02)
     assert C.summarise("public6", {label: got})["check1"]["verdict"] != "HOLDS"                # five songs are not there
 
-    # the audio 200 ms from where the lead-in says: the chart is scored where its audio is, and that is said
     def measured(change, name="made.json"):
+        def edited(text):
+            new = json.loads(text)
+            change(new)
+            return json.dumps(new)
+        return remeasured(name, edited)
+
+    def remeasured(name, edited):
         text = (kept / name).read_text()
-        new = json.loads(text)
-        change(new)
-        (kept / name).write_text(json.dumps(new))
+        (kept / name).write_text(edited(text))
         try:
             return C.measure_song("public6", label, places)
         finally:
             (kept / name).write_text(text)
+
+    # the app's chart and the engine's file give the same number now, so each is changed alone: only its own arm moves
+    human, engine = BEATS - LEFT_OUT["human", "guitar"], sorted(BEATS - LEFT_OUT["engine 1", "guitar"])
+    less = f1(set(engine[:50] + engine[60:]), human)
+    for name, arm, other in (("seed1/notes.chart", "app", "f3"), ("engine-seed1/guitar/notes.chart", "f3", "app")):
+        new = remeasured(name, lambda text: leave_out(text, "guitar", range(50, 60)))
+        assert new["scores"]["guitar"][arm][0]["f1"] == less != new["scores"]["guitar"][other][0]["f1"]
+        assert new["scores"]["guitar"][other] == got["scores"]["guitar"][other], name
+        assert not clean(new["check1"]["seed 1 guitar"]) and clean(new["check1"]["seed 2 guitar"])
+    # the audio 200 ms from where the lead-in says: the chart is scored where its audio is, and that is said
     lag = made["seeds"]["1"]["lag_ms"]
     off = measured(lambda m: m["seeds"]["1"].update(lag_ms=lag - 200))
     assert off["scores"]["guitar"]["app"][0]["f1"] < 0.1 and off["lines"]["app"][0] < 0.1
@@ -523,7 +543,7 @@ def test_a_whole_song_from_the_engines_files_to_its_numbers(whole_song):
 # ------------------------------------------------------------------------------------------ check 2 and the count of songs
 
 SAME = {"onsets": 10, "app_onsets": 10, "max_ms": 1.0, "unexplained": [], "added": [], "books": [], "rules": {},
-        "counts": {k: 0 for k in ("trim", "clip", "spacing", "limits", "after")}}
+        "counts": {k: 0 for k in ("clip", "spacing", "limits", "after")}}
 
 
 def song_result(label, parts=None, check1=None, **change):
@@ -597,14 +617,6 @@ def test_audio_off_its_lead_in_is_in_the_first_line():
     text, ok = C.render("public6", results, [], {})
     assert not ok and "**The bars held, 1 of the charts with audio off its lead-in.**" in text
     assert "creep, seed 1: the audio is 2460.0 ms late, the lead-in 2500.0 ms" in text
-
-
-def test_what_the_trim_took_stands_beside_the_verdict():
-    trimmed = {**SAME, "counts": {**SAME["counts"], "trim": 3}, "rules": {"trim": [50.04, 58.0, 59.96]}}
-    results = everything()
-    assert "one by one: nothing." in C.render("public6", results, [], {})[0]
-    results["creep"]["check1"]["seed 2 bass"] = trimmed
-    assert "one by one: creep seed 2 bass 3, from 50.0 s to 60.0 s." in C.render("public6", results, [], {})[0]
 
 
 def test_the_lower_levels_are_shown_of_songs_counted_twice_as_fast():
@@ -723,14 +735,14 @@ def test_the_silence_verdict_needs_both_the_mean_and_the_low_end():
     assert C.silence_verdict({"a": 0.1, "b": None}, ["a", "b"]).verdict == "NO VERDICT"
 
 
-def test_silence_is_the_test_behind_the_warning(scan_chart, tmp_path):
-    """27 dB under the stem's P95 is silent for the warning (25 dB) and not for the trim (30 dB)."""
+def test_silence_is_the_test_behind_the_count(scan_chart, tmp_path):
+    """27 dB under the stem's P95 is silent for report.json's count (25 dB) and not for the trim of other parts (30 dB)."""
     levels = np.full(600, -20.0)
     levels[100:200], levels[300:310] = -47.0, -44.0
     scan = C.S.scan(str(chart_file(tmp_path / "a", {"ExpertSingle": [(t, "N 1 0") for t in (5.0, 9.0, 12.0, 18.5, 30.5)]}, PAD)))
     ticks = C.silent_ticks(scan, "guitar", PAD, levels)
     assert ticks == {round((t + PAD) * 384) for t in (12.0, 18.5)}
-    assert C.ASM.active_span(levels) == C.played(levels) == (-0.2, 60.05)
+    assert C.ASM.active_span(levels) == (-0.2, 60.05)
 
 
 def test_the_notes_over_silence_by_hand(scan_chart, tmp_path):

@@ -203,7 +203,7 @@ input file ──ffmpeg (bundled), gapless──► mix: 44.1 kHz stereo float32
 - **GPU memory.** Free GPU memory between stages. Log peak VRAM per stage in `doctor.json` and in the UI. Tell the user about any CPU fallback (critique G15).
 - **Silence.** A part loses its onsets before its stem first plays and after it last plays (`assemble.active_span`,
   §2.8) [code]. Onsets in a silence inside the song are only reported: the critique's "no notes inside silences longer
-  than about 4 s" (G9) is untested and open (§9, Q23).
+  than about 4 s" (G9) is untested and open (§9, Q23). The new engine's parts lose nothing to a silent stem (§2.8).
 - **Absent parts.** A part whose stem never shows activity is omitted, together with its `diff_*` key (critique G3; `ini.py` already writes keys only for charted instruments [code]). Thresholds come from the stress set (§5, M5) [untested]. As built, the pipeline leaves out a part whose engine finds no note, with a warning; a part with a few notes in a silent stem is still charted [code].
 
 ### 2.0 Code status [code]
@@ -881,8 +881,8 @@ input file ──ffmpeg (bundled), gapless──► mix: 44.1 kHz stereo float32
      evenly, but this part can have notes there. A bar is filled up in front of them instead.
    - **A part with `"place": "given"`** keeps each note's position in the beat, to the tick, and its sustains' ends
      (`_place_given`): no slots, no offset, no tap rule and no fast-chord rule (§2.6). The chord limits, the shortest
-     sustain, the spacing, the trim where the stem is silent (§2.8), the clip at the audio's end and the final check
-     stay. Its source must be on the same beats, within 1 ms, or it is an InputError.
+     sustain, the spacing, the trim where the stem is silent (§2.8; off for the new engine's parts), the clip at the
+     audio's end and the final check stay. Its source must be on the same beats, within 1 ms, or it is an InputError.
    - **Every other part** (ADTOF's drums) snaps to 8 straight and 6 triplet slots a beat, always, with its own offset
      measured on these beats: nothing tested whether the beats are slow for its notes.
    - **Lyrics** take the coarse slots (§2.15) when the beats run at twice allin1's rate (`given_lyric_octave`:
@@ -1821,7 +1821,7 @@ to detect, from the guitar's pick noise, where our chart is too sparse, and to f
 ced7d2a. The fair test of 2026-12-24 chose it for guitar and bass. autochart.py, its driver and its folders are unchanged.
 - **In a chart** (`pipeline.Options.engine`, one word for guitar and bass together) [code]: one stage where the guitar's is,
   after the audio arrays are let go, reads `work/decode.wav` and makes the parts asked for; `assemble.json` gets its
-  `beats.json` as the grid and `"place": "given"` for its parts (§2.3, step 8). The bass rules do not run, and the drums stay
+  `beats.json` as the grid, and `"place": "given"` (§2.3, step 8) and `"trim_silence": false` (§2.8) for its parts. The bass rules do not run, and the drums stay
   ADTOF's, on those beats. The stage has its first part's name, which the page has words for. The drums alone never need it.
   With `fretformer2` every config, record and cache key is what it was.
 - **Who charts when nobody chooses** (0.6.0) [code; decision, the owner's bar on the 24 songs, met]: `remembered.FIRST_ENGINE`,
@@ -1944,6 +1944,20 @@ ced7d2a. The fair test of 2026-12-24 chose it for guitar and bass. autochart.py,
     is trimmed if Expert would lose every note, and a part's `trim_silence` turns it off [code]. On the test song this
     removes the 2 trailing bass notes (402.503 and 405.038 s); 25 and 30 dB give the same trim. Onsets in a silence
     inside the song are only warned about (§9, Q23) [here, review].
+  - **The new engine's guitar and bass are not trimmed** (`"trim_silence": false`, which the pipeline writes for them)
+    [code]. On 24 songs the trim took 39 to 105 of its guitar notes off five of them; four of those songs scored lower
+    for it (docs/reports/f3-proof.md). 74.5 % of its guitar notes over a silent stem had a human partner, against 85.6 %
+    of the others: the separation can put a guitar into another stem. Of what the trim takes from the old engine 15.9 %
+    had one, so there it stays.
+    - The same key ends the warning and the preview's "notes in silence" flag, as neither means a fault there;
+      report.json's `silent_onsets` still has the count, and the gap flag stays.
+    - **What it costs:** on a song where the guitar rests while others play, the engine's stray notes stay. Of the five
+      songs one, f01, scored better with the trim (6 % of its notes over silence had a partner). Nothing in the app
+      tells such a song from the others. Read again without the trim, guitar is +0.0003 F1@50 (-0.0001 to +0.0009) from the
+      engine's own files, where it was -0.0048; f01 fell from .777 to .756, as only 4 of the 137 notes it got back had a partner.
+    - A rule for where the whole song is silent (nothing at -60 dBFS around the note, before the first sound or after
+      the last) took none of 201,861 onsets in 228 kept charts, so it is not built. In two songs padded with 45 s of
+      digital silence before, in the middle and after, the engine wrote no note there. Hiss and crowd noise: not tried.
   - Fill held notes the stem plays but STRUM missed (16 gaps of ≥ 2 s) with v1's HFC onset rule [untested].
 - **Goal 2:**
   - Our rule engine is the product engine. Score it on the 5 bass references (F1@50 after offset removal, lane-direction κ), with STRUM onsets plus pYIN re-lane scored beside it as a benchmark only.

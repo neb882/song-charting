@@ -40,10 +40,8 @@ work folder).
 
 **Check 1, same notes.** No human chart is read. Both charts are read by scan-chart, not by the app's importer. An engine's
 onset and the app's are the same when they are within 5 ms once the lead-in of report.json is taken off. What differs is put down to
-a named rule only when that rule, worked out by this script's own code (played, limited, game_state) from the engine's file and
-the stem's levels, gives exactly that. The levels alone are assemble.frame_levels':
-  trim      the onset lies outside the part of the song where its stem plays (30 dB under its P95). How many, and from when to
-            when, stands beside the verdict: a stem that lost its instrument would explain a lost end
+a named rule only when that rule, worked out by this script's own code (limited, game_state) from the engine's file, gives
+exactly that:
   clip      it starts in the audio's last millisecond or later
   spacing   it follows the note before it by less than 20 ms
   limits    the engine's chord breaks the Expert limits (3 notes, a span of 3, no open note in a chord), and the app's is what
@@ -51,6 +49,9 @@ the stem's levels, gives exactly that. The levels alone are assemble.frame_level
   after     strum or HOPO only: the note before it was changed by one of these, and the state is the one the game gives
 Everything else is unexplained; an onset of the app's without an engine's is added. How often each rule acted must also be
 what report.json says ("books"): an app that removes a note for a reason of its own cannot hide behind a rule.
+**A silent stem is no rule**: the app does not trim the engine's parts (DESIGN.md 2.8), so a note gone where its stem is silent
+is unexplained, and a report.json that has a trim of such a part at all fails the check, whatever the trim took. In reading 1 of
+the 24 songs the app still trimmed them, and `trim` was a named rule here (docs/reports/f3-proof.md).
 Sustains are not compared.
 
 **Check 2, our rules cost nothing.** eval/scorer/feel.py's measures against the human chart, the seeds averaged, the songs
@@ -58,9 +59,9 @@ resampled. The app's charts and v0.5.0's are read where their audio is, by the s
 one whose audio lies over LAG_MS from its lead-in is named in the first line. The row on moved drum hits is report.json's
 count in both; and the app's chart itself must agree with that count (`drums_apart`), or the row fails.
 
-**Notes over silence.** assemble has two tests for a silent stem: active_span at 30 dB, which the trim uses, and
-silent_onsets at 25 dB, which its warning uses ("onsets where the stem is silent"). This is the second. The count must be
-report.json's. It is a measurement only.
+**Notes over silence.** assemble has two tests for a silent stem: active_span at 30 dB, for the trim of the other parts, and
+silent_onsets at 25 dB, for report.json's count of the notes that stand where their stem is silent. This is the second. The
+count must be report.json's. It is a measurement only.
 
 The 24 songs are read once. A second reading needs --reading 2 and --because, and the report says so."""
 from __future__ import annotations
@@ -117,7 +118,7 @@ SONGS = {
 # ---------------------------------------------------------------------------------------- the bars, fixed before any number
 SAME_S = 0.005          # check 1: an onset is present within this
 CHECK1 = ("every onset is present within 5 ms, with the same frets and strum/HOPO/tap state, except those a named rule "
-          "removed or changed (silent-stem trim, clip, chord limits, 20 ms spacing), listed per song: 0 unexplained, 0 added")
+          "removed or changed (clip, chord limits, 20 ms spacing), listed per song: 0 unexplained, 0 added")
 
 
 @dataclass(frozen=True)
@@ -145,10 +146,11 @@ LAG_MS = 2.0                         # how far a chart's audio may lie from its 
 TWICE = (1.8, 2.2)                   # the app's tempo over v0.5.0's on a song counted at twice the speed (no bar)
 DRUMS_APART = 0.02                   # how far report.json's share of moved hits and the chart's own may differ (no bar)
 
-# The named rules as they were when the bars were fixed. An app with others is not what the bars are about.
+# The named rules as they were when the bars were fixed. An app with others is not what the bars are about. (The trim is for
+# ADTOF's drums alone.)
 RULES_FIXED = {"trim dB": 30.0, "silent dB": 25.0, "silent window": (-0.05, 0.20), "level frame": 0.1, "clip margin": 0.001,
                "strum spacing": 0.020, "hopo spacing": 0.020, "hopo threshold": 65 / 192, "expert chord": (3, 3, 4)}
-TRIM_SLACK_S = CLIP_SLACK_S = SAME_S  # an edge is compared on the engine's own time, which the app may have moved this far
+CLIP_SLACK_S = SAME_S                # the edge is compared on the engine's own time, which the app may have moved this far
 SPACING_SLACK_S = 0.002              # two notes this near each other move together; a tick is under 2 ms
 
 
@@ -424,17 +426,6 @@ def breaks_limits(frets: tuple[int, ...]) -> bool:
     return len(frets) > notes or max(frets) - min(frets) > span or (len(frets) > 1 and -1 in frets)
 
 
-def played(levels: np.ndarray) -> tuple[float, float] | None:
-    """From when to when (seconds of the input) the trim leaves an onset: from the stem's first frame within 30 dB of its P95 to
-    the end of the last, each edge wider by the window around an onset. None for an empty stem."""
-    if not len(levels):
-        return None
-    before, after = RULES_FIXED["silent window"]
-    frame, floor = RULES_FIXED["level frame"], np.percentile(levels, 95) - RULES_FIXED["trim dB"]
-    loud = [k for k, level in enumerate(levels) if level >= floor]
-    return loud[0] * frame - after, (loud[-1] + 1) * frame - before
-
-
 def game_state(before: Onset | None, note: Onset, resolution: int) -> str:
     """How Clone Hero plays a note that carries no mark of its own, after `before`: a single note close behind another that
     is not the same single note is a HOPO."""
@@ -442,11 +433,10 @@ def game_state(before: Onset | None, note: Onset, resolution: int) -> str:
     return "hopo" if close and len(note.frets) == 1 and note.frets != before.frets else "strum"
 
 
-def same_notes(engine: list[Onset], app: list[Onset], *, span: tuple[float, float] | None, audio_end: float,
-               resolution: int, said: dict[str, int] | None = None) -> dict:
-    """Check 1 for one part: every engine onset against the app's (the module docstring). `span`: where the stem plays,
-    `audio_end`: the song's length, both in seconds of the input; `resolution`: the app's chart's. `said`: how often
-    report.json says each rule acted."""
+def same_notes(engine: list[Onset], app: list[Onset], *, audio_end: float, resolution: int,
+               said: dict[str, int] | None = None) -> dict:
+    """Check 1 for one part: every engine onset against the app's (the module docstring). `audio_end`: the song's length in
+    seconds of the input; `resolution`: the app's chart's. `said`: how often report.json says each rule acted."""
     pairs = dict(S.pair([o.t for o in engine], [o.t for o in app], SAME_S))
     spaced, last = set(), None                 # the engine's onsets that the 20 ms rule takes
     for i, o in enumerate(engine):
@@ -455,7 +445,7 @@ def same_notes(engine: list[Onset], app: list[Onset], *, span: tuple[float, floa
             spaced.add(i)
         else:
             last = i
-    rules = {k: [] for k in ("trim", "clip", "spacing", "limits", "after")}
+    rules = {k: [] for k in ("clip", "spacing", "limits", "after")}
     unexplained, touched = [], set()
     for i, o in enumerate(engine):
         at = round(o.t, 3)
@@ -463,8 +453,6 @@ def same_notes(engine: list[Onset], app: list[Onset], *, span: tuple[float, floa
             continue
         if i in spaced:
             why = "spacing"
-        elif span is not None and not span[0] + TRIM_SLACK_S <= o.t < span[1] - TRIM_SLACK_S:
-            why = "trim"
         elif o.t > audio_end - RULES_FIXED["clip margin"] - CLIP_SLACK_S:
             why = "clip"
         else:
@@ -490,11 +478,11 @@ def same_notes(engine: list[Onset], app: list[Onset], *, span: tuple[float, floa
     added = [round(a.t, 3) for j, a in enumerate(app) if j not in used]
     apart = [abs(app[j].t - engine[i].t) * 1000 for i, j in pairs.items()]
     counts = {k: len(v) for k, v in rules.items()}
-    # the limits act before the trim, so report.json's count has the chords that went later
-    counts["limits (before the trim)"] = sum(breaks_limits(o.frets) for i, o in enumerate(engine) if i not in spaced)
+    # the limits act before the clip, so report.json's count has the chords that went later
+    counts["limits (before the clip)"] = sum(breaks_limits(o.frets) for i, o in enumerate(engine) if i not in spaced)
     books = []
-    for rule, here in (("trim", counts["trim"]), ("clip", counts["clip"]), ("spacing", counts["spacing"]),
-                       ("limits", counts["limits (before the trim)"])):
+    for rule, here in (("clip", counts["clip"]), ("spacing", counts["spacing"]),
+                       ("limits", counts["limits (before the clip)"])):
         if said is not None and said.get(rule) != here:
             books.append(f"{rule}: {here} here, {said.get(rule)} in report.json")
     return {"onsets": len(engine), "app_onsets": len(app), "max_ms": round(max(apart, default=0.0), 2), "counts": counts,
@@ -505,14 +493,13 @@ def said_of(report: dict, part: str) -> dict[str, int]:
     """How often each named rule acted on the part's Expert, by report.json."""
     p = report["parts"][part]
     q = p["quantize"]["expert"]
-    return {"trim": len((p.get("trimmed") or {}).get("onsets", {}).get("expert") or []),
-            "clip": ((p.get("clipped") or {}).get("levels", {}).get("expert") or {}).get("onsets_dropped", 0),
+    return {"clip": ((p.get("clipped") or {}).get("levels", {}).get("expert") or {}).get("onsets_dropped", 0),
             "spacing": q["dropped"], "limits": q["limited"]}
 
 
 def check_song(kept: Path, made: dict) -> dict:
     """Check 1 on the song's charts: {"seed 1 guitar": same_notes's}. No human chart is opened."""
-    levels, out = np.load(kept / "levels.npz"), {}
+    out = {}
     for seed in SEEDS:
         report = read_json(kept / f"seed{seed}" / "report.json")
         app = S.scan(str(kept / f"seed{seed}"))
@@ -520,15 +507,14 @@ def check_song(kept: Path, made: dict) -> dict:
         for part in [p for p in made["parts"] if p in STRINGS]:
             engine = onsets(S.scan(str(kept / f"engine-seed{seed}" / part)), part)
             ours = onsets(app, part, pad)
-            if part not in report["parts"]:      # the engine wrote nothing, and the part was left out
-                said, span = {"trim": 0, "clip": 0, "spacing": 0, "limits": 0}, None
-            else:
-                said, span = said_of(report, part), played(levels[part])
-            got = same_notes(engine, ours, span=span, audio_end=report["audio"]["samples"] / A.SAMPLE_RATE,
-                             resolution=app["resolution"], said=said)
-            stem = ((report["parts"].get(part) or {}).get("trimmed") or {}).get("stem", part)
-            if stem != part:
-                got["books"].append(f"the {part} was trimmed by the {stem} stem")
+            here = report["parts"].get(part)     # None: the engine wrote nothing, and the part was left out
+            said = said_of(report, part) if here else {"clip": 0, "spacing": 0, "limits": 0}
+            got = same_notes(engine, ours, audio_end=report["audio"]["samples"] / A.SAMPLE_RATE, resolution=app["resolution"],
+                             said=said)
+            if here and "trimmed" in here:
+                took = len(here["trimmed"]["onsets"].get("expert") or [])
+                got["books"].append(f"the {part} was trimmed by the {here['trimmed']['stem']} stem ({took} onsets), and the app "
+                                    "does not trim the engine's parts")
             out[f"seed {seed} {part}"] = got
     return out
 
@@ -575,7 +561,7 @@ def limits_only(notes: list[dict]) -> list[dict]:
 
 
 def silent_ticks(scan: dict, part: str, pad_s: float, levels: np.ndarray) -> set[int]:
-    """The ticks of the part's Expert notes that stand where its stem is silent, by the test behind assemble's warning."""
+    """The ticks of the part's Expert notes that stand where its stem is silent, by the test behind report.json's count."""
     return {o.tick for o in onsets(scan, part, pad_s) if ASM.silent_onsets([o.t], levels, ASM.LEVEL_FRAME_S)}
 
 
@@ -904,19 +890,16 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
     out += ["## Check 1, the same notes", "", f"Bar: {CHECK1}.", "",
             f"**{c['verdict']}**: {c['files']} of {c['wanted']} files, {c['onsets']} onsets, {len(c['unexplained'])} unexplained, "
             f"{len(c['added'])} added, at most {c['max_ms']} ms apart.", ""]
-    cut = [(f"{s} {name}", v["rules"]["trim"]) for s, r in sorted(results.items()) for name, v in r["check1"].items()
-           if v["counts"]["trim"]]
-    out += ["Taken by the trim, to be looked at one by one: " + ("; ".join(
-        f"{k} {len(at)}, from {min(at):.1f} s to {max(at):.1f} s" for k, at in cut) or "nothing") + ".", ""]
+    out += ["A silent stem is no named rule: the app does not trim these parts, and a note gone there is unexplained.", ""]
     out += [f"Missing: {', '.join(c['missing'])}", ""] if c["missing"] else []
     out += [f"Not in the set: {', '.join(c['strangers'])}", ""] if c["strangers"] else []
     out += [f"- unexplained: {k} at {t} s: {what}, {a} -> {b}" for k, t, what, a, b in c["unexplained"]]
     out += [f"- added: {k} at {t} s" for k, t in c["added"]] + [f"- the counts disagree: {k}: {b}" for k, b in c["books"]]
-    out += ["", *head("song | file | onsets | trim | clip | 20 ms | limits | state after one | most ms")]
+    out += ["", *head("song | file | onsets | clip | 20 ms | limits | state after one | most ms")]
     for s, r in sorted(results.items()):
         for name, v in r["check1"].items():
             n = v["counts"]
-            cells = [s, name, v["onsets"], *(n[k] for k in ("trim", "clip", "spacing", "limits", "after")), v["max_ms"]]
+            cells = [s, name, v["onsets"], *(n[k] for k in ("clip", "spacing", "limits", "after")), v["max_ms"]]
             out.append(f"| {' | '.join(map(str, cells))} |")
     out += ["", "Charts the app's own gate refused: " + (", ".join(got["refused"]) or "none") + ".",
             "Charts whose audio is not where their lead-in says: " + ("; ".join(got["audio_off"]) or "none") + ".", ""]
@@ -957,7 +940,7 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
             f"| mean | {num(ln['app'], '%.3f')} | {num(ln['old'], '%.3f')} |", "",
             "**Trigger: " + ("cannot tell" if ln["trigger"] is None else "HIT" if ln["trigger"] else "not hit") + f"** {ln['why']}", ""]
     q = got["silence"]
-    out += ["## Notes over silence", "", f"Bar: {q.bar}. The test is the one behind assemble's warning (silent_onsets, "
+    out += ["## Notes over silence", "", f"Bar: {q.bar}. The test is the one behind report.json's count (silent_onsets, "
             f"{ASM.SILENT_DB:.0f} dB under the stem's P95 from 50 ms before to 200 ms after the note).", "",
             f"**{q.verdict}** {q.why}: {q.words}: {num(mean(list(q.values.values())), '%+.4f')} {ends_of(q)}, {len(q.values)} songs.", ""]
     for part in STRINGS:

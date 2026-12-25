@@ -2795,14 +2795,17 @@ def test_a_part_written_on_the_given_beats_keeps_every_place_fret_and_state(give
     assert [tm.tick_to_sec(n.tick) - pad for n in ours] == pytest.approx(true, abs=0.0031)
 
 
-def test_a_placed_part_is_still_trimmed_in_silence_and_clipped_at_the_audios_end(given_song, tmp_path):
-    """Keeping every place does not keep an engine's false notes: the guitar loses those before its stem first plays
-    and after it stops, and only those. The bass, which has no stem to trim by, plays on past the audio: its last
-    sustain ends inside it and the note after it goes, so the final check passes."""
+@pytest.mark.parametrize("trim", [True, False])
+def test_a_silent_stem_takes_a_placed_parts_notes_only_with_its_trim_and_the_audios_end_clips_it(given_song, tmp_path, trim):
+    """The guitar stem plays from 5 to 40 s, but for a silence from 20 to 25 s, and the guitar has notes in all of it.
+    With "trim_silence", the default, those before the stem first plays and after it stops go, and only those, and a
+    warning counts those in the silence between. Without it (the new engine's parts) every note stays, report.json
+    counts all those over silence, and nothing warns. The bass, which has no stem to trim by, plays on past the audio:
+    its last sustain ends inside it and the note after it goes, so the final check passes."""
     root, config, tool = given_song
     starts, stops = 5.0, 40.0
     y = 0.1 * np.random.default_rng(0).standard_normal((2, int(GIVEN_SECONDS * SR))).astype(np.float32)
-    y[:, :int(starts * SR)] = y[:, int(stops * SR):] = 0.0
+    y[:, :int(starts * SR)] = y[:, int(stops * SR):] = y[:, 20 * SR:25 * SR] = 0.0
     A.write_wav(y, tmp_path / "guitar.wav")
     tm = TempoMap(480, tool["tempos"])   # after the last beat given it goes on at the last period, as the grid does
     held, past = GIVEN_LAST + 20, GIVEN_LAST + 40
@@ -2811,7 +2814,9 @@ def test_a_placed_part_is_still_trimmed_in_silence_and_clipped_at_the_audios_end
         FretNote(480 * held, (0,), 480 * (past - held - 1)), FretNote(480 * past, (1,))]
     (tmp_path / "bass.chart").write_text(write_chart(Chart(SongInfo("tool", "tool"), tm, [], [
         Track("Expert", "DoubleBass", bass)])), encoding="utf-8", newline="")
-    parts = config["parts"] + [{"instrument": "bass", "source": str(tmp_path / "bass.chart"), "place": "given"}]
+    guitar, drums = config["parts"]
+    parts = [guitar if trim else {**guitar, "trim_silence": False}, drums,
+             {"instrument": "bass", "source": str(tmp_path / "bass.chart"), "place": "given"}]
     result = assemble(parse_config({**config, "parts": parts, "levels": ["expert"], "stems": {
         **config["stems"], "guitar": str(tmp_path / "guitar.wav")}}, root, tmp_path / "out"))
     assert result.ok, [i for i in result.issues if i.error]
@@ -2820,9 +2825,22 @@ def test_a_placed_part_is_still_trimmed_in_silence_and_clipped_at_the_audios_end
     at = {p: float(np.interp(p / 48, np.arange(len(b)), b)) for p, *_ in tool["guitar"]}
     heard = {p for p, t in at.items() if starts - 0.2 <= t < stops + 0.05}   # SILENT_WINDOW
     assert min(at.values()) < starts - 1 and max(at.values()) > stops + 1   # false notes on both sides
-    assert set(_places(result, "ExpertSingle")) == heard
+    assert set(_places(result, "ExpertSingle")) == (heard if trim else set(at))
     report = result.report["parts"]["guitar"]
-    assert report["trimmed"]["stem"] == "guitar" and len(report["trimmed"]["onsets"]["expert"]) == len(at) - len(heard)
+    between = [t for t in at.values() if 20.1 <= t < 24.7]     # over silence for sure, whatever the frames' edges
+    around = [t for t in at.values() if t < starts - 0.3 or t > stops + 0.2]
+    over = report["silent_onsets"]
+    said = [w for w in result.report["warnings"] if "stem is silent" in w]
+    assert over["stem"] == "guitar" and len(between) > 20 and len(around) > 20
+    if trim:
+        assert report["trimmed"]["stem"] == "guitar"
+        assert len(report["trimmed"]["onsets"]["expert"]) == len(at) - len(heard)
+        assert len(between) <= over["count"] < len(between) + 12
+        assert said == [f"part guitar: {over['count']} Expert onsets where the guitar stem is silent "
+                        f"(first at {over['times'][0]:.2f} s)"]
+    else:
+        assert "trimmed" not in report and said == []
+        assert len(between) + len(around) <= over["count"] < len(between) + len(around) + 24
 
     got = _places(result, "ExpertDoubleBass")
     assert set(got) == {48 * k for k in range(1, held + 1)}

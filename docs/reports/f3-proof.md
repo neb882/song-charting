@@ -13,6 +13,7 @@ review's findings were fixed and pushed. Songs by label; the rows are in `f3-pro
 - It is a guard that failed, not the win: guitar is .8514 in the app, .8562 in the engine's own file, .8026 in v0.5.0.
 - Measure lines: .777 against v0.5.0's .730. **The trigger is not hit.**
 - Leaving out the notes over silence: **not worth building**. It would cost guitar 0.030.
+- This is reading 1. The trim has since been turned off for the new engine's parts, and the same bars were read again: "The second reading", at the end.
 
 What to do about the trim is not decided here. The plan has a rule for a failed hand row only, and hand holds.
 
@@ -177,11 +178,77 @@ https://github.com/neb882/song-charting/actions/runs/51696150550
   engine's parts. They are no longer trimmed by their stem. At most the whole song's level may take a note away: before anything plays, or
   after everything has stopped. That rule has no number chosen on these songs. The old engine keeps its trim: there 0.159 of the trimmed
   notes had a human partner (docs/reports/M8-video-review3.md).
-- **That is right on balance, not on every song** (an advisor's reading, worked out from the rows): of the trimmed guitar notes about .74 (f03),
-  .85 (f09), .86 (f11) and 1.00 (f13) had a human partner, but only about .15 on f01, and 15 of 59 on the public kimochi_warui, seed 1. A song
-  like those two gets its unsupported notes back, and f01's row falls to about .756. The loss of taking out every note over silence (-0.030) also
+- **That is right on balance, not on every song**: of the trimmed guitar notes .74 (f03), .76 (f09), .86 (f11) and 1.00 (f13) had a human
+  partner, but only .03 on f01 (4 of 137), and 15 of 59 on the public kimochi_warui, seed 1. (Counted in the second reading; this note first
+  had estimates from the F1s, .85 for f09 and .15 for f01.) A song like those two gets its unsupported notes back, and f01's row falls to about .756. The loss of taking out every note over silence (-0.030) also
   comes mostly from two songs, f03 and f09. A rule to try on other songs: silence in the guitar, other and piano stems together.
 - The same bars are then read a second time on these songs, and the report will say so. That reading can show that our rules
   take nothing away any more; it cannot be a fresh test of a trim.
 - With this commit the install hook's list of files that a healthy install may change also names `uv-cache.key.part` (a file being replaced),
   which stopped one run on GitHub by chance.
+
+## The second reading (order 6b, 2026-12-25)
+
+Branch f3-trim: the new engine's guitar and bass are no longer trimmed by their stem, and check 1 has no rule `trim` any more: a note gone in a silent
+stem is unexplained. The app at 6a50038 (main 8849a99 with that change), the same 24 songs, the same kept engine files, the same bars, once, after the
+change's review. 06:50 to 08:54 UTC, 124 minutes in the lock. No score was looked at before the last song was measured.
+
+**Everything held.** Our own rules take nothing away from the new engine's guitar and bass on these songs.
+
+| measure | songs | bar | reading 1 | reading 2 | |
+|---|---|---|---|---|---|
+| guitar F1@50, app minus F3's file (primary) | 24 | above -0.005 | -0.0048 (-0.0112 to +0.0007) **FAILS** | +0.0003 (-0.0001 to +0.0009) | **HOLDS** |
+| guitar hand, the same | 24 | above -0.01 | -0.0021 (-0.0061 to +0.0015) | +0.0004 (-0.0003 to +0.0016) | **HOLDS** |
+| bass F1@50, the same | 9 | above -0.005 | -0.0001 (-0.0006 to +0.0004) | +0.0001 (+0.0000 to +0.0004) | **HOLDS** |
+| ADTOF drums F1@50, app minus v0.5.0 | 13 | above -0.01 | +0.0193 (+0.0084 to +0.0314) | the same | **HOLDS** |
+| ADTOF hits moved over 25 ms, app minus v0.5.0 | 13 | below +3 points | -5.50 (-9.15 to -2.34) | the same | **HOLDS** |
+
+| | reading 1 | reading 2 |
+|---|---|---|
+| check 1: files, the engine's onsets | 66 of 66, 63,967 | 66 of 66, 63,967 |
+| the app's onsets | 63,342 | 63,967 |
+| unexplained / added / counts that disagree | 0 / 0 / 0 | 0 / 0 / 0 |
+| taken by the trim | 621 guitar, 4 bass | no such rule, and no report.json records one |
+| changed by the chord limits | f15 guitar, seed 2: 20 | the same |
+| clip, 20 ms spacing, a state after a rule | 0 | 0 |
+| largest shift | 3.0 ms | 3.0 ms |
+| guitar F1@50: app, F3's file, v0.5.0 | .8514, .8562, .8026 | .8565, .8562, .8026 |
+| bass F1@50: app, F3's file, v0.5.0 | .8935, .8936, .7210 | .8937, .8936, .7210 |
+| measure lines (no bar): app, v0.5.0 | .777, .730, trigger not hit | the same, in every song |
+| notes over silence, guitar, without minus with | -0.0298 (-0.0645 to -0.0043) | -0.0349 (-0.0740 to -0.0049): not worth building |
+
+The gate refused no chart, all audio is where the lead-in says, and no stage fell back. No chart warns of a silent stem on guitar or bass. The means and intervals were
+worked out again with other code: the same. Only the six parts that had been trimmed have other numbers than in reading 1; every other row is the same to the last digit.
+
+**Said beforehand, and what came:**
+
+| said | came |
+|---|---|
+| the primary row lands within 0.002 of 0 | +0.0003 |
+| f01's guitar falls back to about .756 | .7557 |
+| check 1's trim column is empty | there is none; 0 unexplained |
+
+**The five trimmed songs, guitar F1@50.** The last three columns are both seeds together:
+
+| song | app, reading 1 | app, reading 2 | F3's file | v0.5.0 | notes back | inside the human's guitar part | with a human partner |
+|---|---|---|---|---|---|---|---|
+| f01 | .7774 | **.7557** | .7557 | .7691 | 137 | 23 | 4 |
+| f03 | .7811 | .8161 | .8161 | .6671 | 203 | 180 | 151 |
+| f09 | .8198 | .8410 | .8416 | .6611 | 88 | 73 | 67 |
+| f11 | .7660 | .8125 | .8125 | .6553 | 93 | 93 | 80 |
+| f13 | .8119 | .8525 | .8525 | .7757 | 100 | 100 | 100 |
+
+- Four songs gain .021 to .047. **f01 loses .022, as expected, and is now below v0.5.0 on guitar**, with f04, f07, f14 and f21, which already were.
+- 402 of the 621 notes that came back have a partner (.65). On f01 it is 4 of 137: 114 of them stand before the human's guitar part starts or after it ends. That is a larger
+  harm on f01 than was estimated before this reading, not another balance.
+- What is left of the differences (f06 +.0023, f15 +.0055, f09 -.0006, f19 bass +.0011) was there before the change, apart from f09's, which the trim had
+  covered. The onsets are the engine's in all four, so it is where they stand, at most 3.0 ms apart. No single note was traced.
+
+**What it can show, and what not:**
+- It is **no fresh test.** These songs showed the fault, so that the row holds now says nothing new about how good the trim's removal is.
+- It can be believed for the one question it asks, whether our rules still take something away: check 1 finds the engine's notes in the app's chart one by one, so the two arms
+  can hardly differ. It shows that the switch reaches every chart, on 24 songs more than the six public ones.
+- It does not show that no trim is right on new songs. The case for that is reading 1's five songs, four to one, and on the public kimochi_warui the
+  notes that came back made the chart a little worse. Nothing in the app tells a song like f01 from the others.
+- The engine did not run here; these are its kept files, two seeds. Nobody has played a chart, and no picture was looked at in this reading.
+- The rows are in `f3-proof-rows-2.csv`, beside reading 1's.

@@ -104,6 +104,27 @@ def test_gaps_holds_and_notes_in_silence(tmp_path):
     assert "guitar: gap 0:14.0-0:18.0 (2 measures)" in [str(f) for f in flags(pv)]
 
 
+@pytest.mark.parametrize("config, flagged", [
+    ({"parts": [{"instrument": "guitar", "trim_silence": False}, {"instrument": "drums", "trim_silence": True}]}, {"drums"}),
+    ({"parts": [{"instrument": "guitar", "trim_silence": True}, {"instrument": "drums", "trim_silence": False}]}, {"guitar"}),
+    ({"parts": [{"instrument": "guitar"}, {"instrument": "drums"}]}, {"guitar", "drums"}),       # it does not say
+    ({"parts": None}, {"guitar", "drums"}), (None, {"guitar", "drums"}), ("cut", {"guitar", "drums"})])
+def test_notes_in_silence_are_no_flag_on_a_part_its_stem_does_not_judge(tmp_path, figures, config, flagged):
+    """report.json says so, part by part ("trim_silence": false, the new engine's). A gap is flagged as ever, and the line of
+    the silence threshold is drawn for the other parts only."""
+    folder = song(tmp_path)
+    (folder / "report.json").write_text(json.dumps({"config": config}), encoding="utf-8")
+    stems = {"other": stem(range(1, 9)), "drums": stem([1, 2, 4, 5, 6, 7, 8, 9])}
+    pv = load(folder, stems=stems)
+    silent = {"guitar": ("guitar", "notes in silence", 20.0, 22.0), "drums": ("drums", "notes in silence", 6.0, 8.0)}
+    gaps = [("guitar", "gap", 8.0, 10.0), ("guitar", "gap", 14.0, 18.0), ("drums", "gap", 18.0, 20.0)]
+    assert sorted(found(pv)) == sorted(gaps + [silent[i] for i in flagged])
+    render_overview(pv, tmp_path / "o.png")
+    [(_, fig)] = figures
+    lines = [line for ax in fig.axes for line in ax.lines if list(line.get_ydata()) == [P.SILENT_DB] * 2]
+    assert len(lines) == len(flagged)
+
+
 def test_the_pad_moves_the_stems_onto_the_song(tmp_path):
     """Stems are in input seconds: a 2-s pad (one measure) moves every loud measure one later, so +pad, 0 and -pad
     all give different flags."""

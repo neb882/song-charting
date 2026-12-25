@@ -21,6 +21,7 @@ import songcharter.pipeline as P
 from songcharter import __version__, cache, diagnostics, proc
 from songcharter import device as D
 from songcharter.assemble import load_config
+from songcharter.chart import DrumHit, FretNote, Track
 from songcharter.cli import main
 from songcharter.engines import fretformer3 as F
 from songcharter.errors import InputError
@@ -30,8 +31,9 @@ from songcharter.ui import jobs as J
 from songcharter.ui.remembered import FIRST_ENGINE
 from test_fretformer3 import NODE, Stand
 from test_lyrics import TEXT, WORDS, with_lyrics
-from test_pipeline import (DURATION, codec, default_work, drum_times, kept_codec, own_cache, standins,  # noqa: F401
-                           write_song)
+from test_pipeline import (DURATION, bass_times, codec, default_work, drum_times, guitar_times, kept_codec,  # noqa: F401
+                           own_cache, standins, tick, write_song)
+from test_pipeline import _write as write
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="needs node")
 TESTS = Path(__file__).resolve().parent
@@ -121,13 +123,87 @@ def test_its_beats_are_the_grid_and_its_notes_keep_their_places(whole):
     for part in ("guitar", "bass"):
         times = [n.time for n in read_song(result.folder).parts[(part, "expert")].notes]
         made = [n.time for n in read_song(result.work / "f3" / f"{part}_seed1" / "notes.chart").parts[(part, "expert")].notes]
-        made = made[-len(times):]     # the song's strings are silent at first: assemble leaves the notes there out
-        assert len(times) > 100 and len(made) == len(times)
+        assert len(times) > 100 and len(made) == len(times)    # with those before 4.5 s, where the strings are silent
         moved = [a - b for a, b in zip(times, made)]
         assert max(moved) - min(moved) < 0.002, part
     drums = {round(n.time - moved[0], 2) for n in read_song(result.folder).parts[("drums", "expert")].notes}
     assert drums <= {round(t, 2) for t, _, _ in drum_times()} | {round(t + d, 2) for t, _, _ in drum_times()
                                                                  for d in (-0.01, 0.01)}
+
+
+STRAYS = {"guitar": [1.0, 62.5], "bass": [1.0, 62.5], "drums": [0.1, 63.5]}    # seconds of the song, each part's stem silent
+
+
+def with_strays():
+    """The stand-ins of test_pipeline whose own charts (today's guitar and bass, ADTOF's drums) also have notes at STRAYS,
+    before each stem first plays and after it stops."""
+    class Strays(standins()):
+        def drums(self, mix, drums, out, device):
+            run = super().drums(mix, drums, out, device)
+            write(run.path, Track("Expert", "Drums", sorted(
+                [DrumHit(tick(t), p, c) for t, p, c in drum_times()] + [DrumHit(tick(t), 1) for t in STRAYS["drums"]],
+                key=lambda h: h.tick)))
+            return run
+
+        def bass(self, mix, bass, out):
+            run = super().bass(mix, bass, out)
+            write(run.path, strings("DoubleBass", bass_times() + [(t, 0) for t in STRAYS["bass"]]))
+            return run
+
+        def guitar(self, *args, **kwargs):
+            runs = super().guitar(*args, **kwargs)
+            for run in runs:                           # takes 2 and 3 miss a note each, or they would be no other takes
+                lost = {"seed_101": 40, "seed_202": 80}.get(run.path.parent.name)
+                played = [x for j, x in enumerate(guitar_times()) if j != lost]
+                write(run.path, strings("Single", played + [(t, 0) for t in STRAYS["guitar"]]))
+            return runs
+
+    def strings(name, notes):
+        return Track("Expert", name, [FretNote(tick(t), (lane,)) for t, lane in sorted(notes)])
+    return Strays()
+
+
+@pytest.mark.parametrize("engine, takes", [("fretformer2", 1), ("fretformer2", 3), ("fretformer3", None)])
+def test_each_part_is_trimmed_by_its_stem_unless_the_new_engine_wrote_it(new, engine, takes):
+    """Each engine's rule on its own part, in one chart. Today's engine, the bass rules and ADTOF lose the notes before their
+    stem first plays and after it stops, whichever engine has the strings; the new engine's guitar and bass lose none, are
+    counted in report.json, and nobody is warned of them. Today's engine's config has no word for it, with one take or several."""
+    result = new.chart(engine=engine, engines=with_strays(), takes=takes)
+    assert result.ok
+    config, report = json_of(result.work / "assemble.json"), json_of(result.folder / "report.json")
+    strings = {"guitar", "bass"} if engine == "fretformer3" else set()
+    assert [len(p.get("takes", [])) for p in config["parts"] if p["instrument"] == "guitar"] == [(takes or 1) - 1]
+    assert {p["instrument"]: p["trim_silence"] for p in config["parts"] if "trim_silence" in p} == dict.fromkeys(strings, False)
+    for part, x in report["parts"].items():
+        if part in strings:
+            early = [n.time for n in read_song(result.work / "f3" / f"{part}_seed1" / "notes.chart").parts[(part, "expert")].notes]
+            assert "trimmed" not in x and x["silent_onsets"]["count"] >= sum(t < 4.2 for t in early) > 5
+            assert report["tracks"][part]["expert"]["onsets"] == len(early)
+        else:
+            assert x["trimmed"]["onsets"]["expert"] == pytest.approx(STRAYS[part], abs=0.15), part
+            assert x["silent_onsets"]["count"] == 0
+    assert set(report["parts"]) == set(STRAYS)
+    assert not [w for w in [*report["warnings"], *result.warnings] if "silent" in w]
+
+
+def test_the_preview_takes_report_jsons_word_for_it(whole, tmp_path):
+    """The strings have notes from 0 s, and their stems play from 4.5 s: no flag, as report.json says who wrote them. The
+    same folder with a report that does not say it is flagged as ever."""
+    pytest.importorskip("librosa")
+    from songcharter import preview
+    folder = tmp_path / "Song"
+    shutil.copytree(whole.result.folder, folder)
+    [stems] = [p.parent for p in whole.result.work.rglob("piano.wav")]
+
+    def silent():
+        pv = preview.load(folder, stems={p.stem: p for p in stems.glob("*.wav")})
+        return {f.instrument for f in preview.flags(pv) if f.kind == "notes in silence"}
+    assert silent() == set()
+    report = json_of(folder / "report.json")
+    for part in report["config"]["parts"]:
+        part["trim_silence"] = True
+    (folder / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    assert silent() == {"guitar", "bass"}
 
 
 def test_the_record_says_what_made_it_and_holds_no_path(whole):

@@ -135,10 +135,10 @@ Send back the table's last column, with the build. A number that was not taken i
 
 For the orchestrator. Never a release on GitHub, no tag.
 
-1. Join the branches first (v060, and f3-trim with the trim, the warning and the preview's flags for the new engine), and
-   have CI green on the joined commit. A candidate from v060 alone would test charts that 0.6.0 will not make. The joined
-   commit: **not made yet; write it here**. Repeat on it the golden charts of both engines and one real chart through the
-   page.
+1. The commit to build is one that has main in it, with the new engine's parts not trimmed by their stem (f3-trim), as
+   a candidate without that would test charts that 0.6.0 will not make. On that very commit: CI green, the golden charts
+   of both engines, and one real chart through the page. It is not written here, as writing it would make another: the
+   build that is handed over names it.
 2. Push that commit: the licence prompt links NOTICE.txt by it.
 3. `bash packaging/release/build.sh 0.6.0 songcharter-0.6.0-try`, twice, into two folders: `diff -r` finds nothing. The
    folder is what he gets, as it is: he builds nothing. The build he compares with in step 4 is the commit's first ten
