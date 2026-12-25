@@ -2833,10 +2833,13 @@ function offerEngine(ref, o) {
     [OLD]: o.own === OLD ? "the one from 0.5 charts only the guitar another way" :
       "the one from 0.5 charts them its own way" };
   const said = [...o.again].sort((a) => (a === NEW ? -1 : 1)).map((e) => each[e]).join("; ");
+  const ask = o.again.length > 1 ? `Which one this time? ${said[0].toUpperCase()}${said.slice(1)}` :
+    o.own === NEW ? '"New" made this chart and cannot be chosen on this PC now, but the one from 0.5 can chart its ' +
+      "guitar and bass its own way" : said;
   // the new engine's beats are its own, and the drums and sections go on the beats of the chart they are in
-  o.panel.replaceChildren(make("p", "small", `Which one this time? ${said[0].toUpperCase()}${said.slice(1)}. The drums ` +
-    "and sections are found the same way, but changing to the other one can shift them a little. It is a new version " +
-    "beside this one."), row);
+  o.panel.replaceChildren(make("p", "small", `${ask}. The drums ` +
+    "and sections are found the same way, but changing to the other one can shift them a little. You get a new " +
+    "version beside this one."), row);
   return null;
 }
 
@@ -2950,7 +2953,7 @@ function renderPlayed(res) {
       own: lib.engine, again: lib.again, lyrics: !!lib.lyrics, msg, button: b, panel }), "plain");
     const row = make("p", "actions");
     row.append(b);
-    const what = lib.again.includes(NEW) ? "The guitar and bass are charted again another way" : "The guitar is charted again another way (the bass, drums and sections stay)";
+    const what = lib.engine === NEW || lib.again.includes(NEW) ? "The guitar and bass are charted again another way" : "The guitar is charted again another way (the bass, drums and sections stay)";
     box.append(row, make("p", "small", `Not as you like it? ${what}, as a new version beside this one.`), panel, msg);
   }
 }

@@ -734,7 +734,8 @@ def test_the_engine_chosen_in_the_panel_goes_all_the_way(web, monkeypatch, lyric
 
 def test_a_chart_whose_engine_is_gone_offers_the_other(web, monkeypatch):
     """A chart by the new engine on a PC where its files are gone: "Chart it differently" still asks, with the one from
-    0.5 alone, and charts with it (break: the new one asked for at once, and refused each time)."""
+    0.5 alone, says why, and charts with it (breaks: the new one asked for at once, and refused each time; the bass said to
+    stay)."""
     b = web.open()
     filled(web, "Glass Harbour")
     tick(b, "engine", NEW)
@@ -748,6 +749,9 @@ def test_a_chart_whose_engine_is_gone_offers_the_other(web, monkeypatch):
     ask_differently(web, "Glass Harbour")
     assert b.js("[...document.querySelectorAll('#played .chart-again button')].map((x) => x.innerText)") == [
         "The one from 0.5"]
+    assert b.text("#played .chart-again p").startswith('"New" made this chart and cannot be chosen on this PC now, but the '
+                                                       "one from 0.5 can chart its guitar and bass its own way. The drums")
+    assert "The guitar and bass are charted again another way, as" in b.text("#played")
     pressed(b, "#played .chart-again", "The one from 0.5")
     b.wait("state.queue.entries.length === 2")
     options = web.app.queue.snapshot_entries()[1]["options"]
