@@ -93,9 +93,9 @@
     `upload` (the song file's 16 hex). `rechart` turns a chart's report.json back into the page's options. The
     queue's duplicate rule keys on the upload and the seed, so a version is never refused as the same song.
   * **Two engines for guitar and bass** (the options' `engine`): a song charted by one and then by the other gets two
-    charts, each in a folder of its own, as versions of the song. A song dropped again goes to the first version its
-    engine has (`first_seed`), whose chart it replaces as before; an engine that has none gets the next number
-    (server.App.placed). `chart_engine` reads which one made a chart; a chart from before there were two, and an entry
+    charts, each in a folder of its own, as versions of the song. A song dropped again replaces the chart that the form
+    made with its engine before (`form_seed`), never another version; an engine that has none gets version 1, or the
+    next number where the other engine has that (server.App.placed). `chart_engine` reads which one made a chart; a chart from before there were two, and an entry
     or a page that names none, is the old one's. The new one has no takes: a number asked for is left out
     (remembered.TAKES_ENGINES).
 """
@@ -1430,6 +1430,7 @@ UPLOAD_HEX = re.compile(r"^[0-9a-f]{16}$")   # a library folder's upload: cache.
 # a chart's id: its upload's 16 hex, its folder's name, and for version 2 on (M8-14) its version
 LIBRARY_ID = re.compile(r"^([0-9a-f]{16}):([^/\\\x00:]+)(?::v([1-9][0-9]{0,6}))?$")
 VERSION_DIR = re.compile(r"^v([2-9]|[1-9][0-9]{1,6})$")   # <16 hex>/v<N>/: version N's charts (N >= 2, M8-14)
+VERSIONS = ("state", "versions.json")   # <home>/state/versions.json (versions_kept)
 FAILED = ".failed"                 # pipeline.failed_folder's suffix: a build the gate failed, kept for a look
 STEMS_SUFFIX = " (stems)"          # pipeline.STEMS_SUFFIX (not imported: the pipeline is the child's)
 SPLIT_FILES = ("guitar.ogg", "bass.ogg", "drums.ogg")   # package.SPLIT_PARTS' own files (M8-12)
@@ -1471,11 +1472,11 @@ def chart_folders(home: Path) -> list[Path]:
 
 def edited_by_hand(home: Path, upload: str) -> bool:
     """Whether somebody changed, added or removed a file in a chart of this song file that a plain chart again would
-    replace (each engine's first version), as assemble.as_built tells; a chart it cannot tell of (an older version's)
+    replace (each engine's own, `form_seed`), as assemble.as_built tells; a chart it cannot tell of (an older version's)
     does not count."""
     from ..assemble import as_built   # numpy loads with it
-    made = charts_of(home, upload)
-    seeds = {first_seed([(s, e) for s, e, _ in made], engine) for engine in remembered.ENGINES}
+    made, kept = charts_of(home, upload), versions_kept(home)
+    seeds = {form_seed(kept, upload, [(s, e) for s, e, _ in made], engine) for engine in remembered.ENGINES}
     return any(as_built(f) is False for s, _, f in made if s in seeds)
 
 
@@ -1485,11 +1486,32 @@ def charts_of(home: Path, upload: str) -> list[tuple[int, str | None, Path]]:
     return [(version_of(f) - 1, chart_engine(read_report(f)), f) for f in chart_folders(home) if upload_of(f) == upload]
 
 
-def first_seed(made: Iterable[tuple[int, str | None]], engine: str) -> int | None:
-    """The seed whose chart a song charted again by `engine` replaces, of the song's (seed, engine) pairs: the first one
-    of that engine's, else the first of a chart with neither guitar nor bass (any engine's); None for none."""
-    made = list(made)
-    return min((s for s, e in made if e == engine), default=min((s for s, e in made if e is None), default=None))
+def versions_kept(home: Path) -> dict:
+    """<home>/state/versions.json as it is ({} when it does not read): each upload's last seed that was a new number, and
+    under `form_key` the one a song sent from the form got for its engine (server.App.keep_seed writes both)."""
+    try:
+        kept = json.loads(Path(home).joinpath(*VERSIONS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def form_key(upload: str, engine: str) -> str:
+    return f"{upload} {engine}"
+
+
+def form_seed(kept: dict, upload: str, made: Sequence[tuple[int, str | None]], engine: str) -> int | None:
+    """The seed of a song sent from the form with `engine`, of the song's (seed, engine) pairs: the one the form gave this
+    engine before (`kept`, versions_kept's), while its chart is there; else 0, as before there were two engines, unless
+    a chart by the other one is there; None where it needs a new number. So the form replaces only what the form made,
+    never a version that "Chart it differently" added. A chart with neither guitar nor bass (engine None) is in
+    nobody's way."""
+    own = kept.get(form_key(upload, engine))
+    for seed in (own if type(own) is int else 0, 0):
+        there = [e for s, e in made if s == seed]
+        if all(e in (engine, None) for e in there) and (there or seed == 0):
+            return seed
+    return None
 
 
 def version_of(folder: Path) -> int:

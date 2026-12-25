@@ -3814,16 +3814,20 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     which doctor shows as a note, so the two never ask for different things (a full disk, or a file its publisher took down,
     where there is nothing to do); else the install line. One chosen before falls back to the old one, and is kept.
   - **With the drums alone** the choice is grey and stays in its place, as it stands above the ticks; no engine is sent.
-  - **Another chart, not the same one** (`App.placed`): a song sent again goes to the first version its engine has, and
-    replaces it, as a plain chart again always did; an engine that has none gets the song's next number, in `v<N>/`, under
-    the first chart's folder name, so both install into one Clone Hero folder. Waiting songs count as the charts they will
-    be. So the queue's rule (the same upload and seed are "already in the list") holds as it is.
+  - **Another chart, not the same one** (`App.placed`): a song sent again replaces the chart that the form made with its
+    engine before, and never a version that "Chart it differently" added (`jobs.form_seed`): version 1, also where that was
+    deleted in Windows, as before there were two engines. Where the other engine has version 1, it gets the song's next
+    number, in `v<N>/`, under the first chart's folder name, so both install into one Clone Hero folder; versions.json
+    keeps which number that was. Waiting songs count as the charts they will be. So the queue's rule (the same upload and
+    seed are "already in the list") holds as it is.
   - **Chart it differently** goes by the chart's own engine; where the other one is possible too, or the chart's own is
     not, a panel asks which first (`jobs.again_engines`). The old one again moves only the guitar, so a chart of its own
     without one is offered New alone.
   - **When the new engine cannot,** its error names the old one where that is the way on, and the song's row and Done
-    screen then have "Chart it with the one from 0.5" before Try again (`jobs.other_engine`). It keeps the song's version,
-    unless a chart by the new engine is there: that one stays.
+    screen then have "Chart it with the one from 0.5" before Try again (`jobs.other_engine`).
+  - **Try again,** with that button or without an engine named, keeps the song's version unless a chart by the engine
+    that is not charting now is there, or waits to be: then it is another chart, as above, and that one stays. (A first
+    try that failed or was cancelled leaves no chart, so the other engine's song took its version.)
   - **Which engine made a chart** is said only where a song has a chart by each (Your charts, the Done screen with its
     preview, two songs of the list).
   - **Its time** (`estimate.NEW_FIRST`, `NEW_LATER`): linear in the song's length, from one machine's runs, so wide, and
@@ -3847,6 +3851,7 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
   - **What is no longer offered** falls back to the default, never an error: a value this version does not know, a
     damaged file, Best on a PC whose guitar charts on the CPU (which leaves the Best kept, for when the card is back).
     Best with instruments that leave the guitar out starts as Quick too: it is more guitar takes, and is refused there.
+    With "New" ticked Best stays ticked out of sight, neither sent nor named, and is there when the old one is ticked.
   - **A song file charted before** gets the title and artist of its last chart in the library back in the form, when
     they are not what songcharter makes of the file by itself (`server.corrected`): a title you corrected once.
     Renaming the file corrects it too: upload.json keeps every name the file was dropped under (`names`), and a title

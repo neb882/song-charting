@@ -287,10 +287,11 @@ from ..errors import InputError, ToolError
 from ..timed import DIFFICULTIES, INSTRUMENTS
 from . import estimate, feedback, remembered
 from . import home as default_home
-from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
+from .jobs import (CLOSING, LIBRARY_ID, NOT_RETRIED, VERSIONS, ChartOptions, Charted, Job, Jobs, JobRunning, NotInQueue,
                    NotRunning, Queue, QueueFull, again_engines, chart_folders, chart_id, chart_seed, charts_of,
-                   edited_by_hand, entry_seed, find_chart, first_seed, last_chart_is, library, parse_options,
-                   queued_uploads, read_chart, read_report, rechart, song_named, stop_orphan, upload_of, version_of)
+                   edited_by_hand, entry_seed, find_chart, form_key, form_seed, last_chart_is, library, parse_options,
+                   queued_uploads, read_chart, read_report, rechart, song_named, stop_orphan, upload_of, version_of,
+                   versions_kept)
 
 APP = "songcharter"
 PORTS = range(8765, 8785)          # 8765-8784
@@ -351,7 +352,6 @@ JOB_REF = re.compile(r"^(?:current|\d{8}-\d{6}(?:-\d{1,4})?)$")
 NO_NEW = '"New" cannot be chosen: it is not whole on this PC. '
 GET_NEW = ("Close songcharter, open Ubuntu from the Start menu and paste the install line again: it downloads what is "
            "missing (up to 1 GB).")
-VERSIONS = ("state", "versions.json")   # <home>/state/versions.json: each song's last seed asked for (M8-14)
 
 
 def console_line(text: str, fd: int = 1) -> None:
@@ -720,12 +720,20 @@ class App:
             c["again"] = again_engines(c, new)
             c["both"] = {remembered.OLD, remembered.NEW} <= made[c["upload"]]
 
+    def made(self, upload: str) -> list[tuple[int, str | None]]:
+        """The song's (seed, engine) pairs: its charts in the library, and its songs that wait or chart, which count as the
+        charts they will be."""
+        return [(s, e) for s, e, _ in charts_of(self.home, upload)] + [
+            (entry_seed(e.get("options")), (e.get("options") or {}).get("engine") or remembered.OLD)
+            for e in self.queue.snapshot_entries()
+            if (e.get("upload") or {}).get("id") == upload and e.get("state") in ("waiting", "charting")]
+
     def placed(self, upload: str, options: Any) -> tuple[Any, bool]:
         """The options of a song sent from the form, with the version it goes to, and whether that number is a new one
-        (keep_seed's to record, once the queue has the song): the first version its engine has, whose chart it replaces
-        as before, or, for an engine that has none while the other has, the next number, in a folder of its own. The
-        name of the song's folder is then its first chart's, unless another title or artist was given, so that the two
-        go into one folder in Clone Hero, as versions do. Songs that wait or chart count as the charts they will be."""
+        (keep_seed's to record, once the queue has the song): the one the form made with its engine before, whose chart it
+        replaces, or version 1, or, where the other engine has that, the next number, in a folder of its own
+        (jobs.form_seed). The name of the song's folder is then its first chart's, unless another title or artist was
+        given, so that the two go into one folder in Clone Hero, as versions do."""
         if not isinstance(options, dict) or options.get("seed") is not None:
             return options, False
         engine, parts = options.get("engine") or remembered.OLD, options.get("instruments")
@@ -733,12 +741,8 @@ class App:
                 p.strip().lower() for p in parts if isinstance(p, str)}:
             return options, False   # neither part: today's chart, whoever would have made them
         charts = charts_of(self.home, upload)
-        made = [(s, e) for s, e, _ in charts]
-        for e in self.queue.snapshot_entries():
-            if (e.get("upload") or {}).get("id") == upload and e.get("state") in ("waiting", "charting"):
-                made.append((entry_seed(e.get("options")), (e.get("options") or {}).get("engine") or remembered.OLD))
-        seed = first_seed(made, engine)
-        fresh = seed is None and bool(made)
+        seed = form_seed(versions_kept(self.home), upload, self.made(upload), engine)
+        fresh = seed is None
         if fresh:
             seed = self.next_seed(upload)
         if not seed:
@@ -759,30 +763,21 @@ class App:
         seeds = {c["seed"] for c in library(self.home, None) if c["upload"] == upload}
         seeds |= {entry_seed(e.get("options")) for e in self.queue.snapshot_entries() if
                   (e.get("upload") or {}).get("id") == upload}
-        path = self.home.joinpath(*VERSIONS)
-        try:
-            kept = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            kept = {}
-        kept = kept if isinstance(kept, dict) else {}
-        last = kept.get(upload)
+        last = versions_kept(self.home).get(upload)
         if isinstance(last, int) and not isinstance(last, bool):
             seeds.add(last)
         return max(seeds | {0}) + 1
 
-    def keep_seed(self, upload: str, seed: int) -> None:
-        """<home>/state/versions.json records the seed the queue has just taken for this upload's song (next_seed); a
-        file that cannot be written is logged, and the song charts all the same."""
+    def keep_seed(self, upload: str, seed: int, form: str | None = None) -> None:
+        """<home>/state/versions.json records the seed the queue has just taken for this upload's song (next_seed), and for
+        a song placed as the form's are (`placed`) that it is the one of its engine, `form`; a file that cannot be
+        written is logged, and the song charts all the same."""
         path = self.home.joinpath(*VERSIONS)
-        try:
-            kept = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            kept = {}
-        kept = kept if isinstance(kept, dict) else {}
+        kept = {**versions_kept(self.home), upload: seed, **({form_key(upload, form): seed} if form else {})}
         tmp = path.with_name(path.name + ".part")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(json.dumps({**kept, upload: seed}, indent=1) + "\n", encoding="utf-8")
+            tmp.write_text(json.dumps(kept, indent=1) + "\n", encoding="utf-8")
             os.replace(tmp, path)
         except OSError as e:
             tmp.unlink(missing_ok=True)
@@ -1044,7 +1039,7 @@ class Handler(BaseHTTPRequestHandler):
                 options, fresh = app.placed(upload["id"], body.get("options"))
                 entry, job = self._add(upload, options)
                 if fresh:
-                    app.keep_seed(upload["id"], options["seed"])
+                    app.keep_seed(upload["id"], options["seed"], options.get("engine") or remembered.OLD)
             app.remember(body.get("options"))
             return self._json(202, {"job": job.id if job is not None else None, "entry": entry["id"],
                                     "state": "charting" if job is not None else "waiting"})
@@ -1326,9 +1321,9 @@ class Handler(BaseHTTPRequestHandler):
         return chart
 
     def _retry(self, body: dict) -> None:
-        """POST /api/queue/retry (the module docstring): a song that did not finish, or was cancelled, again. By the
-        other engine (`engine`), it keeps its version, unless that one's folder holds a chart by the first engine: then
-        it goes where a song from the form would (App.placed)."""
+        """POST /api/queue/retry (the module docstring): a song that did not finish, or was cancelled, again, by
+        the engine it had or by the other (`engine`). It keeps its version, unless a chart by an engine that is not this
+        one is there by now, or waits to be: then it goes where a song from the form would (App.placed)."""
         app = self.app
         ref, given, on, lyrics, engine = (body.get(k) for k in ("entry", "upload", "device", "lyrics", "engine"))
         entry = next((e for e in app.queue.snapshot_entries() if e["id"] == ref), None)
@@ -1356,14 +1351,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise Refused(400, f"songcharter no longer has the {what} you chose for {name}: drop the song again, "
                                    "and choose the picture again.")
         with app.again_lock:
-            fresh = False
-            if engine is not None and engine != (options.get("engine") or remembered.OLD):
-                options["engine"] = engine
-                if any(s == entry_seed(options) and e not in (engine, None) for s, e, _ in charts_of(app.home, song)):
-                    options, fresh = app.placed(song, {k: v for k, v in options.items() if k not in ("seed", "name")})
+            fresh, was = False, options.get("engine") or remembered.OLD
+            by = engine or was
+            if by != was:
+                options["engine"] = by
+            if any(s == entry_seed(options) and e not in (by, None) for s, e in app.made(song)):
+                options, fresh = app.placed(song, {k: v for k, v in options.items() if k not in ("seed", "name")})
             entry, job = self._add(upload, options, lyrics if lyrics and lyrics.strip() else None, retry=ref)
             if fresh:
-                app.keep_seed(song, options["seed"])
+                app.keep_seed(song, options["seed"], by)
         return self._json(202, {"job": job.id if job is not None else None, "entry": entry["id"],
                                 "state": "charting" if job is not None else "waiting"})
 

@@ -319,10 +319,96 @@ def test_the_other_engine_never_replaces_a_good_chart(two):
     assert engines(two.home) == {1: OLD, 2: OLD, 3: NEW} and out_of(two.commands[-1]) == str(two.first)
 
 
+def charts_by(home: Path, upload: str = A) -> dict:
+    """The song's charts with their ratings, as Your charts has them: {version: (engine, rating)}."""
+    return {c["version"]: (c["engine"], c["rating"]) for c in S.App(home).library()["charts"] if c["upload"] == upload}
+
+
+@pytest.mark.parametrize("first, second", [(NEW, OLD), (OLD, NEW)])
+@pytest.mark.parametrize("ends", ["not_finished", "cancelled"])
+def test_a_plain_try_again_never_replaces_the_other_engines_chart(two, ends, first, second):
+    """The first try leaves no chart (it fails, or is cancelled), the song is sent with the other engine, and its chart
+    rated; Try again on the first row, which names no engine, makes a chart of its own beside that one, in one folder of
+    Clone Hero (breaks: the rated chart replaced, either way round)."""
+    shutil.rmtree(two.home / "library" / A)
+    stop = two.tmp / ("fail" if ends == "not_finished" else "hold")
+    stop.write_text("A made-up full disk.")
+    send(two, first)
+    if ends == "cancelled":
+        assert post(two, "/api/jobs/current/cancel")[0] in (200, 202)
+    [entry] = wait_idle(two.app)["entries"]
+    stop.unlink()
+    assert entry["state"] == ends and J.charts_of(two.home, A) == []
+    assert send(two, second)[0] == 202
+    wait_idle(two.app)
+    [(_, _, folder)] = J.charts_of(two.home, A)
+    feedback.change(two.home, J.chart_id(folder), {"rating": 5}, 245.0, feedback.notes_id(folder), parts=["guitar"])
+    was = (folder / "notes.chart").read_text()
+    assert post(two, "/api/queue/retry", {"entry": entry["id"]})[0] == 202
+    wait_idle(two.app)
+    assert charts_by(two.home) == {1: (second, 5), 2: (first, None)} and (folder / "notes.chart").read_text() == was
+    assert {f.name for _, _, f in J.charts_of(two.home, A)} == {folder.name}
+    assert send(two, first)[0] == 202   # and from the form it goes to its own
+    wait_idle(two.app)
+    assert charts_by(two.home) == {1: (second, 5), 2: (first, None)}
+
+
+def test_a_plain_try_again_while_the_other_engines_song_waits(two):
+    """The other engine's song has the cancelled one's version while it charts, and while it waits: Try again is not
+    refused as "already in the list", and gets a version of its own; the same engine's song is (breaks: the refusal; both
+    to one folder)."""
+    song_upload(two.home, B, "Other.wav")
+    shutil.rmtree(two.home / "library" / A)
+    hold = two.tmp / "hold"
+    for busy in (False, True):   # the other engine's song charts; it waits behind another song
+        hold.write_text("")
+        send(two, NEW)
+        entry = get(two, "/api/queue")[1]["entries"][-1]
+        assert post(two, "/api/jobs/current/cancel")[0] in (200, 202)
+        wait_idle(two.app)
+        if busy:
+            send(two, NEW, upload=B)
+        assert send(two, OLD)[0] == 202
+        status, answer = post(two, "/api/queue/retry", {"entry": entry["id"]})
+        assert status == 202 and answer["state"] == "waiting", answer
+        assert send(two, OLD)[0] == 400 and send(two, NEW)[0] == 400
+        hold.unlink()
+        wait_idle(two.app)
+        assert engines(two.home) == {1: OLD, 2: NEW}, busy
+        shutil.rmtree(two.home / "library" / A)
+        assert post(two, "/api/queue/clear")[0] == 200
+        (two.home / "state" / "versions.json").unlink()
+
+
+def test_a_version_kept_on_purpose_is_never_replaced_from_the_form(two):
+    """Version 1 deleted in Windows, version 2 ("Chart it differently") kept: the form's song is version 1 anew, as it was
+    before there were two engines; the same with the new engine's own: a later version of its stays, whether its first one
+    was deleted or it was asked for in "Chart it differently" alone (breaks: the chart he kept replaced)."""
+    kept = J.find_chart(two.home, V2)
+    was = (kept / "notes.chart").read_text()
+    shutil.rmtree(two.first)
+    assert "seed" not in send(two, OLD)[2]
+    wait_idle(two.app)
+    assert engines(two.home) == {1: OLD, 2: OLD} and (kept / "notes.chart").read_text() == was
+    assert out_of(two.commands[-1]) == str(two.first)
+    assert post(two, by_id(V1, "/again"), {"engine": NEW})[1]["version"] == 3
+    wait_idle(two.app)
+    assert send(two, NEW)[2]["seed"] == 3   # version 3 was asked for as another chart: the form's is version 4
+    wait_idle(two.app)
+    assert post(two, by_id(V1, "/again"), {"engine": NEW})[1]["version"] == 5
+    wait_idle(two.app)
+    shutil.rmtree(two.home / "library" / A / "v4")
+    assert send(two, NEW)[2]["seed"] == 5
+    wait_idle(two.app)
+    assert engines(two.home) == {1: OLD, 2: OLD, 3: NEW, 5: NEW, 6: NEW}
+    assert send(two, NEW)[2]["seed"] == 5   # its own again, replaced
+    wait_idle(two.app)
+
+
 def test_a_folder_changed_by_hand_is_said_for_either_engine(two, monkeypatch):
     """The form's line "You changed files in this song's chart folder" is about the charts a song sent from it can
-    replace: each engine's first one, not a later version (breaks: silence for the new engine's chart; the line for a
-    version nobody replaces)."""
+    replace: each engine's own from the form, not another version (breaks: silence for the new engine's chart; the line
+    for a version nobody replaces)."""
     from songcharter import assemble
     chart(two.home, A, FIRST, 3000, version=3, rec=new_report(seed=2))
     changed = set()
@@ -331,6 +417,8 @@ def test_a_folder_changed_by_hand_is_said_for_either_engine(two, monkeypatch):
     changed.add("v2")
     assert J.edited_by_hand(two.home, A) is False
     changed.add("v3")
+    assert J.edited_by_hand(two.home, A) is False   # so far "Chart it differently" made it, for all the server knows
+    two.app.keep_seed(A, 2, form=NEW)
     assert J.edited_by_hand(two.home, A) is True
 
 
@@ -353,8 +441,7 @@ def test_the_state_folder_of_0_5_1_is_read_as_it_is(two, monkeypatch):
                 cache_root=two.root)
     app.gpu = lambda: True
     assert app.last()["values"] == {"instruments": ["guitar", "bass"], "levels": ["expert"], "one_audio": False,
-                                    "stems": False, "engine": remembered.FIRST_ENGINE,
-                                    "how": "best" if remembered.FIRST_ENGINE == OLD else "quick"}
+                                    "stems": False, "engine": remembered.FIRST_ENGINE, "how": "best"}
     assert next(c for c in app.library()["charts"] if c["id"] == V1)["rating"] == 4
     [shown] = app.queue.snapshot()["entries"]
     assert (shown["state"], shown["version"], shown["other"], shown["engine"]) == ("waiting", 1, None, None)
@@ -449,6 +536,7 @@ def test_the_form_offers_both_engines(web, monkeypatch, first):
     b.click("#again")
     filled(web, "Moth Parade")
     assert b.js(f"{BOX}.value") == other
+    assert b.js("document.getElementById('options').elements.how.value") == ("best" if other == OLD else "quick")
     words = {NEW: "The new one for guitar and bass", OLD: "The one from 0.5 for guitar and bass, Best chart"}[other]
     assert b.text("#last-time").startswith(f"As last time: {words}. ")
     b.click("#to-defaults")
@@ -587,15 +675,173 @@ def test_two_charts_of_one_song_say_who_made_them(web, monkeypatch):
     web.ended("Glass Harbour")
 
 
-@pytest.mark.parametrize("width", [1280, 420])
-def test_the_credit_is_seen_in_the_page(web, width):
-    """"Built with Autochart" in the window beside the choice, and at the page's foot, at both widths, and nothing makes
-    the page wider than its window (breaks: hidden by a style; the page scrolling sideways on a narrow one)."""
-    b = web.open(width=width)
-    seen = "[...document.querySelectorAll('a.credit')].filter((a) => a.checkVisibility()).map((a) => [a.innerText, a.href])"
-    credit = ["Built with Autochart", "https://github.com/dvar0/autochart"]
-    assert b.js(seen) == [credit]
+def ask_differently(web, name):
+    """"Chart it differently" pressed on the Done screen of this song's chart, and its panel open."""
+    b = web.b
+    b.wait("document.querySelector('#played .again-msg')")
+    b.js("void [...document.querySelectorAll('#played button')].find((x) => x.innerText === 'Chart it differently')"
+         ".setAttribute('id', 'differently')")
+    b.click("#differently")
+    b.wait("document.querySelector('#played .chart-again button')")
+
+
+def pressed(b, box, words):
+    """The button of `box` with these words, clicked."""
+    b.js(f"void [...document.querySelectorAll('{box} button')].find((x) => x.innerText === {json.dumps(words)})"
+         ".setAttribute('id', 'this-one')")
+    b.click("#this-one")
+    b.js("void document.querySelectorAll('#this-one').forEach((x) => x.removeAttribute('id'))")
+
+
+def file_gone(web):
+    """The song files are past their 7 days."""
+    for upload in (web.home / "uploads").iterdir():
+        if (upload / "upload.json").is_file():
+            shutil.rmtree(upload)
+
+
+@pytest.mark.parametrize("lyrics", [False, True])
+def test_the_engine_chosen_in_the_panel_goes_all_the_way(web, monkeypatch, lyrics):
+    """"New" chosen in "Chart it differently", then, for a chart with lyrics, "Without lyrics", then the song file asked
+    for and dropped again: the chart is made by the new engine, and the panel says "New" in quotes (breaks: the engine lost
+    at the lyrics, or at the file, so that the chart's own one charts it, with no word about it)."""
+    from test_ui_remembered import first_engine
+    first_engine(monkeypatch, OLD)
+    b = web.open()
+    web.end("Glass Harbour")
+    web.chart("Glass Harbour")
+    web.ended("Glass Harbour")
+    if lyrics:
+        [folder] = J.chart_folders(web.home)
+        rec = J.read_report(folder)
+        (folder / "report.json").write_text(json.dumps({**rec, "lyrics": {"lines": 2}}))
+        b.wait("document.querySelector('#played .again-msg')")
+        web.look("Glass Harbour")
+    ask_differently(web, "Glass Harbour")
+    assert b.text("#played .chart-again p").startswith('Which one this time? "New" charts the guitar and bass anew; the one ')
+    file_gone(web)
+    pressed(b, "#played .chart-again", "New")
+    if lyrics:
+        b.wait("document.querySelector('#played .chart-again textarea')")
+        pressed(b, "#played .chart-again", "Without lyrics")
+    b.wait("!document.getElementById('again-drop').hidden")
+    b.drag([web.song("Glass Harbour")])
+    b.wait("state.queue.entries.length === 2")
+    options = web.app.queue.snapshot_entries()[1]["options"]
+    assert (options.get("engine"), options.get("seed")) == (NEW, 1)
+    web.ended("Glass Harbour")
+
+
+def test_a_chart_whose_engine_is_gone_offers_the_other(web, monkeypatch):
+    """A chart by the new engine on a PC where its files are gone: "Chart it differently" still asks, with the one from
+    0.5 alone, and charts with it (break: the new one asked for at once, and refused each time)."""
+    b = web.open()
     filled(web, "Glass Harbour")
-    assert b.js(seen) == [credit, credit] and b.js(WIDE)
+    tick(b, "engine", NEW)
+    b.click("#chart-top")
+    web.charting()
+    web.end("Glass Harbour")
+    web.ended("Glass Harbour")
+    whole(monkeypatch, False)
+    b.wait("document.querySelector('#played .again-msg')")
+    web.look("Glass Harbour")
+    ask_differently(web, "Glass Harbour")
+    assert b.js("[...document.querySelectorAll('#played .chart-again button')].map((x) => x.innerText)") == [
+        "The one from 0.5"]
+    pressed(b, "#played .chart-again", "The one from 0.5")
+    b.wait("state.queue.entries.length === 2")
+    options = web.app.queue.snapshot_entries()[1]["options"]
+    assert options.get("engine") in (None, OLD) and options["seed"] == 1
+    web.ended("Glass Harbour")
+
+
+def test_the_way_on_keeps_its_engine_when_the_file_is_asked_for(web):
+    """"Chart it with the one from 0.5" after a failure, and the song file is past its 7 days: dropped again, the song is
+    charted by the one from 0.5 (break: by the new engine, which fails again)."""
+    b = web.open()
+    filled(web, "Glass Harbour")
+    tick(b, "engine", NEW)
+    b.click("#chart-top")
+    web.charting()
+    web.end("Glass Harbour", str(F.NoBeatFound()))
+    web.ended("Glass Harbour", "not_finished")
+    b.wait("document.querySelector('#retry-row .retry-engine')")
+    web.not_ended("Glass Harbour")
+    file_gone(web)
+    b.click("#retry-row .retry-engine")
+    b.wait("!document.getElementById('again-drop').hidden")
+    b.drag([web.song("Glass Harbour")])
+    web.charting()
+    assert sent(web, "Glass Harbour").get("engine") in (None, OLD) and len(web.app.queue.snapshot()["entries"]) == 1
+    web.end("Glass Harbour")
+    web.ended("Glass Harbour")
+
+
+def test_best_is_back_with_the_one_from_0_5(web):
+    """Best kept from a song by the one from 0.5, then a song by "New": the next form's line says nothing of Best, and
+    with the one from 0.5 ticked again Best is ticked, sent, and still kept (break: Quick there, sent, and kept over it)."""
+    remembered.keep(web.home, {"engine": OLD, "takes": 4})
+    remembered.keep(web.home, {"engine": NEW})
+    b = web.open()
+    filled(web, "Glass Harbour")
+    assert "Best" not in b.text("#last-time-words") and b.js("readOptions().takes || null") is None
+    tick(b, "engine", OLD)
+    assert b.js("document.getElementById('options').elements.how.value") == "best" and shown(b, "choice") == ["choice"]
+    b.click("#chart-top")
+    web.charting()
+    assert sent(web, "Glass Harbour").get("takes") == 4
+    assert remembered.form(web.home)["values"]["how"] == "best"
+    web.end("Glass Harbour")
+    web.ended("Glass Harbour")
+
+
+# every credit in the page: its words, its link, and whether a person can see it: laid out, visible, not see-through (its
+# own opacity and those around it), its colour apart from what is behind it, and inside the window's width
+SEEN = """[...document.querySelectorAll('a.credit')].map((a) => {
+  const rgb = (c) => { const m = c.match(/[\\d.]+/g).map(Number); return m.length < 4 ? [...m, 1] : m; };
+  const light = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  let behind = null, clear = 1;
+  for (let e = a; e; e = e.parentElement) {
+    const s = getComputedStyle(e);
+    clear *= Number(s.opacity);
+    if (!behind && rgb(s.backgroundColor)[3] === 1) behind = rgb(s.backgroundColor);
+  }
+  const own = rgb(getComputedStyle(a).color), r = a.getBoundingClientRect();
+  const [hi, lo] = [light(own), light(behind || [255, 255, 255])].sort((x, y) => y - x);
+  return { words: a.innerText, link: a.href, contrast: (hi + 0.05) / (lo + 0.05),
+    seen: a.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && clear === 1 && own[3] === 1 &&
+      r.width > 50 && r.height > 8 && r.left >= 0 && r.right <= innerWidth }; })"""
+
+
+@pytest.mark.parametrize("dark", [False, True])
+@pytest.mark.parametrize("width", [1280, 420])
+def test_the_credit_is_seen_in_the_page(web, monkeypatch, width, dark):
+    """"Built with Autochart" where a person can read it, beside the choice and at the page's foot, at both widths, light
+    and dark, with either engine ticked, with the drums alone, and on a PC without the new engine's files; and nothing
+    makes the page wider than its window (breaks: hidden, see-through or in the background's colour, in any of these; the
+    page scrolling sideways on a narrow window)."""
+    b = web.open(width=width, dark=dark)
+
+    def seen(n):
+        got = b.js(SEEN)
+        assert len(got) == 2 and all((c["words"], c["link"]) == ("Built with Autochart", "https://github.com/dvar0/autochart")
+                                     for c in got[-n:]), got
+        assert [c["seen"] for c in got] == [False] * (2 - n) + [True] * n and all(c["contrast"] >= 4.5 for c in got[-n:]), got
+        assert b.js(WIDE)
+
+    seen(1)
+    filled(web, "Glass Harbour")
+    for engine in (OLD, NEW):
+        tick(b, "engine", engine)
+        seen(2)
     side = b.js("[...document.querySelectorAll('#engine a.credit, #engine legend')].map((x) => x.getBoundingClientRect().top)")
-    assert 0 < side[1] - side[0] < 300
+    assert 0 < side[1] - side[0] < 350
+    for part in ("guitar", "bass"):
+        tick(b, "instruments", part)
+    seen(2)
+    whole(monkeypatch, False)
+    b = web.open(width=width, dark=dark)
+    filled(web, "Moth Parade")
+    assert shown(b, "engine-lost")
+    seen(2)
