@@ -3454,7 +3454,7 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
        as `<user>` in each spelling (`C:\Users\<user>`, its backslashes doubled as JSON writes them, forward slashes,
        `/mnt/c/Users/<user>`, `\\wsl.localhost\<distro>\home\<user>` and `\\wsl$\...`), the name found by a pattern
        on the paths, which runs over a shell's escapes too (an install's log begins with its command, shell-quoted:
-       `O\'Up`, `Made\ Up`, `$'...\303\251'`) and stops at the next folder; a bare name
+       `O\'Up`, `Made\ Up`, `$'...\303\251'`, `wsl\$`) and stops at the next folder; a bare name
        elsewhere is not chased, and song and folder names stay. The guard and the manifest's
        sizes judge what is written (`diagnostics.scrub`, its docstring).
 - **The update notice** (M5-07) [code; decided by the owner on 2026-11-05 over a one-click updater, M5-00 section 8]:

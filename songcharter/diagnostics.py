@@ -90,12 +90,19 @@ _PART = r"[^\\/<>:\"|?*\x00-\x1f]"          # a character Windows allows in a fo
 _QUOTE = r"""'(?:\\+'|\\*"'\\*")'"""
 # The separator before the name, and a shell's escape in the name: a backslash before a character that is no letter or
 # digit, or bash's $'...\303\251' (UTF-8 bytes in octal). Where the separators are backslashes, a shell has doubled them,
-# so an escape has half as many: a \ before a folder that begins with a space or a bracket is a separator, not one
-_LAST = r"(?:(?P<slash>/)|(?P<half>\\{1,8})(?P=half)(?!\\)|\\+)"
-_ESCAPED = rf"(?(slash)\\+|(?(half)(?<!\\)(?P=half)|(?!)))(?:(?![0-9a-z]){_PART}|[23][0-7]{{2}})"
-_NAME = rf"(?P<name>(?:\\u[0-9a-f]{{4}}|{_QUOTE}|{_ESCAPED}|{_PART})+)"   # \u: a JSON escape of one character
+# so an escape has half as many: a \ before a folder that begins with a space or a bracket is a separator, not one, and
+# of three in a row the last is an escape that begins the name. JSON's \u0141 (\\u0141 in JSON inside JSON) has fewer
+# than the separator too
+_SHELL = rf"(?:(?![0-9a-z]){_PART}|[23][0-7]{{2}})"
+_JSON = r"(?(half)(?!(?P=half){2}))\\{1,8}u[0-9a-f]{4}"
+_LAST = (rf"(?:(?P<slash>/)|(?P<half>\\|\\{{2}}|\\{{4}}|\\{{8}})(?P=half)(?:(?!\\)|(?=(?P=half){_SHELL})|(?={_JSON}))"
+         r"|\\+)")
+_BEGINS = rf"(?(half)(?P=half){_SHELL}|(?!))"
+_ESCAPED = rf"(?(slash)\\+|(?(half)(?<!\\)(?P=half)|(?!))){_SHELL}"
+_ONE = rf"(?:{_JSON}|{_QUOTE}|{_ESCAPED}|{_PART})"   # a character of the name
+_NAME = rf"(?P<name>(?:{_BEGINS}|{_ONE}){_ONE}*)"
 PROFILE = re.compile(rf"(?P<pre>(?:\b[a-z]:|/mnt/[a-z]){_SEP}users{_LAST}){_NAME}", re.IGNORECASE)
-WSL_HOME = re.compile(rf"(?P<pre>(?<![^\\/])wsl(?:\.localhost|\$){_SEP}{_PART}+{_SEP}home{_LAST}){_NAME}",
+WSL_HOME = re.compile(rf"(?P<pre>(?<![^\\/])wsl(?:\.localhost|\\*\$){_SEP}{_PART}+{_SEP}home{_LAST}){_NAME}",
                       re.IGNORECASE)
 NOT_USERS = {"public", "default", "default user", "all users"}   # Windows' own folders in C:\Users
 NAMES_LINE = ("The user's folders are written without his name: the Linux home as ~, a Windows profile as "
