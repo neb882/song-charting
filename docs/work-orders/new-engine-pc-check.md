@@ -45,7 +45,7 @@ To paste a line: copy it, right-click in the Ubuntu window, press Enter.
    - `not enough free disk`: nothing was changed. Free some space on C:, then paste the line again.
    - Anything else: paste the same line again. It goes on from there.
 
-4. **Open songcharter** from the Start menu, and look at the very bottom of its page. You should see:
+4. **Open songcharter** from the Start menu (not by typing it in Ubuntu), and look at the very bottom of its page. You should see:
    `songcharter 0.6.0, build` and the ten letters and digits you were given. Other ones? Stop here and say so.
 
 5. **Chart your songs again, one at a time.** Close Clone Hero and other games first. Drop a song file on the page, leave
@@ -92,7 +92,8 @@ cd ~ && curl -fsSLO https://github.com/neb882/song-charting/releases/download/v0
 
 You should see: `songcharter 0.5.1 is installed`. Your charts, also the NEW ones, your ratings and your Clone Hero songs
 stay as they are. "Chart it differently" there is always the old engine, also on a chart that the new one made. The page
-will not say which engine made a chart any more: the word NEW does.
+will not say which engine made a chart any more: the word NEW does. One exception: press "Chart it differently" there at
+a NEW chart, and what you get is called NEW too, but the old engine made it.
 
 ### When 0.6.0 is released
 

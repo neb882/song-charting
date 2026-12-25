@@ -77,7 +77,7 @@ page.
 - Open the Start menu, type `songcharter` and press Enter. A window opens: keep it open while you use songcharter
   (closing it stops songcharter). Then your browser opens songcharter's page.
 - If songcharter is running already, the shortcut opens its page again. If it says that songcharter "is running but does
-  not answer", close its window, then start it again.
+  not answer", close its window, then start it again. If there is no such window, restart the PC.
 - If the shortcut does not work: open "Ubuntu" from the Start menu, type `songcharter` and press Enter.
 
 ## 5. Chart a song

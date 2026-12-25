@@ -43,6 +43,17 @@ print("ready", flush=True)
 sys.stdin.readline()
 sys.exit(S.main(browser=False))
 '''
+# START, with a window that hangs up once more while the line about stopping is on its way to it
+TWICE = START.replace("sys.exit(", '''
+import os, signal
+line = S.console_line
+def again(text, fd=1):
+    if text == "SIGHUP: stopping":
+        os.kill(os.getpid(), signal.SIGHUP)
+        line("again", fd)
+    line(text, fd)
+S.console_line = again
+sys.exit(''')
 
 
 @pytest.fixture
@@ -56,8 +67,8 @@ def start(tmp_path, monkeypatch):
     monkeypatch.setattr(S.wsl, "is_wsl", lambda: False)
     procs = []
 
-    def begin(*ports, go=True, **kw):
-        p = subprocess.Popen([sys.executable, "-c", START, CHART, *map(str, ports)], env=env, cwd=tmp_path, text=True,
+    def begin(*ports, go=True, code=START, **kw):
+        p = subprocess.Popen([sys.executable, "-c", code, CHART, *map(str, ports)], env=env, cwd=tmp_path, text=True,
                              stdin=subprocess.PIPE, **{"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, **kw})
         procs.append(p)
         if "stdout" not in kw:
@@ -156,7 +167,7 @@ def test_a_server_that_hangs_is_said_and_one_that_was_killed_holds_nothing(start
     second = start(two)
     assert second.wait(30) == 2
     assert second.stdout.read() == ("songcharter: error: songcharter is running but does not answer: close its window, "
-                                    "then start it again\n")
+                                    "then start it again. No such window? Restart the PC\n")
     assert S.hello(two) is None
     first.kill()
     first.wait(10)
@@ -164,6 +175,19 @@ def test_a_server_that_hangs_is_said_and_one_that_was_killed_holds_nothing(start
     assert answering(two)["url"] and json.loads((start.home / "state" / "server.lock").read_text())["pid"] == second.pid
     S.shutil.rmtree(start.home / "state")   # as `songcharter uninstall` does
     assert S.HomeLock(start.home).take()
+
+
+def test_a_window_that_hangs_up_twice_stops_the_server(start):
+    """A closed window in which songcharter was typed says so twice, once from the kernel and once from the shell, the
+    second often while the first is being dealt with: the server stops all the same. (Before, its log waited for itself
+    in about half of such closes, and the next start was refused: "is running but does not answer".)"""
+    port = free_ports(1)[0]
+    p = start(port, code=TWICE)
+    answering(port)
+    p.send_signal(signal.SIGHUP)
+    assert p.wait(20) == 0
+    lines = p.stdout.read().splitlines()
+    assert lines[-3:] == ["again", "SIGHUP: stopping", "stopped"] and lines.count("SIGHUP: stopping") == 1
 
 
 def test_a_start_while_the_last_one_stops_waits_for_its_end(start):

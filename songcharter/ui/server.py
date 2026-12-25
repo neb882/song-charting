@@ -316,7 +316,8 @@ HELLO_TIMEOUT_S = 0.5
 # and how long it may take to start or to stop (a chart's tree is killed first)
 ANSWER_S = 10.0
 SETTLE_S = 30.0
-SILENT = "songcharter is running but does not answer: close its window, then start it again"
+SILENT = ("songcharter is running but does not answer: close its window, then start it again. No such window? Restart "
+          "the PC")
 CHUNK = 1 << 20
 # the queue's own (POST /api/jobs, Try again, Chart it differently): the chart's log or its folder cannot be made
 NO_ROOM = "C: (or WSL's disk) is full: free some space on C:, then try again"
@@ -2289,11 +2290,12 @@ def _run(root: Path, lock: HomeLock, terminal: Terminal, ports: list[int], brows
     except Unreachable as e:
         log(unreachable(ports, str(e), log.path))
         return 2
-    stop = threading.Event()
+    told: list[int] = []   # the signals that came. Closing a window in which songcharter was typed sends SIGHUP twice
 
     def on_signal(signum, frame) -> None:
-        log(f"{signal.Signals(signum).name}: stopping")
-        stop.set()
+        """Only notes it: the second signal interrupts whatever the first one's handler does, and a lock taken there
+        (the log's) would then be waited for by the very thread that holds it, for good."""
+        told.append(signum)
 
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, on_signal)
@@ -2303,8 +2305,9 @@ def _run(root: Path, lock: HomeLock, terminal: Terminal, ports: list[int], brows
     if browser and not open_browser(app.url, in_wsl):
         log("no browser opened: open the address above")
     try:
-        while not stop.wait(0.5):
-            pass
+        while not told:
+            time.sleep(0.2)
+        log(f"{signal.Signals(told[0]).name}: stopping")
     except KeyboardInterrupt:
         log("Ctrl+C: stopping")
     finally:

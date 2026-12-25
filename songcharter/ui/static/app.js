@@ -2932,8 +2932,9 @@ async function chartAgain(ref, o) {
     if (o.engine) body.engine = o.engine;
     const r = await api("POST", `/api/jobs/${encodeURIComponent(ref)}/again`, body);
     if (r.status === 202) {
-      text(msg, r.data.state === "charting" ? `Version ${r.data.version} is charting now.` :
-        `Version ${r.data.version} waits in the list: it is charted in its turn.`);
+      // it stays in the older chart's row, also once the version is done: words that are true then too
+      text(msg, `Version ${r.data.version} was ${r.data.state === "charting" ? "started" : "added to the list"}: ` +
+        "it joins your charts when it is done.");
       if (o.panel) o.panel.replaceChildren();   // taken: the lyrics panel goes
       endAgain();
       await refreshQueue();

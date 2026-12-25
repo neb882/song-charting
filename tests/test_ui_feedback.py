@@ -731,7 +731,7 @@ const enc = (id) => encodeURIComponent(id);
   await settle();
   out.drop = { banner: els["again-drop"].hidden, text: els["again-drop-text"].textContent, screen: els["drop-screen"].hidden,
     again: vm.runInContext("JSON.stringify(state.again)", ctx) };
-  answers[`POST /api/jobs/${enc(V1)}/again`] = [[202, { job: null, entry: "e2", state: "waiting", version: 4, seed: 3 }]];
+  answers[`POST /api/jobs/${enc(V1)}/again`] = [[202, { job: null, entry: "e2", state: "charting", version: 4, seed: 3 }]];
   ctx.uploaded([{ id: "aaaaaaaaaaaaaaaa", name: "First Song.wav" }, { id: "cccccccccccccccc", name: "x.wav" }], []);
   await settle();
   out.two = els["drop-error"].textContent;
@@ -816,14 +816,14 @@ def test_the_page_rates_marks_and_charts_it_differently(tmp_path):
                                     ["POST", {"add": {"at": "1:05", "reasons": ["too_many_chords", "great"],
                                                       "note": "my own words"}}],
                                     ["POST", {"remove": "s9"}]]
-    assert out["waits"] == "Version 3 waits in the list: it is charted in its turn."
+    assert out["waits"] == "Version 3 was added to the list: it joins your charts when it is done."
     assert out["panel"].startswith("This chart had lyrics. songcharter does not keep pasted lyrics")
     assert out["drop"]["banner"] is False and out["drop"]["screen"] is False
     assert out["drop"]["text"].startswith("To chart First Song differently, drop its song file again")
     assert json.loads(out["drop"]["again"]) == {"ref": V1, "name": "First Song", "lyrics": "made up line\n"}
     assert out["two"] == "Drop only the song file of First Song."
     assert out["redrop"]["banner"] is True and out["redrop"]["again"] is None
-    assert out["redrop"]["msg"] == "Version 4 waits in the list: it is charted in its turn."
+    assert out["redrop"]["msg"] == "Version 4 was started: it joins your charts when it is done."
     assert out["redrop"]["options"] is not False   # the dropped file went to "Chart it differently", not the form
     enc = urllib.parse.quote
     assert out["againAsked"] == [[f"/api/jobs/{enc(V2, safe='')}/again", {}],
@@ -1256,7 +1256,7 @@ def test_nothing_typed_is_lost(tmp_path):
                               "done": {"at": "", "note": "", "ticks": []}, "line": "How did it play? 4 of 5, 2 spots marked"}
     assert out["refusedLyrics"] == {"text": "zib zab\nzob\n",
                                     "msg": "Lyrics only for a song that starts at once: made-up words."}
-    assert out["taken"] == {"panel": 0, "msg": "Version 3 waits in the list: it is charted in its turn."}
+    assert out["taken"] == {"panel": 0, "msg": "Version 3 was added to the list: it joins your charts when it is done."}
     assert out["againBodies"] == [{"lyrics": "zib zab\nzob\n"}, {"lyrics": "zib zab\nzob\n"}]
 
 
@@ -1354,10 +1354,10 @@ def test_one_press_one_version(tmp_path):
                               "lyrics": "zib zab\n"}
     assert out["heldAgain"] == 2
     assert out["taken"] == {"bodies": [{}, {"lyrics": "zib zab\n"}], "panel": 0,
-                            "msg": "Version 2 waits in the list: it is charted in its turn."}
+                            "msg": "Version 2 was added to the list: it joins your charts when it is done."}
     assert out["done"] == {"sent": 1, "disabled": [True, True]}
     assert out["doneTaken"] == {"sent": 1, "enabled": True,
-                                "msg": "Version 3 waits in the list: it is charted in its turn."}
+                                "msg": "Version 3 was added to the list: it joins your charts when it is done."}
 
 
 # ------------------------------------------------------------------------------------------------ the advisor's fixes

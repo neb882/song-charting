@@ -3719,7 +3719,8 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     --port, made two servers on one `queue.json`, two charts at once, and each lost the other's list. A server holds an
     flock on `<home>/state/server.lock` until its process ends. A start that does not get it asks the address in the
     file, for up to 10 s, and opens that page; one that is stopping is waited for; one that never answers is said:
-    "songcharter is running but does not answer: close its window, then start it again". The lock is the kernel's, so
+    "songcharter is running but does not answer: close its window, then start it again. No such window? Restart the
+    PC". The lock is the kernel's, so
     a killed server leaves none, and nothing else looks at it, so uninstall and an update go on. The price: a server
     that hangs now stops a second start until its window is closed. /api/hello no longer goes through a proxy that the
     PC has set, which hid the running server.
