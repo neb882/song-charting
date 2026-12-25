@@ -577,9 +577,9 @@ def findings(r: dict, allin1_python: str | None = None) -> tuple[list[str], list
     if dev.get("reason") == CPU_LANE and r.get("gpu") and not asked:   # installed with no GPU in reach, say
         notes.append(f"{r['gpu'].get('name') or 'an NVIDIA GPU'} answers now, but this install has the CPU build: "
                      "paste the install line again, which picks the lane again (the GPU build needs NVIDIA driver "
-                     "528 or newer, the guitar on the GPU 580)")
+                     "528 or newer, 580 for the guitar by \"The one from 0.5\")")
     if r.get("guitar_device") == "cpu":
-        notes.append(f"the guitar runs on the CPU: {r.get('guitar_reason')}")
+        notes.append(f'"The one from 0.5" charts the guitar on the CPU: {r.get("guitar_reason")}')
     a = comps.get("allin1")
     if a is not None and not a.get("ok"):
         notes.append(f"allin1 is not available ({a.get('error')}): the sections use the librosa fallback")
@@ -619,7 +619,7 @@ def report(full: bool = True, models: bool = True) -> dict:
     components, then the problems (each makes `ok` false) and the notes. `full` (doctor without --quick) also runs
     the matmul, autochart's CUDA provider check, allin1's probe and, in an install, a check of every model file
     (`models` False: not that one, when the install has just made it)."""
-    from . import __version__, wsl
+    from . import BUILD, __version__, wsl
     ram = memory()
     gpu, gpu_error = nvidia_smi()
     t = torch_report(full)
@@ -630,11 +630,11 @@ def report(full: bool = True, models: bool = True) -> dict:
                                   torch_cuda=t.get("cuda"))
     in_wsl = wsl.is_wsl()
     r: dict[str, Any] = {
-        "songcharter": __version__, "written": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "platform": platform.platform(),
+        "songcharter": __version__, "build": BUILD, "written": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "platform": platform.platform(),
         "python": {"version": platform.python_version(), "executable": sys.executable},
         "wsl": _wsl(ram) if in_wsl else None,
         "gpu": gpu, "gpu_error": gpu_error, "torch": t, "device": {"chosen": chosen.device, "reason": chosen.reason},
-        "guitar_device": gdev, "guitar_reason": greason,
+        "guitar_device": gdev, "guitar_reason": greason, "new_engine": _new_engine(),
         "cpu": {"logical": os.cpu_count(), "threads_default": default_threads()}, "ram": ram,
         "disk": {"home_free_mb": _free_mb(Path.home()),
                  "windows_c_free_mb": _free_mb(wsl.MNT_C) if in_wsl and wsl.MNT_C.is_dir() else None},
@@ -647,6 +647,17 @@ def report(full: bool = True, models: bool = True) -> dict:
     r["problems"], r["notes"] = findings(r, allin1)
     r["ok"] = not r["problems"]
     return r
+
+
+def _new_engine() -> dict:
+    """{"ready", "error"}: whether the new guitar and bass engine is whole here (fretformer3.ready: its files are
+    there; which of them is damaged, components' check of the models says)."""
+    from .engines import fretformer3
+    try:
+        fretformer3.ready()
+        return {"ready": True, "error": None}
+    except fretformer3.EngineError as e:
+        return {"ready": False, "error": str(e)}
 
 
 def _install() -> dict | None:
@@ -713,6 +724,8 @@ def summary(r: dict) -> list[str]:
     """doctor's lines for a report: one per item, then the problems and the notes (not the verdict)."""
     lines = [f"songcharter {r.get('songcharter')}, Python {r['python']['version']} ({r['python']['executable']}), "
              f"{r.get('platform')}"]
+    if r.get("build"):   # a release's or a candidate's: two of one version differ by it alone
+        lines.append(f"build: {r['build']}")
     w = r.get("wsl")
     if w:
         c = w.get("wslconfig") or {}
@@ -744,10 +757,15 @@ def summary(r: dict) -> list[str]:
     lines.append("device: GPU (cuda)" if dev.get("chosen") == "cuda" else f"device: CPU mode: {dev.get('reason')}")
     comps = r.get("components") or {}
     ac = comps.get("autochart_cuda")
+    new = r.get("new_engine")
+    if new:   # what charts when nobody chooses, so it comes first
+        lines.append("the new engine: ready, guitar and bass on the CPU" if new.get("ready") else
+                     f"the new engine: not whole here, so songs are charted by the one from 0.5 until it is: {new.get('error')}")
     if r.get("guitar_device") == "cuda":
-        lines.append("guitar: on the GPU" + ("" if ac else " (the CUDA provider not checked: --quick)"))
+        lines.append("the engine from 0.5: its guitar on the GPU"
+                     + ("" if ac else " (the CUDA provider not checked: --quick)"))
     else:
-        lines.append(f"guitar: on the CPU: {r.get('guitar_reason')}")
+        lines.append(f"the engine from 0.5: its guitar on the CPU: {r.get('guitar_reason')}")
     cpu, ram, disk = r.get("cpu") or {}, r.get("ram") or {}, r.get("disk") or {}
     lines.append(f"CPU: {cpu.get('logical')} logical cores; the UI's default {cpu.get('threads_default')} threads")
     if ram:
@@ -763,7 +781,7 @@ def summary(r: dict) -> list[str]:
              "librosa": "librosa", "matplotlib": "matplotlib", "torchaudio": "torchaudio", "models": "models"}
     for key, c in comps.items():
         if key == "autochart_cuda" and not c.get("ok") and dev.get("chosen") != "cuda":
-            text = f"not needed: the guitar runs on the CPU ({dev.get('reason')})"   # its load error would read as one
+            text = f"not needed: every guitar is charted on the CPU ({dev.get('reason')})"   # its load error would read as one
         elif key == "autochart_cuda":
             text = f"{'loads' if c.get('ok') else 'does not load'}: {c.get('detail')}"
         elif key == "allin1" and c.get("ok"):

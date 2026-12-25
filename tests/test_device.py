@@ -332,8 +332,8 @@ def test_a_gpu_that_answers_on_a_cpu_lane_install_says_to_rerun_the_install():
     _, notes = D.findings(r)
     assert notes[:2] == ["CPU mode: this install's torch has no CUDA (the cpu lane)",
                          "NVIDIA GeForce RTX 4070 answers now, but this install has the CPU build: paste the install "
-                         "line again, which picks the lane again (the GPU build needs NVIDIA driver 528 or newer, the "
-                         "guitar on the GPU 580)"]
+                         "line again, which picks the lane again (the GPU build needs NVIDIA driver 528 or newer, "
+                         "580 for the guitar by \"The one from 0.5\")"]
     for reason, gpu in ((D.CPU_LANE, None), (D.ASKED_CPU, RTX), (D.NO_GPU, None)):
         _, notes = D.findings(base_report(device={"chosen": "cpu", "reason": reason}, gpu=gpu))
         assert not any("answers now" in n for n in notes), (reason, notes)
@@ -451,7 +451,7 @@ def test_problems_and_notes():
         "only 5.4 GB free on C:, where WSL's disk grows: a chart needs 6 GB"]
     assert notes == [
         "CPU mode: this install's torch has no CUDA (the cpu lane)",
-        "the guitar runs on the CPU: no GPU",
+        '"The one from 0.5" charts the guitar on the CPU: no GPU',
         "allin1 is not available (no allin1 Python (set SONGCHARTER_ALLIN1_PYTHON)): the sections use the librosa "
         "fallback",
         "Windows interop is off (cmd.exe does not run): no browser opens by itself, the Songs folder is not found by "
@@ -579,7 +579,7 @@ def test_doctor_says_the_cuda_provider_is_not_needed_when_the_guitar_runs_on_the
          {"autochart_cuda": failed}, "device": {"chosen": "cpu", "reason": "no NVIDIA GPU found"},
          "guitar_device": "cpu", "guitar_reason": "no GPU"}
     lines = D.summary(r)
-    assert "autochart's CUDA provider: not needed: the guitar runs on the CPU (no NVIDIA GPU found)" in lines
+    assert "autochart's CUDA provider: not needed: every guitar is charted on the CPU (no NVIDIA GPU found)" in lines
     assert not any("does not load" in line for line in lines)
     r["device"], r["guitar_device"] = {"chosen": "cuda", "reason": "a GPU"}, "cpu"
     assert ("autochart's CUDA provider: does not load: libcurand.so.10: cannot open shared object file"

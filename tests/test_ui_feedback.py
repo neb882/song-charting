@@ -597,14 +597,14 @@ def test_the_results_name_the_chart_in_the_library(lib):
     status, _, body = call(lib.port, "GET", by_id(V2, "/results"))
     assert status == 200 and json.loads(body)["library"] == {"id": V2, "version": 2, "guitar": True, "lyrics": False,
                                                              "engine": "fretformer2", "again": ["fretformer2"],
-                                                             "both": False, "rating": None, "spots": 0}
+                                                             "rating": None, "spots": 0}
     status, answer = post(lib, by_id(V2, "/again"), {})
     assert status == 202
     wait_idle(lib.app)
     status, _, body = call(lib.port, "GET", f"/api/jobs/{answer['job']}/results")
     res = json.loads(body)
     assert res["library"] == {"id": f"{A}:{FIRST}:v3", "version": 3, "guitar": True, "lyrics": False, "rating": None,
-                              "spots": 0, "engine": "fretformer2", "again": ["fretformer2"], "both": False}
+                              "spots": 0, "engine": "fretformer2", "again": ["fretformer2"]}
     assert post(lib, f"/api/jobs/{answer['job']}/feedback", {"rating": 5})[1]["chart"] == f"{A}:{FIRST}:v3"
     assert json.loads(call(lib.port, "GET", f"/api/jobs/{answer['job']}/results")[2])["library"]["rating"] == 5
 
@@ -830,7 +830,7 @@ def test_the_page_rates_marks_and_charts_it_differently(tmp_path):
                                 "Version 2 of First Song is in Clone Hero already, from an earlier chart. Replace it?",
                                 "First Song is in Clone Hero already, from an earlier chart. Replace the older chart?",
                                 "Version 3 of this song is in Clone Hero now (C:\\S\\F). Replace it with version 1?"]
-    assert out["done"] == {"version": ["Version 2: this song charted differently.", False], "played": False,
+    assert out["done"] == {"version": ["Version 2: this song charted differently. Guitar and bass: the one from 0.5.", False], "played": False,
                            "parts": ["fold feedback", "actions", "small", "chart-again", "small again-msg"],
                            "button": True}
     assert out["synced"]["done"] == out["synced"]["row"] == "How did it play? 2 of 5, 1 spot marked"

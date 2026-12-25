@@ -96,7 +96,9 @@
     those beats. The stage goes by its first part's name ("guitar", or "bass" alone). A chart of the drums alone has
     today's path with either word. The engine finds its own beats: no tempo or first beat can be given here. When its
     files are not all there the chart stops before any audio work, with both ways on; nothing falls back to the other
-    engine by itself. With "fretformer2", the default, nothing here has changed: the same configs, commands and files.
+    engine by itself. With "fretformer2" nothing here has changed: the same configs, commands and files. That word is
+    also what no word means here (`Options()`, a record without one), as before there were two; a person who chooses
+    none gets ui/remembered.FIRST_ENGINE, which the command line and the page both send by name.
   * **GPU memory.** On CUDA, torch's cache is emptied after the separation and after the drums, and each stage
     that runs in this process records torch's own peak (`torch_peak_vram_mb`: reset as it begins).
   * **Solos** ("labels" by default): every section the sections engine names "Solo" (allin1's solo label), within
@@ -252,7 +254,8 @@ class Options:
                                                  # a chart (the module docstring); the page has no control for it
     stems: bool = False                          # also the six stems as FLAC, beside the song folder (step 4b)
     one_audio: bool = False                      # one song.ogg instead of Clone Hero's multitrack audio (step 4)
-    engine: str = "fretformer2"                  # who charts guitar and bass (ENGINES); the drums stay ADTOF's
+    engine: str = "fretformer2"                  # who charts guitar and bass (ENGINES); the drums stay ADTOF's. Not
+                                                 # what a person gets who chooses none (ui/remembered.FIRST_ENGINE)
     seed: int = 0                                # moves each guitar take's seed on by this (take_seeds; M8-14):
                                                  # 0 to MAX_SEED, 0 the seeds of every earlier version
     keep_earlier: Path | None = None             # where the folder a build replaces moves to (assemble's
@@ -1755,7 +1758,7 @@ def _lyrics_stage(options: Options, engines: Engines, stems: Mapping[str, np.nda
 
 def summary(result: ChartResult) -> str:
     """What the pipeline adds to assemble's summary: the art added (when any was), the preview's overview and its
-    flags, the lyrics, the stems folder (when they were saved), the work folder and its size (autochart's scratch folder's included, and named when it
+    flags, the lyrics, the stems folder (when they were saved), which engine charted the guitar and the bass, the work folder and its size (autochart's scratch folder's included, and named when it
     exists), then the stage times."""
     lines = []
     added = [f"{r['file']} ({'the song file' if r['from'] == 'embedded' else r['from']})"
@@ -1776,6 +1779,10 @@ def summary(result: ChartResult) -> str:
             lines.append(f"lyrics: not added ({ly.get('why')})")
     if result.stems is not None:
         lines.append(f"stems: {result.stems}")
+    by = [s.name for s in result.stages if s.name in ("guitar", "bass")]
+    if by:
+        lines.append("guitar and bass by: " + ("the engine from 0.5 (fretformer2)" if result.engine == "fretformer2" else
+                                               "the new engine (fretformer3)"))
     made = result.scratch is not None and result.scratch.is_dir()  # not made by a run without the guitar
     whose = "autochart's" if result.engine == "fretformer2" else "the new engine's"
     scratch = f"; {whose} scratch folder {result.scratch}" if made else ""

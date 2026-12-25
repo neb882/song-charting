@@ -60,7 +60,8 @@ Nothing is downloaded or installed; charting never waits for it.
   * GET /api/hello: {"app", "version", "token", "url"} (null until it is bound), and "stopping" while it stops.
   * GET /api/status: the doctor summary ({"device", "gpu", "guitar_device", "guitar_reason", "notes", "ok", "source"}:
     $SONGCHARTER_HOME/doctor.json, else device.report(full=False) made once, at startup), the current job (no
-    events), the defaults with threads_default, and `update`: {"version", "line", "url", "news"} once the update
+    events), the defaults with threads_default, `version` and `build` (the commit a built songcharter was made from, ""
+    in a checkout), `new_engine` (whether the new engine is whole here: the header's line), and `update`: {"version", "line", "url", "news"} once the update
     check found a newer release (`line` null when its SHA256SUMS could not be read; `news` its "What's new" lines,
     maybe none), else null (before the check has run too);
     `unfinished`: this version's release page when its install was stopped before the end (App.unfinished), else null.
@@ -125,8 +126,8 @@ Nothing is downloaded or installed; charting never waits for it.
     error names the old one as the way on (jobs.other_engine), else null.
   * **Two engines for guitar and bass** (DESIGN.md 4.5): the options' `engine`, "fretformer3" ("New" on the page) or
     "fretformer2" ("The one from 0.5"; also for a request that names none: a page from before there were two). The
-    upload's `choices` say whether the new one is whole here (`no_new`: why not, null when it is) and how long it takes
-    (`new`). A song charted by one and sent again with the other is another chart, a version of the song in a folder of
+    upload's `choices` say whether the new one is whole here (`no_new`: why not and who charts until then, null when it
+    is) and how long it takes (`new`). The form starts with the new one, and the page names the engine at every chart. A song charted by one and sent again with the other is another chart, a version of the song in a folder of
     its own (App.placed), never "already in the list".
   * **By job id** (M8-10): every route below on "current" also takes a job's id (/api/jobs/<yyyyMMdd-HHmmss[-n]>/...,
     JOB_PATH), for a finished song's Done screen once the next has started: the current job, or the queue's record
@@ -174,10 +175,9 @@ Nothing is downloaded or installed; charting never waits for it.
     file; 400 {"error", "drop": true, "name"} when its song file is no longer among the uploads (kept 7 days): the
     page asks for it to be dropped again, then sends its upload id. `lyrics` as /api/jobs takes them (a chart made
     with lyrics had them pasted again: they are never kept). The results (GET .../results) carry `library`: {"id",
-    "version", "guitar", "lyrics", "engine", "again", "both", "rating", "spots"} of the chart, or null. `engine`: the
+    "version", "guitar", "lyrics", "engine", "again", "rating", "spots"} of the chart, or null. `engine`: the
     one that charts it, else the one that made the chart. A chart's `again` lists those it can be charted with now, its
-    own first (the new one changes the bass too, so a chart with either part can be), and `both` says that its song has
-    a chart by each (App.engines).
+    own first (the new one changes the bass too, so a chart with either part can be; App.engines).
 
 **After the build** (M4-06). The routes on "the chart" use the job's `result` event (the current one's, or by id); those that export or
 install need one that passed its gate (else 400): a .failed folder is for a look, not for Clone Hero. A job whose
@@ -281,7 +281,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Callable, Iterable
 from urllib.parse import quote, unquote, urlsplit
 
-from .. import __version__, cache, clonehero, device, diagnostics, launch, listen, updates, wsl
+from .. import BUILD, __version__, cache, clonehero, device, diagnostics, launch, listen, updates, wsl
 from .. import art as ART
 from ..errors import InputError, ToolError
 from ..timed import DIFFICULTIES, INSTRUMENTS
@@ -349,7 +349,7 @@ JOB_PATH = re.compile(r"^/api/jobs/(current|\d{8}-\d{6}(?:-\d{1,4})?|[0-9a-f]{16
 JOB_REF = re.compile(r"^(?:current|\d{8}-\d{6}(?:-\d{1,4})?)$")
 # the options screen's line when the new engine is not whole on this PC (App.new_engine); the end is the install's own
 # words when it said why (runtime.engine3_lost, which doctor notes too), so that the two never ask for different things
-NO_NEW = '"New" cannot be chosen: it is not whole on this PC. '
+NO_NEW = '"New" cannot be chosen: it is not whole on this PC. Until it is, "The one from 0.5" charts your songs. '
 GET_NEW = ("Close songcharter, open Ubuntu from the Start menu and paste the install line again: it downloads what is "
            "missing (up to 1 GB).")
 
@@ -667,6 +667,7 @@ class App:
         threads = (r.get("cpu") or {}).get("threads_default") or device.default_threads()
         return {**{k: r.get(k) for k in ("device", "gpu", "guitar_device", "guitar_reason", "problems", "notes", "ok",
                                           "source", "error")},
+                "version": __version__, "build": BUILD, "new_engine": self.new_engine() is None,
                 "job": job.snapshot(events=False) if job is not None else None,
                 "queue": self.queue.snapshot(),
                 "update": dict(self.update) if self.update else None, "unfinished": self.unfinished(),
@@ -710,15 +711,10 @@ class App:
         return {"charts": charts}
 
     def engines(self, charts: list[dict]) -> None:
-        """Into each of `charts` (read_chart's): `again`, the engines it can be charted again with (again_engines), and
-        `both`, whether its song has a chart by each engine, so that a line saying which made it helps to choose."""
+        """Into each of `charts` (read_chart's): `again`, the engines it can be charted again with (again_engines)."""
         new = bool(charts) and self.new_engine() is None
-        made: dict[str, set] = {}
-        for c in charts:
-            made.setdefault(c["upload"], set()).add(c["engine"])
         for c in charts:
             c["again"] = again_engines(c, new)
-            c["both"] = {remembered.OLD, remembered.NEW} <= made[c["upload"]]
 
     def made(self, upload: str) -> list[tuple[int, str | None]]:
         """The song's (seed, engine) pairs: its charts in the library, and its songs that wait or chart, which count as the
@@ -1170,9 +1166,8 @@ class Handler(BaseHTTPRequestHandler):
         except Refused:
             return None
         c = read_chart(folder, None)
-        song = c["upload"]
-        self.app.engines([c, *({"upload": song, "engine": e} for _, e, _ in charts_of(self.app.home, song))])
-        return {**{k: c[k] for k in ("id", "version", "guitar", "lyrics", "engine", "again", "both")},
+        self.app.engines([c])
+        return {**{k: c[k] for k in ("id", "version", "guitar", "lyrics", "engine", "again")},
                 **feedback.summary(feedback.read(self.app.home, c["id"], folder))}
 
     def _feedback(self, job, body: dict | None = None) -> None:

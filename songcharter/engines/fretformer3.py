@@ -1,5 +1,6 @@
 """Guitar and bass (and drums, if they are chosen) from Fretformer 3, dvar0/autochart's newer engine, run as a separate
-program (DESIGN.md 2.7, "The new engine"). Not the default: `songcharter chart --engine fretformer3` runs it (pipeline.py).
+program (DESIGN.md 2.7, "The new engine"). What charts them when nobody chooses, since 0.6.0
+(ui/remembered.FIRST_ENGINE; `songcharter chart --engine fretformer3`, pipeline.py).
 
 One `generate` call makes one song's parts: Python writes the job the engine's own app would write, runs the engine's own
 command (`node engine/bin/autochart-engine.cjs generate --job ...`) once a part, and keeps what came out. No AGPL code is

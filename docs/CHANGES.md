@@ -7,12 +7,12 @@ file names, no commands, no bold or links (songcharter's page shows the lines as
 Work that is not out yet goes under "Next", at the top. For a release, rename "Next" to its version: `build.sh` puts the
 newest entry at the top of the release's guide as "What's new", and refuses to build a release without one.
 
-## Next
+## 0.6.0
 
-- A new engine for guitar and bass, if you choose it: more of the right notes. Good charts are no longer refused over style.
-- Chart a song again and your earlier chart is kept, hand changes too. Install says what is in Clone Hero already, and can keep both.
-- Shuffled songs keep their swing: notes land where the band plays them, not on straight lines.
-- Long songs fit on a 16 GB PC: finding the sections takes less than half the memory. A bad spot you mark now says which instrument.
+- A new engine charts guitar and bass. On our 24 test songs it came closer to charts made by people, above all on bass. It works on the processor, also with a graphics card. You can still choose the one from 0.5, and every chart says who made it.
+- Good charts are no longer refused over style. Shuffled songs keep their swing: notes land where the band plays them, not on straight lines.
+- Chart a song again and your earlier chart is kept, hand changes too. Install says what is in Clone Hero already before it replaces it.
+- Finding the sections takes less than half the memory, so long songs fit on a 16 GB PC. A bad spot you mark now says which instrument.
 - One bad file no longer stops the list, "Try again" is one click, and the page stays on your song, takes drops anywhere and remembers your choices.
 - An install that lost its connection or was closed halfway goes on, and is put right, when you paste the line again.
 

@@ -276,7 +276,7 @@ def test_the_header_measures_wsls_memory_again(tmp_path, monkeypatch):
     longest = ("allin1 analyses songs up to about 9:19 on the CPU with this PC's 11.7 GiB of memory; a longer song "
                "gets the librosa sections (the bar lines and the tempo's halving test from a simpler analysis)")
     assert [n for n in after["notes"] if n != longest] == [n for n in at_install["notes"] if n != left_out]
-    assert after["notes"] == ["CPU mode: no NVIDIA GPU found", "the guitar runs on the CPU: no GPU", longest]
+    assert after["notes"] == ["CPU mode: no NVIDIA GPU found", '"The one from 0.5" charts the guitar on the CPU: no GPU', longest]
     assert after["ok"] is True
 
 

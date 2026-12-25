@@ -15,9 +15,10 @@ marked (audit order 10, DESIGN.md 4.5).
     file that does not read. A choice with one value offered is not made here, so sending a song leaves it as it was
     kept (Best, on a PC whose graphics card is away for a day).
   * **The engine for guitar and bass** (order 5 of the new engine): "New" or "The one from 0.5" (`NAMES`, the page's
-    words). `FIRST_ENGINE` is the one a form without a habit starts with, and the only line that says so;
-    `TAKES_ENGINES` are those that Quick and Best are for. A song sent without an engine (by a page from before there were two) leaves
-    the habit as it was, and is charted by the old one, whatever comes first (jobs.ChartOptions).
+    words). `FIRST_ENGINE` is the one a person gets who chooses none, on the page and on the command line (cli.py), and
+    the only line that says so. What is kept without an engine (a chart, a waiting song, a request from an older page)
+    is the old one's, whatever comes first. `TAKES_ENGINES` are those that Quick and Best are for. A song sent without an engine (by a page from before there were two) leaves
+    the habit as it was, and is charted by the old one (jobs.ChartOptions).
 """
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ from ..timed import DIFFICULTIES, INSTRUMENTS
 from .estimate import BEST_TAKES
 
 OLD, NEW = ENGINES = ("fretformer2", "fretformer3")   # pipeline.ENGINES (not imported: pipeline loads numpy)
-FIRST_ENGINE = OLD                 # the engine the form starts with, until somebody chooses the other
+FIRST_ENGINE = NEW                 # who charts when nobody chose: the form's first, and `songcharter chart`'s default
 TAKES_ENGINES = (OLD,)             # those that Quick and Best (1 or 4 guitar takes) are for: the new one has no takes
 NAMES = {NEW: "New", OLD: "The one from 0.5"}   # what the page, doctor's reader and the errors call them
 FILE = ("state", "choices.json")   # <home>/state/choices.json

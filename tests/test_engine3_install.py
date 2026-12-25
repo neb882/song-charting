@@ -215,7 +215,7 @@ def test_an_install_without_the_whole_new_engine_ends_well(pc, monkeypatch, faul
         {"src3 (it is not here)"} if fault is all_gone else set())
     assert fault is server_down or fault is all_gone or f"models3/{ONE}" in record["missing"]
     (warning,) = pc.runtime["warnings"]
-    assert words in warning and "charted as before" in warning and "the guitar model" in warning, warning
+    assert words in warning and 'charts your songs with "The one from 0.5"' in warning and "the guitar model" in warning, warning
     assert ("the program" in warning) is (fault is all_gone)
     assert pc.doctors_notes == [warning] and f"warning: {warning}" in pc.said
     assert not any("can no longer be installed" in line for line in pc.said)   # what a fatal one says

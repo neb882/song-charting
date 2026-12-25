@@ -41,9 +41,10 @@ try (pipeline.GpuError), "bug" (exit 3), "interrupted" (130). Without --events n
 blank line between sections; they are timed to the vocal stem and written into the chart (pipeline.py, 3b). Without
 the aligner (pip install songcharter[lyrics]) the chart is made without them, with a warning.
 
---engine: who charts guitar and bass. fretformer2 (the default) is the engine every version has had, with our rules for
-the bass; fretformer3 is the new one, for both, on the processor, one take (so no --takes above 1), and its beats are the
-song's. The drums are the same engine's either way. A part of the new engine missing ends the chart before it starts.
+--engine: who charts guitar and bass. fretformer3 (the default since 0.6.0: ui/remembered.FIRST_ENGINE) is the new one,
+for both, on the processor, one take (so no --takes above 1), and its beats are the song's; fretformer2 is the engine that
+every version up to 0.5.1 had, with our rules for the bass. The drums are the same engine's either way. A part of the new
+engine missing ends the chart before it starts, asked for or not, with both ways on: never the other engine unasked.
 
 --seed N (M8-14): the guitar takes' seeds, moved on by N (0, the default: the seeds every version before gave;
 pipeline.take_seeds). Another N charts the guitar another way from the same song, as the page's "Chart it
@@ -93,6 +94,7 @@ from pathlib import Path
 from . import __version__
 from .errors import InputError, SongcharterError
 from .timed import DIFFICULTIES
+from .ui.remembered import FIRST_ENGINE
 
 LEVEL_ABBREVIATIONS = {"expert": "E", "hard": "H", "medium": "M", "easy": "Ez"}
 EVENT_PREFIX = "@@songcharter "   # chart --events: each event line on stderr starts with it (ui/jobs.py reads them)
@@ -329,12 +331,13 @@ def main(argv: list[str] | None = None) -> int:
                         "separated and quoted as one argument when a name holds a space: --solos \"Solo 1,Solo 2\" "
                         "(names as the build's sections are called; anything but labels and off needs the guitar "
                         "charted)")
-    c.add_argument("--engine", choices=("fretformer2", "fretformer3"), default="fretformer2",
-                   help="who charts guitar and bass: fretformer2 (default), or fretformer3, the new engine (on the "
-                        "processor, one take, and the song's beats are its own)")
+    c.add_argument("--engine", choices=("fretformer2", "fretformer3"), default=FIRST_ENGINE,
+                   help="who charts guitar and bass: fretformer3 (default), the new engine (on the processor, also "
+                        "beside a graphics card; one take, and the song's beats are its own), or fretformer2, the one "
+                        "that every version up to 0.5.1 had")
     c.add_argument("--takes", type=int, default=None, metavar="N",
-                   help="guitar takes, spliced by agreement: 1, or 3 or more, each about one more autochart run "
-                        "(default: 1 on every device; 4 is the page's \"Best chart\": slower, and only sometimes "
+                   help="guitar takes, spliced by agreement, with --engine fretformer2 only: 1, or 3 or more, each "
+                        "about one more autochart run (default: 1 on every device; 4 is the page's \"Best chart\": slower, and only sometimes "
                         "better)")
     c.add_argument("--seed", type=int, default=0, metavar="N",
                    help="the guitar takes' seeds, moved on by N, from 0 (the default) to 999999: another N charts the "

@@ -180,8 +180,8 @@ class ChartOptions:
     stems: bool = False       # also the six stems as FLAC beside the song folder (--stems, M8-12)
     one_audio: bool = False   # one song.ogg, not Clone Hero's multitrack audio (--one-audio, M8-12)
     seed: int = 0             # the guitar takes' seeds moved on by this (--seed, M8-14): version seed + 1
-    # who charts guitar and bass (--engine): the old one for whoever names none (an entry or a page from before there
-    # were two), whatever the form starts with (remembered.FIRST_ENGINE)
+    # who charts guitar and bass (--engine, always passed): the old one for whoever names none (an entry or a page from
+    # before there were two), whatever a person gets who chooses none (remembered.FIRST_ENGINE)
     engine: str = remembered.OLD
     name: str | None = None   # the library folder's name (a version's: its first chart's, folder_name), else made
 
@@ -298,9 +298,8 @@ def chart_command(song: Path, out: Path, options: ChartOptions, threads: int | N
     levels = [d for d in DIFFICULTIES if d in options.levels]
     cmd = [sys.executable, "-m", "songcharter.cli", "chart", str(song), f"--out={out}", "--events",
            f"--instruments={','.join(options.instruments)}", f"--levels={','.join(levels)}", f"--solos={solos}",
-           f"--device={options.device}"]
-    if options.engine != remembered.OLD:   # the default is left out: the command line every earlier version gave
-        cmd.append(f"--engine={options.engine}")
+           # by name, whichever it is: the command line's own default is another matter, and can change
+           f"--device={options.device}", f"--engine={options.engine}"]
     if options.takes is not None:
         cmd.append(f"--takes={options.takes}")
     if options.seed:   # the default (0) is left out: the command line every earlier version gave
@@ -1063,20 +1062,17 @@ class Queue:
 
     def snapshot(self) -> dict:
         """GET /api/queue: {"paused", "why", "restarted", "run", "max", "entries", "left"} (DESIGN.md 4.5). An
-        entry's `engine` is null but where the list has its song with both engines."""
+        entry's `engine` is who charts its guitar and bass, null with neither."""
         with self._lock:
             self._settle()
             waiting = bool(self._waiting())
-            by = {e["id"]: (e["upload"].get("id"), (e["options"].get("engine") or remembered.OLD) if
-                            {"guitar", "bass"} & set(e["options"].get("instruments") or INSTRUMENTS) else None)
+            by = {e["id"]: (e["options"].get("engine") or remembered.OLD) if
+                  {"guitar", "bass"} & set(e["options"].get("instruments") or INSTRUMENTS) else None
                   for e in self.entries}
-            both = {song for song, engine in by.values() if engine == remembered.NEW} & {
-                song for song, engine in by.values() if engine == remembered.OLD}
             return {"paused": self.paused if waiting else None, "why": self.why if waiting else None,
                     "restarted": self.restarted if waiting and self.paused == "restart" else 0,
                     "run": self.run, "max": QUEUE_MAX,
-                    "entries": [{**self._public(e), "engine": by[e["id"]][1] if by[e["id"]][0] in both else None}
-                                for e in self.entries],
+                    "entries": [{**self._public(e), "engine": by[e["id"]]} for e in self.entries],
                     "left": self._left()}
 
     @staticmethod

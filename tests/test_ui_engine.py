@@ -83,6 +83,12 @@ def send(ctx, engine=None, upload=A, **options):
     return status, answer, entry and entry["options"]
 
 
+def told(cmd) -> str:
+    """The engine a chart's command line names: always one, and only once."""
+    [engine] = [a[len("--engine="):] for a in cmd if a.startswith("--engine")]
+    return engine
+
+
 def out_of(cmd) -> str:
     return next(a for a in cmd if a.startswith("--out="))[6:]
 
@@ -158,7 +164,7 @@ def test_the_other_engines_chart_is_another_chart(two):
     assert engines(two.home) == {1: OLD, 2: OLD, 3: NEW}
     assert "seed" not in send(two, OLD)[2]
     wait_idle(two.app)
-    assert out_of(two.commands[-1]) == str(two.first) and not any(a.startswith("--engine") for a in two.commands[-1])
+    assert out_of(two.commands[-1]) == str(two.first) and told(two.commands[-1]) == OLD
     assert engines(two.home) == {1: OLD, 2: OLD, 3: NEW}
     # the number is kept as "Chart it differently" keeps its own: version 3 deleted in Windows is not made again
     shutil.rmtree(two.home / "library" / A / "v3")
@@ -186,8 +192,8 @@ def test_a_song_first_charted_by_the_new_engine(two):
 
 def test_both_engines_wait_side_by_side(two):
     """Two tabs, or two presses: the same song with each engine waits as two songs, each to its own folder; a second one
-    with the same engine is already in the list; the list says which is which, and nothing of a song that is there once
-    (breaks: the second engine refused as "already in the list"; both to one folder)."""
+    with the same engine is already in the list; the list says of each song which one charts it, one that is there once
+    too (breaks: the second engine refused as "already in the list"; both to one folder; a song nobody is named for)."""
     song_upload(two.home, B, "Other.wav")
     (two.tmp / "hold").write_text("")
     got = [send(two, e) for e in (OLD, NEW)]
@@ -197,7 +203,7 @@ def test_both_engines_wait_side_by_side(two):
         assert status == 400 and answer["error"].startswith("This song is already in the list"), engine
     assert send(two, NEW, upload=B)[0] == 202
     entries = get(two, "/api/queue")[1]["entries"]
-    assert [e["engine"] for e in entries] == [OLD, NEW, None] and [e["version"] for e in entries] == [1, 3, 1]
+    assert [e["engine"] for e in entries] == [OLD, NEW, NEW] and [e["version"] for e in entries] == [1, 3, 1]
     (two.tmp / "hold").unlink()
     wait_idle(two.app)
     assert engines(two.home) == {1: OLD, 2: OLD, 3: NEW}
@@ -210,6 +216,7 @@ def test_the_drums_alone_have_no_engine_to_choose(two):
     assert status == 202 and "seed" not in options, answer
     wait_idle(two.app)
     assert J.charts_of(two.home, A)[0][1] is None or engines(two.home)[1] is None
+    assert get(two, "/api/queue")[1]["entries"][0]["engine"] is None   # nobody's guitar or bass is in it
 
 
 def test_an_old_tab_on_the_new_songcharter(two):
@@ -222,13 +229,13 @@ def test_an_old_tab_on_the_new_songcharter(two):
     status, answer = post(two, "/api/jobs", {"upload": A, "options": page})
     assert status == 202, answer
     wait_idle(two.app)
-    assert "--takes=4" in two.commands[-1] and not any(a.startswith("--engine") for a in two.commands[-1])
+    assert "--takes=4" in two.commands[-1] and told(two.commands[-1]) == OLD
     send(two, NEW)
     wait_idle(two.app)
     for chart_id, engine in ((V1, OLD), (f"{A}:{FIRST}:v3", NEW)):
         assert post(two, by_id(chart_id, "/again"), {})[0] == 202
         wait_idle(two.app)
-        assert (f"--engine={NEW}" in two.commands[-1]) is (engine == NEW)
+        assert told(two.commands[-1]) == engine
     entry = get(two, "/api/queue")[1]["entries"][0]
     assert {"id", "run", "name", "state", "version", "job", "estimate", "error", "lyrics", "lyrics_lost", "gpu"} <= set(entry)
 
@@ -236,17 +243,16 @@ def test_an_old_tab_on_the_new_songcharter(two):
 # ------------------------------------------------------------------------------------------------ afterwards
 
 def test_the_library_says_which_engine_and_what_is_possible(two, monkeypatch):
-    """Each chart's engine, the engines it can be charted again with (its own first), and `both` only for a song that has
-    a chart by each; the old engine only where a guitar makes a difference; without the new engine's files it is in no
-    list (breaks: the engine said for every chart; the new one offered without its files; a drums-only chart charted
-    again)."""
+    """Each chart's engine, and the engines it can be charted again with (its own first); the old engine only where a
+    guitar makes a difference; without the new engine's files it is in no list (breaks: a chart with no engine named; the
+    new one offered without its files; a drums-only chart charted again)."""
     chart(two.home, A, FIRST, 3000, version=3, rec=new_report(seed=2))
     chart(two.home, B, "Bass Song", 4000, rec=report(parts=("bass", "drums")))
-    by = {c["id"]: (c["engine"], c["again"], c["both"]) for c in get(two, "/api/library")[1]["charts"]}
-    assert by == {V1: (OLD, [OLD, NEW], True), V2: (OLD, [OLD, NEW], True), f"{A}:{FIRST}:v3": (NEW, [NEW, OLD], True),
-                  f"{B}:Bass Song": (OLD, [NEW], False), f"{B}:{DRUMS}": (None, [], False)}
+    by = {c["id"]: (c["engine"], c["again"]) for c in get(two, "/api/library")[1]["charts"]}
+    assert by == {V1: (OLD, [OLD, NEW]), V2: (OLD, [OLD, NEW]), f"{A}:{FIRST}:v3": (NEW, [NEW, OLD]),
+                  f"{B}:Bass Song": (OLD, [NEW]), f"{B}:{DRUMS}": (None, [])}
     lib_ = get(two, by_id(V1, "/results"))[1]["library"]
-    assert (lib_["engine"], lib_["again"], lib_["both"]) == (OLD, [OLD, NEW], True)
+    assert (lib_["engine"], lib_["again"]) == (OLD, [OLD, NEW])
     whole(monkeypatch, False)
     by = {c["id"]: c["again"] for c in get(two, "/api/library")[1]["charts"]}
     assert by == {V1: [OLD], V2: [OLD], f"{A}:{FIRST}:v3": [OLD], f"{B}:Bass Song": [], f"{B}:{DRUMS}": []}
@@ -264,7 +270,7 @@ def test_chart_it_differently_with_either_engine(two, monkeypatch):
     assert f"--engine={NEW}" in cmd and not any(a.startswith("--takes") for a in cmd) and "--levels=expert,hard" in cmd
     assert post(two, by_id(V1, "/again"), {"engine": OLD})[1]["version"] == 4
     wait_idle(two.app)
-    assert "--takes=4" in two.commands[-1] and not any(a.startswith("--engine") for a in two.commands[-1])
+    assert "--takes=4" in two.commands[-1] and told(two.commands[-1]) == OLD
     assert engines(two.home) == {1: OLD, 2: OLD, 3: NEW, 4: OLD}
     status, answer = post(two, by_id(V1, "/again"), {"engine": "kazoo"})
     assert status == 400 and "fretformer2 or fretformer3" in answer["error"]
@@ -444,10 +450,10 @@ def test_the_state_folder_of_0_5_1_is_read_as_it_is(two, monkeypatch):
                                     "stems": False, "engine": remembered.FIRST_ENGINE, "how": "best"}
     assert next(c for c in app.library()["charts"] if c["id"] == V1)["rating"] == 4
     [shown] = app.queue.snapshot()["entries"]
-    assert (shown["state"], shown["version"], shown["other"], shown["engine"]) == ("waiting", 1, None, None)
+    assert (shown["state"], shown["version"], shown["other"], shown["engine"]) == ("waiting", 1, None, OLD)
     app.queue.carry_on()
     wait_idle(app)
-    assert "--takes=4" in two.commands[-1] and not any(a.startswith("--engine") for a in two.commands[-1])
+    assert "--takes=4" in two.commands[-1] and told(two.commands[-1]) == OLD
     assert next(c for c in app.library()["charts"] if c["id"] == V1)["again"] == [OLD, NEW]
     app.queue.shutdown()
 
@@ -641,10 +647,10 @@ def test_a_song_the_new_engine_cannot_chart_goes_on_with_the_other(web):
     assert b.js(button) is None
 
 
-def test_two_charts_of_one_song_say_who_made_them(web, monkeypatch):
-    """A song with one chart says nothing of an engine; charted differently with the other one, asked for in the panel,
-    both rows of Your charts and the Done screen say which made it, and the list's rows too (breaks: the engine said of
-    every chart; the panel sending the chart's own engine; two charts nobody can tell apart)."""
+def test_every_chart_says_who_made_it(web, monkeypatch):
+    """The first chart of a song says which engine made it, on the Done screen, in Your charts and in the list; charted
+    differently with the other one, asked for in the panel, each row says its own (breaks: a chart that names nobody;
+    the panel sending the chart's own engine; two charts nobody can tell apart)."""
     from test_ui_remembered import first_engine
     first_engine(monkeypatch, OLD)   # whose chart is the first here
     b = web.open()
@@ -654,7 +660,9 @@ def test_two_charts_of_one_song_say_who_made_them(web, monkeypatch):
     b.wait("document.querySelector('#played .again-msg')")
     facts = "[...document.querySelectorAll('#charts-list .chart-facts')].map((f) => f.innerText)"
     b.wait(f"{facts}.length === 1")
-    assert "guitar and bass" not in b.js(facts)[0] and shown(b, "done-version") == []
+    assert b.js(facts)[0].split(" · ")[1] == "guitar and bass: the one from 0.5"
+    assert b.text("#done-version") == "Guitar and bass: the one from 0.5." and shown(b, "done-version") == ["done-version"]
+    assert "(guitar and bass: the one from 0.5)" in b.text("#queue-list")
     b.js("void [...document.querySelectorAll('#played button')].find((x) => x.innerText === 'Chart it differently')"
          ".setAttribute('id', 'differently')")
     b.click("#differently")

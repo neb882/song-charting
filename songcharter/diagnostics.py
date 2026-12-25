@@ -59,7 +59,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__, cache, clonehero
+from . import BUILD, __version__, cache, clonehero
 
 LOGS = 10                      # the newest logs
 WORK_FOLDERS = 5               # the newest work folders
@@ -412,7 +412,8 @@ def bundle(home: Path | str, out: Path | str, *, report: Callable[[], dict] | No
                     # the notes around the spots, so the ratings still come (the gate review's F2)
                     fed = "short" if b.json("feedback.json", without_notes(rated), f"{source}, without the notes "
                                             "around the spots") else "none"
-            lines = [f"songcharter {__version__} diagnostics, made {made}", f"home: {home}", f"cache: {root}",
+            build = f" (build {BUILD})" if BUILD else ""
+            lines = [f"songcharter {__version__}{build} diagnostics, made {made}", f"home: {home}", f"cache: {root}",
                      "", "files (bytes, from):"]
             lines += [f"  {name}  {size}  {src}" for name, size, src in b.added]
             lines += ["", "left out (why):"] + ([f"  {src}: {why}" for src, why in b.left] or ["  nothing"])

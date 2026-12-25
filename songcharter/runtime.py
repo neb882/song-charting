@@ -37,13 +37,14 @@ pipeline's models, the new guitar and bass engine, then runtime.json and doctor.
     too, though they need CUDA 13 (cu132) to load, so the switch to cu132 after a driver update downloads less.
   * **allin1's folds** are a part an install can do without: gone from the hub, they are a warning that says what
     is lost (runtime.json's `warnings`, doctor's notes and install.sh's closing summary), not a failed install.
-  * **The new engine**, Fretformer 3 for guitar and bass, stands beside the one charts are made with: autochart's
-    program at a newer commit (src3/) and its models (models3/, 1 GB), pinned by the app's packaging/autochart/
-    engine3-files.sha256 and models3-files.sha256, sharing Node and onnxruntime-node. It is the last step and may fail
-    for any reason: the install then ends well with the older engine, says what is missing (`warnings`, and
-    `engine3` in runtime.json: {"ready", "missing"}), and the next run fetches only that. `songcharter chart
-    --engine fretformer3` charts with it. $SONGCHARTER_AUTOCHART3_URL is a mirror of its archive, as
-    $SONGCHARTER_AUTOCHART_URL is of the other's.
+  * **The new engine**, Fretformer 3 for guitar and bass, charts when nobody chooses, since 0.6.0; the one from 0.5
+    stands beside it for one more release. It is autochart's program at a newer commit (src3/) and its models (models3/,
+    1 GB), pinned by the app's packaging/autochart/engine3-files.sha256 and models3-files.sha256, sharing Node and
+    onnxruntime-node. It is the last step and may fail for any reason: the install then ends well with the older
+    engine, says what is missing (`warnings`, and `engine3` in runtime.json: {"ready", "missing"}), and the next run
+    fetches only that. Until then the page charts with the older engine and says so, and `songcharter chart` stops and
+    names both ways on. $SONGCHARTER_AUTOCHART3_URL is a mirror of its archive, as $SONGCHARTER_AUTOCHART_URL is of the
+    other's.
   * **Exit status** of setup: 0 ok; 1 doctor found problems (doctor.json lists them); 2 a step failed (`songcharter:
     <step> failed: <one line>. Run the same command again to continue.`, or Gone's words, also written to
     $SONGCHARTER_FAILURE when install.sh sets it); 3 a bug, with its traceback and that line. check: 0, or 2 with each
@@ -867,8 +868,8 @@ def engine3_lost(missing: Sequence[str], why: BaseException) -> str:
               "person who helps you with songcharter")
     else:
         so = "because the download did not finish. Paste the install line again: it fetches only these"
-    return (f"the new guitar and bass engine (Fretformer 3) is not whole on this PC. Your songs are charted as before, "
-            f"with the engine songcharter has used so far. Missing: the {', the '.join(engine3_names(missing))}, {so}.")
+    return (f"the new guitar and bass engine (Fretformer 3) is not whole on this PC. Until it is, songcharter's page "
+            f"charts your songs with \"The one from 0.5\", the engine it used before. Missing: the {', the '.join(engine3_names(missing))}, {so}.")
 
 
 def hf_home() -> Path:

@@ -46,7 +46,7 @@ APP_SHA256="@APP_SHA256@"
 RELEASE_URL="${SONGCHARTER_RELEASE_URL:-@RELEASE_URL@}"
 UV_URL="@UV_URL@"
 UV_SHA256="@UV_SHA256@"
-NOTICE_URL="@NOTICE_URL@"   # the release's NOTICE.txt, which the licence prompt names until the app is here
+NOTICE_URL="@NOTICE_URL@"   # this build's NOTICE.txt, by its commit: what the licence prompt names until the app is here
 UV_VERSION=0.13.5
 PYTHON_VERSION=3.13.17
 WSL_NVIDIA_SMI=/usr/lib/wsl/lib/nvidia-smi   # WSL's, from the Windows driver [doc: NVIDIA's WSL guide]
@@ -226,9 +226,9 @@ choose_lane() {   # ASKED (auto or a lane): sets lane, lane_reason and lane_warn
       else
         lane=cu126 lane_reason="$name, driver $driver, compute capability $cap"
         if [ "$major" -lt 580 ]; then
-          lane_warning="the guitar runs on the CPU: update the NVIDIA driver to 580 or newer, then paste the install line again: it switches to the GPU build (about 3 GB)"
+          lane_warning="songcharter's engine from 0.5 charts the guitar on the CPU: update the NVIDIA driver to 580 or newer, then paste the install line again: it switches to the GPU build (about 3 GB)"
         else
-          lane_warning="the guitar runs on the CPU: compute capability $cap is under 7.5, which the GPU build for the guitar (cu132) needs"
+          lane_warning="songcharter's engine from 0.5 charts the guitar on the CPU: compute capability $cap is under 7.5, which the GPU build for the guitar (cu132) needs"
         fi
       fi
       ;;

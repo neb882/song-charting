@@ -17,7 +17,7 @@
 // the list only and says so in one line at the foot of the window (`staying`); only his own press brings a screen to
 // the top (`goTo`). A song or a folder of them can be dropped anywhere on the page (`takeDrop`). Two engines chart the
 // guitar and bass ("New" and "The one from 0.5", DESIGN.md 4.5): the form asks which (`engineRow`), and the page names
-// one only where a song has a chart by each (`engineNote`).
+// the one that charted, or will chart, at every song (`engineNote`).
 "use strict";
 
 const HEADER = { "X-Songcharter": "1" };
@@ -185,6 +185,17 @@ function progressTitle(what) { setTitle(queuePrefix() + what); }
 
 // ------------------------------------------------------------------------------------------------ the header
 
+// What the graphics card does: the instruments and the drums, for either engine; the guitar only with the one from 0.5
+// (and not where its reason says so). In CPU mode the line above says all of it.
+function workLine(st) {
+  if ((st.device || {}).chosen !== "cuda") return "";
+  const card = "The GPU separates the instruments and finds the drums. ";
+  const old = st.guitar_device === "cpu" ? `on the CPU: ${st.guitar_reason || ""}` : "on the GPU";
+  if (st.new_engine === false) return `${card}The one from 0.5 charts the guitar ${old}`;
+  return `${card}"New" charts the guitar and bass on the CPU.` +
+    (st.guitar_device === "cpu" ? ` The one from 0.5 charts the guitar ${old}` : "");
+}
+
 function renderStatus(st) {
   const dev = st.device || {};
   const gpu = st.gpu;
@@ -198,9 +209,9 @@ function renderStatus(st) {
   } else {
     text($("machine"), st.error ? `The machine check failed: ${st.error}` : "This PC was not checked");
   }
-  if (st.guitar_device === "cuda") text($("guitar"), "guitar on the GPU");
-  else if (st.guitar_device) text($("guitar"), `guitar on the CPU: ${st.guitar_reason || ""}`);
-  else text($("guitar"), "");
+  text($("guitar"), workLine(st));
+  // two builds of one version (a candidate and its release) differ by nothing else he can see
+  text($("version"), st.version ? `songcharter ${st.version}${st.build ? `, build ${st.build}` : ""}` : "");
   // doctor's problems (the disk measured again on every status): shown, never blocking "Chart it"
   const problems = st.problems || [];
   $("problems").replaceChildren(...problems.map((p) => make("li", null, p)));
@@ -1630,7 +1641,7 @@ function smallButton(label, f, cls) {
 function queueRow(e) {
   const li = make("li", e.state);
   const name = make("span", "queue-name", (e.title || e.chart || e.name) + (e.version > 1 ? ` (version ${e.version})` : ""));
-  // the list has this song with both engines: which of the two this one is
+  // who charts it, or charted it: null for a chart of the drums alone
   const by = e.engine ? make("span", "chart-artist", `(${engineNote(e.engine)})`) : null;
   if (e.chart) name.title = e.chart;   // its folder's name
   li.append(name, " ");
@@ -2543,7 +2554,7 @@ function chartRow(c, versioned, was) {
   said.append(mark);
   li.append(" ", said);
   const facts = [versioned || c.version > 1 ? `version ${c.version || 1}` : "", chartDate(c.time)];
-  if (c.both && c.engine) facts.push(engineNote(c.engine));   // its song has a chart by each engine
+  if (c.engine) facts.push(engineNote(c.engine));   // null for a chart of the drums alone
   if (c.readable && c.audio) facts.push(AUDIO_WORDS[c.audio] || c.audio);
   if (c.stems) facts.push("stems saved");
   li.append(make("span", "chart-facts small", facts.filter(Boolean).join(" · ")));
@@ -2927,14 +2938,14 @@ function againDropped(got) {
     panel: want.panel });
 }
 
-// the Done screen's part (M8-14): its version, "How did it play?" for a chart that passed, "Chart it differently"
+// the Done screen's part (M8-14): its version and who charted it, "How did it play?" for a chart that passed, "Chart it differently"
 // for one that can be charted again (the results' `library`)
 function renderPlayed(res) {
   const lib = res.library;
   const box = $("played");
   box.replaceChildren();
   box.hidden = !lib;
-  const by = lib && lib.both && lib.engine ? engineNote(lib.engine) : "";   // this song has a chart by each engine
+  const by = lib && lib.engine ? engineNote(lib.engine) : "";   // null for a chart of the drums alone
   const v = [lib && lib.version > 1 ? `Version ${lib.version}: this song charted differently.` : "",
     by && `${by[0].toUpperCase()}${by.slice(1)}.`].filter(Boolean).join(" ");
   text($("done-version"), v).hidden = !v;

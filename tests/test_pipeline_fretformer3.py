@@ -27,6 +27,7 @@ from songcharter.errors import InputError
 from songcharter.importers import read_song
 from songcharter.ui import estimate, feedback
 from songcharter.ui import jobs as J
+from songcharter.ui.remembered import FIRST_ENGINE
 from test_fretformer3 import NODE, Stand
 from test_lyrics import TEXT, WORDS, with_lyrics
 from test_pipeline import (DURATION, codec, default_work, drum_times, kept_codec, own_cache, standins,  # noqa: F401
@@ -503,7 +504,9 @@ def test_the_command_line_names_both_words(capsys):
     assert "--bpm" not in text and "--beat" not in text and "--tempo" not in text
 
 
-def test_the_engine_is_todays_unless_the_word_is_typed(new, monkeypatch, tmp_path):
+def test_the_new_engine_charts_unless_the_other_word_is_typed(new, monkeypatch, tmp_path):
+    """`songcharter chart` with nothing chosen charts with the new engine, the form's first too (remembered.FIRST_ENGINE);
+    the one from 0.5 only when its word is typed (break: the command line's default left at the old engine)."""
     asked = []
 
     def chart(song, out, options, events=None):
@@ -512,7 +515,35 @@ def test_the_engine_is_todays_unless_the_word_is_typed(new, monkeypatch, tmp_pat
     monkeypatch.setattr(P, "chart", chart)
     args = ["chart", str(new.song), "--out", str(tmp_path / "Out")]
     assert [main(args), main([*args, "--engine", "fretformer3"]), main([*args, "--engine", "fretformer2"])] == [2, 2, 2]
-    assert asked == ["fretformer2", "fretformer3", "fretformer2"]
+    assert asked == ["fretformer3", "fretformer3", "fretformer2"] and FIRST_ENGINE == "fretformer3"
+
+
+@pytest.mark.parametrize("state, words", NOT_READY.values(), ids=NOT_READY)
+def test_nothing_chosen_and_a_file_gone_never_leads_to_the_other_engine(new, monkeypatch, capsys, tmp_path, state, words):
+    """The default engine is not whole and nobody typed one: the command stops before anything runs, with both ways on,
+    and no chart is made (break: the old engine charting in its place, with no word). The drums alone need neither."""
+    state(new, tmp_path / "home", monkeypatch)
+    engines = standins()
+    monkeypatch.setattr(P, "Engines", engines)
+    args = ["chart", str(new.song), "--out", str(tmp_path / "Out"), "--no-preview", "--one-audio"]
+    assert main(args) == 2
+    said = last(capsys)
+    assert words in said and "paste the install line again" in said and "add --engine fretformer2" in said
+    assert names(engines.calls) == [] and not (tmp_path / "Out").exists()
+    assert main([*args, "--instruments", "drums"]) == 0
+    assert "guitar and bass by" not in capsys.readouterr().out
+
+
+def test_a_finished_chart_says_who_made_it(new, monkeypatch, capsys, tmp_path):
+    """The command's last lines name the engine, whichever it was and whoever chose it (break: a chart nobody is named
+    for, which its reader takes for the other engine's)."""
+    monkeypatch.setattr(P, "Engines", standins())
+    args = ["chart", str(new.song), "--no-preview", "--one-audio"]
+    for n, (more, words) in enumerate((([], "guitar and bass by: the new engine (fretformer3)"),
+                                       (["--engine", "fretformer2"], "guitar and bass by: the engine from 0.5 (fretformer2)"))):
+        assert main([*args, "--out", str(tmp_path / f"Out{n}"), *more]) == 0
+        said = capsys.readouterr()
+        assert words in said.out + said.err
 
 
 def test_the_page_drops_a_number_of_takes_that_the_engine_has_not():
