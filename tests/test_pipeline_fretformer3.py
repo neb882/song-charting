@@ -471,6 +471,21 @@ def test_an_install_that_is_ready_or_not_this_one_goes_by_the_files(new, monkeyp
     assert F.ready(("guitar", "bass")).root == new.root.resolve()
 
 
+def test_doctor_looks_at_the_files_and_not_only_the_chart_command(new, monkeypatch, capsys, tmp_path):
+    """`songcharter doctor` on real files: ready while they are all there, and with one gone the same words that stop
+    `songcharter chart` (break: "ready" whatever is there)."""
+    monkeypatch.setattr(D, "components", lambda full=True, models=True: {})   # the other engines are not what is asked
+
+    def says() -> str:
+        main(["doctor", "--quick"])
+        [line] = [x for x in capsys.readouterr().out.splitlines() if x.startswith("the new engine:")]
+        return line
+    assert says() == "the new engine: ready, guitar and bass on the CPU"
+    _file_gone(new, tmp_path / "home", monkeypatch)
+    said = says()
+    assert "not whole here, so the page charts with the one from 0.5" in said and "1 of its files is missing" in said
+
+
 def test_what_the_new_engine_does_not_need_is_not_asked_for(monkeypatch):
     """Not today's engine and not librosa for the bass; both still asked for with today's."""
     def none():

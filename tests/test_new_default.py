@@ -69,6 +69,22 @@ def test_a_new_song_from_the_form_goes_to_the_new_engine(web):
     assert b.js("document.querySelector('#charts-list .chart-facts').innerText").split(" · ")[1] == "guitar and bass: New"
 
 
+def test_several_songs_from_the_form_go_to_the_new_engine(web):
+    """Three songs dropped together, nothing chosen: each one is sent with New, which is ticked, and its child is told so
+    (break: the shared form leaves the engine out, which means the one from 0.5 to the server)."""
+    b = web.open()
+    songs = tuple(web.made.songs)[:3]
+    filled(web, *songs)
+    assert b.js("document.getElementById('engine-new').checked")
+    b.click("#chart-top")
+    web.charting()
+    b.wait("state.queue.entries.length === 3")
+    kept = [e["options"] for e in web.app.queue.snapshot_entries()]
+    assert [o.get("engine") for o in kept] == [NEW] * 3
+    assert [told(J.chart_command(Path("a.wav"), Path("Out"), J.parse_options(o), None)) for o in kept] == [NEW] * 3
+    assert [web.entry(n)["engine"] for n in songs] == [NEW] * 3
+
+
 def test_the_files_not_there_the_page_says_who_charts(web, monkeypatch):
     """The new engine's files are not there: the one from 0.5 is ticked, the line says that it charts and what to do for
     the new one, the child is told the one from 0.5 by name, and the finished chart says it (breaks: silence; the song
@@ -146,6 +162,17 @@ def test_the_status_says_whether_the_new_engine_is_whole_and_which_build_this_is
     assert (st["version"], st["build"], st["new_engine"]) == (songcharter.__version__, "0123456789", True)
     whole(monkeypatch, False)
     assert get(two, "/api/status")[1]["new_engine"] is False
+
+
+@pytest.mark.parametrize("build, foot", [("0123456789", f"songcharter {songcharter.__version__}, build 0123456789"),
+                                         ("", f"songcharter {songcharter.__version__}")])
+def test_the_pages_foot_names_the_build(web, monkeypatch, build, foot):
+    """What the page shows, not only what the server answers: the one place where he sees whether he has the candidate or
+    the release (break: the version alone)."""
+    monkeypatch.setattr(S, "BUILD", build)
+    b = web.open()
+    b.wait("document.getElementById('version').innerText !== ''")
+    assert b.text("#version") == foot
 
 
 def test_doctor_names_the_build_and_who_charts():
