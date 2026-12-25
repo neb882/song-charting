@@ -2953,7 +2953,9 @@ function renderPlayed(res) {
       own: lib.engine, again: lib.again, lyrics: !!lib.lyrics, msg, button: b, panel }), "plain");
     const row = make("p", "actions");
     row.append(b);
-    const what = lib.engine === NEW || lib.again.includes(NEW) ? "The guitar and bass are charted again another way" : "The guitar is charted again another way (the bass, drums and sections stay)";
+    const what = lib.engine === NEW || lib.again.includes(NEW) ?
+      "The guitar and bass are charted again another way" :
+      "The guitar is charted again another way (the bass, drums and sections stay)";
     box.append(row, make("p", "small", `Not as you like it? ${what}, as a new version beside this one.`), panel, msg);
   }
 }

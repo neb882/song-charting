@@ -95,9 +95,9 @@
   * **Two engines for guitar and bass** (the options' `engine`): a song charted by one and then by the other gets two
     charts, each in a folder of its own, as versions of the song. A song dropped again replaces the chart that the form
     made with its engine before (`form_seed`), never another version; an engine that has none gets version 1, or the
-    next number where the other engine has that (server.App.placed). `chart_engine` reads which one made a chart; a chart from before there were two, and an entry
-    or a page that names none, is the old one's. The new one has no takes: a number asked for is left out
-    (remembered.TAKES_ENGINES).
+    next number where the other engine has that (server.App.placed). `chart_engine` reads which one made a chart; a chart
+    from before there were two, and an entry or a page that names none, is the old one's. The new one has no takes: a
+    number asked for is left out (remembered.TAKES_ENGINES).
 """
 from __future__ import annotations
 
