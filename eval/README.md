@@ -91,8 +91,9 @@ python -m eval.app_engine_check run --songs public6 --refs REFS --engine 'F3/cha
 ```
 
 It takes the heavy lock itself, a song at a time. The tables are in `DIR/result.md`, the songs in `DIR/<label>/`; the same
-command goes on after a stop (`touch DIR/STOP` ends it after a song). Exit code 0: everything held; 1: a bar failed or a song is
-missing; 2: it could not run. The 24 songs (`--songs fair24`) are read once: another reading needs `--reading 2` and `--because`.
+command goes on after a stop (`touch DIR/STOP` ends it after a song). A chart for which the app fell back, as without allin1, is
+not kept. Exit code 0: everything held; 1: a bar failed, a song is missing, or the app's own gate refused a chart (the first line
+says which); 2: it could not run. The 24 songs (`--songs fair24`) are read once: another reading needs `--reading 2` and `--because`.
 
 ## Golden charts (`golden.py`)
 

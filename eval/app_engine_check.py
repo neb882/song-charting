@@ -17,7 +17,8 @@ usage, from the repository's top:
 $SONGCHARTER_AUTOCHART (with src3/ and models3/), $SONGCHARTER_ALLIN1_PYTHON and $SONGCHARTER_SCAN_CHART as for a chart.
 
 **The bars** (BARS, SILENCE) were fixed before any number, in the plan of the new engine, and are printed with every result.
-Exit 0: every bar held, every song there. 1: a bar failed, a song is missing, or nothing can be said. 2: could not run.
+Exit 0: every bar held, every song there, no chart refused by the app's own gate, no audio off its lead-in. 1: one of these
+is not so (the report's first line says which). 2: could not run.
 
 **One song at a time.** `run` starts a tools/heavy.sh job a song, so that others get the lock between songs. A finished song
 is not made again. Under MIN_FREE_GB of disk it stops. A song's work folder (about 0.6 GB) is deleted when its charts are
@@ -31,6 +32,7 @@ and seed. Then:
     and fails. A chart that needed the engine ends with an error, and there is no result;
   * report.json must say that every part came from the kept files and none was made again, for the right engine seed;
   * the files in the cache must still be the test's, byte for byte, and no job folder of an engine run may be there.
+Nor is a chart kept in which the app had to do without something (report.json's `fallbacks`, as sections without allin1).
 **Nobody can take such a chart for a real one.** Its title says "engine check" and its artist "not a real chart"; each part's
 `devices` in its report.json say that the engine did not run, as does a warning of the run; the folder holds
 NOT-A-REAL-CHART.txt; and no audio is kept, so no game plays it. Nothing goes into the person's own cache ($SONGCHARTER_CACHE is in the
@@ -38,20 +40,23 @@ work folder).
 
 **Check 1, same notes.** No human chart is read. Both charts are read by scan-chart, not by the app's importer. An engine's
 onset and the app's are the same when they are within 5 ms once the lead-in of report.json is taken off. What differs is put down to
-a named rule only when that rule, worked out here again from the engine's file and the stem's levels, gives exactly that:
-  trim      the onset lies outside the part of the song where its stem plays (assemble.active_span, 30 dB)
+a named rule only when that rule, worked out by this script's own code (played, limited, game_state) from the engine's file and
+the stem's levels, gives exactly that. The levels alone are assemble.frame_levels':
+  trim      the onset lies outside the part of the song where its stem plays (30 dB under its P95). How many, and from when to
+            when, stands beside the verdict: a stem that lost its instrument would explain a lost end
   clip      it starts in the audio's last millisecond or later
   spacing   it follows the note before it by less than 20 ms
   limits    the engine's chord breaks the Expert limits (3 notes, a span of 3, no open note in a chord), and the app's is what
-            quantize.limit_chord makes of it
+            those limits make of it
   after     strum or HOPO only: the note before it was changed by one of these, and the state is the one the game gives
 Everything else is unexplained; an onset of the app's without an engine's is added. How often each rule acted must also be
 what report.json says ("books"): an app that removes a note for a reason of its own cannot hide behind a rule.
 Sustains are not compared.
 
 **Check 2, our rules cost nothing.** eval/scorer/feel.py's measures against the human chart, the seeds averaged, the songs
-resampled. The row on moved drum hits is report.json's count in both; and the app's chart itself must agree with that
-count (`drums_apart`), or the row fails.
+resampled. The app's charts and v0.5.0's are read where their audio is, by the scorer's own alignment, as in the fair test;
+one whose audio lies over LAG_MS from its lead-in is named in the first line. The row on moved drum hits is report.json's
+count in both; and the app's chart itself must agree with that count (`drums_apart`), or the row fails.
 
 **Notes over silence.** assemble has two tests for a silent stem: active_span at 30 dB, which the trim uses, and
 silent_onsets at 25 dB, which its warning uses ("onsets where the stem is silent"). This is the second. The count must be
@@ -136,6 +141,8 @@ LINES_RULE = ("if the app's mean is below v0.5.0's, the bar-phase rule is looked
               "set before order 8, and the owner hears it")
 SILENCE = {"worth_mean": 0.005, "worth_low": 0.0, "not_high": 0.005}   # guitar F1@50 without the notes minus with them
 DRAWS, DRAW_SEED = 10000, 1          # the 95 % interval: songs resampled
+LAG_MS = 2.0                         # how far a chart's audio may lie from its lead-in (0.001 ms on all 24 of v0.5.0's; no bar)
+TWICE = (1.8, 2.2)                   # the app's tempo over v0.5.0's on a song counted at twice the speed (no bar)
 DRUMS_APART = 0.02                   # how far report.json's share of moved hits and the chart's own may differ (no bar)
 
 # The named rules as they were when the bars were fixed. An app with others is not what the bars are about.
@@ -284,6 +291,8 @@ def used_the_placed(report: dict, work: Path, placed: dict[str, str], seed: int)
     scratch = work / "f3" / "work"
     if scratch.is_dir() and any(p.name == "jobs" for p in scratch.rglob("jobs")):
         bad.append("an engine's job folder is there")
+    for f in (report.get("pipeline") or {}).get("fallbacks") or []:
+        bad.append(f"{f.get('stage')} fell back from {f.get('from')} to {f.get('to')}, so this is not the app that is measured")
     if not any(MARK in w for w in report.get("warnings_of_the_run") or []):
         bad.append("the run does not say that it is an engine check")
     return bad
@@ -399,9 +408,15 @@ def onsets(scan: dict, part: str, pad_s: float = 0.0) -> list[Onset]:
 
 
 def limited(frets: tuple[int, ...]) -> tuple[int, ...]:
-    """What the Expert chord limits make of these frets."""
-    out = Q.limit_chord([OPEN if f < 0 else f for f in frets], "expert")
-    return tuple(sorted(-1 if f == OPEN else f for f in out))
+    """What the Expert chord limits make of these frets: no open note in a chord, the two lowest and the highest of four or
+    more, and none more than the span above the lowest."""
+    most, span, _ = RULES_FIXED["expert chord"]
+    fretted = sorted(set(frets) - {-1})
+    if not fretted:
+        return (-1,)
+    if len(fretted) > most:
+        fretted = fretted[:most - 1] + fretted[-1:]
+    return tuple(sorted({min(f, fretted[0] + span) for f in fretted}))
 
 
 def breaks_limits(frets: tuple[int, ...]) -> bool:
@@ -409,11 +424,22 @@ def breaks_limits(frets: tuple[int, ...]) -> bool:
     return len(frets) > notes or max(frets) - min(frets) > span or (len(frets) > 1 and -1 in frets)
 
 
+def played(levels: np.ndarray) -> tuple[float, float] | None:
+    """From when to when (seconds of the input) the trim leaves an onset: from the stem's first frame within 30 dB of its P95 to
+    the end of the last, each edge wider by the window around an onset. None for an empty stem."""
+    if not len(levels):
+        return None
+    before, after = RULES_FIXED["silent window"]
+    frame, floor = RULES_FIXED["level frame"], np.percentile(levels, 95) - RULES_FIXED["trim dB"]
+    loud = [k for k, level in enumerate(levels) if level >= floor]
+    return loud[0] * frame - after, (loud[-1] + 1) * frame - before
+
+
 def game_state(before: Onset | None, note: Onset, resolution: int) -> str:
-    """How Clone Hero plays a note that carries no mark of its own, after `before`."""
-    threshold = math.floor(Q.HOPO_THRESHOLD * resolution)
-    natural = Q._natural(before and before.frets, note.tick - before.tick if before else 0, note.frets, threshold)
-    return "hopo" if natural else "strum"
+    """How Clone Hero plays a note that carries no mark of its own, after `before`: a single note close behind another that
+    is not the same single note is a HOPO."""
+    close = before is not None and note.tick - before.tick <= math.floor(RULES_FIXED["hopo threshold"] * resolution)
+    return "hopo" if close and len(note.frets) == 1 and note.frets != before.frets else "strum"
 
 
 def same_notes(engine: list[Onset], app: list[Onset], *, span: tuple[float, float] | None, audio_end: float,
@@ -497,7 +523,7 @@ def check_song(kept: Path, made: dict) -> dict:
             if part not in report["parts"]:      # the engine wrote nothing, and the part was left out
                 said, span = {"trim": 0, "clip": 0, "spacing": 0, "limits": 0}, None
             else:
-                said, span = said_of(report, part), ASM.active_span(levels[part])
+                said, span = said_of(report, part), played(levels[part])
             got = same_notes(engine, ours, span=span, audio_end=report["audio"]["samples"] / A.SAMPLE_RATE,
                              resolution=app["resolution"], said=said)
             stem = ((report["parts"].get(part) or {}).get("trimmed") or {}).get("stem", part)
@@ -665,12 +691,22 @@ def old_rates(folder: Path, seconds: float, reduce: bool = False) -> dict[str, d
     return out
 
 
+def lag_of(label: str, chart: str, lag_ms: float | None, pad_s: float, off: list[str]) -> float:
+    """Where the chart's audio is, which is where the chart is read (the fair test's rule); `off` gains a line when that is not
+    where its lead-in says. Without a measured place the song has no number."""
+    if lag_ms is None:
+        raise ToolError(f"{label}, {chart}: its audio cannot be aligned with the song's, so nothing can be scored")
+    if abs(lag_ms - 1000 * pad_s) > LAG_MS:
+        off.append(f"{chart}: the audio is {lag_ms:.1f} ms late, the lead-in {1000 * pad_s:.1f} ms; scored where the audio is")
+    return lag_ms
+
+
 def measure_song(songs: str, label: str, places: Places) -> dict:
     """Every number of one song: check 1 first, then the human chart."""
     kept = places.out / label
     made = read_json(kept / "made.json")
     out: dict = {"label": label, "parts": made["parts"], "check1": check_song(kept, made),
-                 "gate_refused": [s for s, m in made["seeds"].items() if not m["gate_ok"]], "warnings": [],
+                 "gate_refused": [s for s, m in made["seeds"].items() if not m["gate_ok"]], "warnings": [], "audio_off": [],
                  "scores": {p: {"app": [], "f3": [], "limits": [], "old": None} for p in made["parts"]},
                  "lines": {"app": [], "old": None}, "silence": {p: [] for p in made["parts"] if p in STRINGS},
                  "rates": {"app": []}}
@@ -679,16 +715,13 @@ def measure_song(songs: str, label: str, places: Places) -> dict:
     old_report = read_json(old / "report.json")
     warns: list[str] = []
     old_pad = old_report["lead_in"]["pad_seconds"]
-    old_lag = F.audio_lag(str(places.audio(label)), str(old), warns)
-    old_lag = 1000 * old_pad if old_lag is None else old_lag
+    old_lag = lag_of(label, "v0.5.0's chart", F.audio_lag(str(places.audio(label)), str(old), warns), old_pad, out["audio_off"])
     levels = np.load(kept / "levels.npz")
     for seed in SEEDS:
         csc, report = S.scan(str(kept / f"seed{seed}")), read_json(kept / f"seed{seed}" / "report.json")
-        pad, lag = report["lead_in"]["pad_seconds"], made["seeds"][str(seed)]["lag_ms"]
+        pad = report["lead_in"]["pad_seconds"]
         warns += made["seeds"][str(seed)]["warnings"]
-        if lag is None or abs(lag - 1000 * pad) > 2:
-            warns.append(f"seed {seed}: the audio is {lag} ms late, the lead-in {1000 * pad:.1f} ms: the lead-in is used")
-            lag = 1000 * pad
+        lag = lag_of(label, f"seed {seed}", made["seeds"][str(seed)]["lag_ms"], pad, out["audio_off"])
         for part in made["parts"]:
             row = out["scores"][part]
             row["app"].append(measures(rsc, csc, part, lag, pad))
@@ -714,7 +747,8 @@ def measure_song(songs: str, label: str, places: Places) -> dict:
     for part in made["parts"]:
         out["scores"][part]["old"] = measures(rsc, osc, part, old_lag, old_pad)
     out["lines"]["old"] = lines_f1(rsc, osc, old_lag)
-    out["rates"].update(old=old_rates(old, seconds), doubled=old_report["grid"]["octave"] == 2)
+    out["rates"].update(old=old_rates(old, seconds),
+                        tempo_ratio=round(report["grid"]["bpm_median"] / old_report["grid"]["bpm_median"], 3))
     out["warnings"] = warns
     return out
 
@@ -804,7 +838,8 @@ def silence_change(song: dict, part: str) -> float | None:
 
 
 def summarise(songs: str, results: dict[str, dict]) -> dict:
-    """Every verdict over `results` ({label: measure_song's}); `ok` only when check 1 and every bar hold on every song."""
+    """Every verdict over `results` ({label: measure_song's}); `ok` only when check 1 and every bar hold on every song and
+    nothing is `beside` them: a chart the app's own gate refused, which a person would never get, or audio off its lead-in."""
     wanted = SONGS[songs]
     files = {f"{s} seed {seed} {part}": ((results.get(s) or {}).get("check1") or {}).get(f"seed {seed} {part}")
              for part in STRINGS for s in wanted[part] for seed in SEEDS}
@@ -833,10 +868,16 @@ def summarise(songs: str, results: dict[str, dict]) -> dict:
     app, old = (mean([v[k] for v in lines.values()]) for k in (0, 1))
     trigger = None if wrong or app is None or old is None else app < old
     silence = silence_verdict({s: silence_change(r, "guitar") for s, r in results.items()}, wanted["guitar"])
-    ok = check1["verdict"] == "HOLDS" and all(r.verdict == "HOLDS" for r in rows) and trigger is not None \
+    held = check1["verdict"] == "HOLDS" and all(r.verdict == "HOLDS" for r in rows) and trigger is not None \
         and silence.verdict != "NO VERDICT"
+    refused = [f"{s} seed {k}" for s, r in sorted(results.items()) for k in r["gate_refused"]]
+    off = [f"{s}, {x}" for s, r in sorted(results.items()) for x in r["audio_off"]]
+    beside = [f"{n} {what}" for n, what in ((len(refused), "of the charts refused by the app's own gate"),
+                                            (len(off), "of the charts with audio off its lead-in")) if n]
     return {"check1": check1, "rows": rows, "lines": {"songs": lines, "app": app, "old": old, "trigger": trigger, "why": wrong},
-            "silence": silence, "ok": ok}
+            "silence": silence, "refused": refused, "audio_off": off, "ok": held and not beside,
+            "headline": ("NOT everything held" if not held else "The bars held" if beside else "Everything held")
+            + "".join(f", {x}" for x in beside) + "."}
 
 
 def drums_apart(moved: dict) -> bool:
@@ -859,10 +900,14 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
     last = readings[-1] if readings else {}
     because = f", because: {last['because']}" if last.get("because") else ""
     out += [f"Reading {last.get('reading', '?')} of these songs{because}. Songs by label. App at {str(last.get('app'))[:12]}. "
-            f"**{'Everything held.' if got['ok'] else 'NOT everything held.'}**", ""]
+            f"**{got['headline']}**", ""]
     out += ["## Check 1, the same notes", "", f"Bar: {CHECK1}.", "",
             f"**{c['verdict']}**: {c['files']} of {c['wanted']} files, {c['onsets']} onsets, {len(c['unexplained'])} unexplained, "
             f"{len(c['added'])} added, at most {c['max_ms']} ms apart.", ""]
+    cut = [(f"{s} {name}", v["rules"]["trim"]) for s, r in sorted(results.items()) for name, v in r["check1"].items()
+           if v["counts"]["trim"]]
+    out += ["Taken by the trim, to be looked at one by one: " + ("; ".join(
+        f"{k} {len(at)}, from {min(at):.1f} s to {max(at):.1f} s" for k, at in cut) or "nothing") + ".", ""]
     out += [f"Missing: {', '.join(c['missing'])}", ""] if c["missing"] else []
     out += [f"Not in the set: {', '.join(c['strangers'])}", ""] if c["strangers"] else []
     out += [f"- unexplained: {k} at {t} s: {what}, {a} -> {b}" for k, t, what, a, b in c["unexplained"]]
@@ -873,8 +918,8 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
             n = v["counts"]
             cells = [s, name, v["onsets"], *(n[k] for k in ("trim", "clip", "spacing", "limits", "after")), v["max_ms"]]
             out.append(f"| {' | '.join(map(str, cells))} |")
-    refused = [f"{s} seed {k}" for s, r in sorted(results.items()) for k in r["gate_refused"]]
-    out += ["", "Charts the app's own gate refused: " + (", ".join(refused) or "none") + ".", ""]
+    out += ["", "Charts the app's own gate refused: " + (", ".join(got["refused"]) or "none") + ".",
+            "Charts whose audio is not where their lead-in says: " + ("; ".join(got["audio_off"]) or "none") + ".", ""]
     out += ["## Check 2, our own rules cost nothing", "", "The seeds averaged; the bar is on the 95 % interval's worse end "
             f"({DRAWS} draws of songs, seed {DRAW_SEED}).", "", *head("measure | songs | mean | 95 % | bar | verdict")]
     for r in got["rows"]:
@@ -936,17 +981,17 @@ def render(songs: str, results: dict[str, dict], readings: list[dict], costs: di
         ranked = sorted((s for s in d if d[s] is not None), key=lambda s: d[s])
         out += ["| all | | | | | | " + " | ".join(share(*total[k:k + 2]) for k in (0, 2, 4)) + " |", "",
                 f"Largest changes: down {ranked[0]} ({d[ranked[0]]:+.4f}), up {ranked[-1]} ({d[ranked[-1]]:+.4f}).", ""]
-    doubled = [s for s, r in sorted(results.items()) if r["rates"]["doubled"]]
-    out += ["## Notes a second at the lower levels (no bar)", "", "The songs v0.5.0 charted on a doubled grid: "
+    doubled = [s for s, r in sorted(results.items()) if TWICE[0] <= r["rates"]["tempo_ratio"] <= TWICE[1]]
+    out += ["## Notes a second at the lower levels (no bar)", "", "The songs that the app counts at twice v0.5.0's tempo: "
             + (", ".join(doubled) or "none here, so every song is shown") + ".", "",
-            *head("song | part | hard app | v0.5.0 | medium app | v0.5.0 | easy app | v0.5.0")]
+            *head("song | tempo app / v0.5.0 | part | hard app | v0.5.0 | medium app | v0.5.0 | easy app | v0.5.0")]
     for s in doubled or sorted(results):
         r = results[s]["rates"]
         for part in results[s]["parts"]:
             cells = []
             for level in ("hard", "medium", "easy"):
                 cells += [mean([(x.get(part) or {}).get(level) for x in r["app"]]), (r["old"].get(part) or {}).get(level)]
-            out.append(f"| {s} | {part} | " + " | ".join(num(v, "%.2f") for v in cells) + " |")
+            out.append(f"| {s} | {r['tempo_ratio']:.2f} | {part} | " + " | ".join(num(v, "%.2f") for v in cells) + " |")
     diffs = {s: difference(r, "guitar_f1") for s, r in results.items()}
     scores = {s: seeds_mean(r["scores"]["guitar"]["app"], "f1") for s, r in results.items() if "guitar" in r["scores"]}
     if diffs and None not in diffs.values():
@@ -1036,13 +1081,14 @@ def finished(out: Path, label: str, entry: dict) -> dict | None:
     return got if all(got.get(k) == entry[k] for k in ("reading", "app", "check")) else None
 
 
-def write_report(songs: str, out: Path) -> bool:
+def write_report(songs: str, out: Path) -> tuple[bool, str]:
+    """<out>/result.md; whether everything held, and its headline."""
     readings = read_json(out / "readings.json")
     results = {s: r for s in labels_of(songs) if (r := finished(out, s, readings[-1])) is not None}
     costs = {s: {**read_json(out / s / "made.json"), "measure_s": r["measure_s"]} for s, r in results.items()}
     text, ok = render(songs, results, readings, costs)
     (out / "result.md").write_text(text, encoding="utf-8")
-    return ok
+    return ok, summarise(songs, results)["headline"]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1061,8 +1107,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     out = a.out.resolve()
     try:
         if a.do == "report":
-            ok = write_report(a.songs, out)
-            print(f"{out / 'result.md'}: {'everything held' if ok else 'NOT everything held'}")
+            ok, said = write_report(a.songs, out)
+            print(f"{out / 'result.md'}: {said}")
             return 0 if ok else 1
         if None in (a.refs, a.engine, a.jobs, a.old):
             raise InputError("--refs, --engine, --jobs and --old are needed to chart")
@@ -1070,6 +1116,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         labels = a.only.split(",") if a.only else labels_of(a.songs)
         if set(labels) - set(labels_of(a.songs)):
             raise InputError(f"not songs of {a.songs}: {', '.join(sorted(set(labels) - set(labels_of(a.songs))))}")
+        if a.do == "run" and not os.environ.get("SONGCHARTER_ALLIN1_PYTHON"):
+            raise InputError("set $SONGCHARTER_ALLIN1_PYTHON: without allin1 the app falls back, and no chart is kept")
         out.mkdir(parents=True, exist_ok=True)
         check_rules()
         entry = open_reading(a.songs, out, a.reading, a.because)
@@ -1095,9 +1143,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if code or not finished(out, label, entry):
                 say(f"{label}: FAILED (exit {code})")
                 failed.append(label)
-        ok = write_report(a.songs, out)
-        say(f"{out / 'result.md'}: {'everything held' if ok else 'NOT everything held'}"
-            + (f"; failed: {', '.join(failed)}" if failed else ""))
+        ok, said = write_report(a.songs, out)
+        say(f"{out / 'result.md'}: {said}" + (f" Failed: {', '.join(failed)}." if failed else ""))
         return 0 if ok else 1
     except ToolError as e:
         print(f"app_engine_check: {e}", file=sys.stderr)
