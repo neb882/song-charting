@@ -100,7 +100,9 @@ ones then, but the CI runs they link still name the old ones.
 | `f3-install.md` | After v0.5.1, new engine 3: the install puts the new engine beside the old, and ends well without it; the lists, NOTICE's proposal, the review's fixes |
 | `f3-pipeline.md` | After v0.5.1, new engine 4: `songcharter chart --engine fretformer3` makes guitar and bass with it, on its beats; the app against the engine's own files, memory and time, the golden charts of both engines, the review's fixes |
 | `f3-page.md` | After v0.5.1, new engine 5: the page asks who charts the guitar and bass, shows the new engine's progress and time left, keeps a song's two charts apart, and shows the credit; the review's fixes |
+| `f3-proof.md` | After v0.5.1, new engine 6: is the app's guitar and bass what the fair test measured? 24 songs: every note is the engine's; our trim by the guitar stem costs guitar 0.005, so it goes; notes over a silent stem stay |
 | `new-engine-sustains.md` | The shortest-sustain rule on the new engine's parts, 24 songs: cannot tell, so the rule stays |
+| `new-engine-takes.md` | Four takes of the new engine voted into one chart, 24 songs: +0.009 against a bar of +0.010, cannot tell, so not built |
 | `spots.md` | After v0.5.1: a marked spot names its instrument and sends that instrument's notes; the page remembers the last choices; the review's fixes |
 | `front-page.md` | After v0.5.1: the README, CHANGES.md and the update box's "What's new", a release archive of 95 files, CI in 14 to 18 minutes and about one for docs alone; the review's fixes |
 | `M8-video-review2.md` | The owner's second video review (pm2's v0.4.0 GPU chart): its claims checked; solos' remainder, HOPO chords and the GPU intro's taps measured |

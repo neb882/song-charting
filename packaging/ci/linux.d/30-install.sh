@@ -189,7 +189,7 @@ files >/tmp/files-2.txt
 echo "$(wc -l </tmp/files-1.txt) files; changed:"
 { diff /tmp/files-1.txt /tmp/files-2.txt || true; } | sed -n "s/^[<>] //p" | cut -d" " -f1 | sort -u | tee /tmp/changed.txt
 # what each run writes: our two notes, uv in its cache, and `uv python install` two marks of its Python
-if grep -vE "^(runtime\.json|uv-cache\.key|uv-cache/.*|(env|allin1)/\.lock|python/[^/]*/(BUILD|lib/python3[^/]*/EXTERNALLY-MANAGED))$" \
+if grep -vE "^(runtime\.json|uv-cache\.key(\.part)?|uv-cache/.*|(env|allin1)/\.lock|python/[^/]*/(BUILD|lib/python3[^/]*/EXTERNALLY-MANAGED))$" \
   /tmp/changed.txt; then
   echo "30-install: the healthy install changed the files above"
   exit 1
