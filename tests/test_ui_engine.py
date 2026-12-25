@@ -648,8 +648,8 @@ def test_two_charts_of_one_song_say_who_made_them(web, monkeypatch):
     from test_ui_remembered import first_engine
     first_engine(monkeypatch, OLD)   # whose chart is the first here
     b = web.open()
-    web.end("Glass Harbour")
     web.chart("Glass Harbour")
+    web.end("Glass Harbour")   # after it began: one that is over at once is shown twice, its panel gone the second time
     web.ended("Glass Harbour")
     b.wait("document.querySelector('#played .again-msg')")
     facts = "[...document.querySelectorAll('#charts-list .chart-facts')].map((f) => f.innerText)"
@@ -708,8 +708,8 @@ def test_the_engine_chosen_in_the_panel_goes_all_the_way(web, monkeypatch, lyric
     from test_ui_remembered import first_engine
     first_engine(monkeypatch, OLD)
     b = web.open()
-    web.end("Glass Harbour")
     web.chart("Glass Harbour")
+    web.end("Glass Harbour")   # after it began: one that is over at once is shown twice, its panel gone the second time
     web.ended("Glass Harbour")
     if lyrics:
         [folder] = J.chart_folders(web.home)
