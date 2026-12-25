@@ -478,9 +478,9 @@ def test_the_report_runs_here(monkeypatch, tmp_path):
     monkeypatch.setattr(D, "nvidia_smi", lambda: NO_SMI)
     for full in (False, True):
         r = D.report(full=full)
-        assert set(r) == {"songcharter", "written", "platform", "python", "wsl", "gpu", "gpu_error", "torch", "device",
-                          "guitar_device", "guitar_reason", "cpu", "ram", "disk", "components", "install",
-                          "problems", "notes", "ok"}
+        assert set(r) == {"songcharter", "build", "written", "platform", "python", "wsl", "gpu", "gpu_error", "torch",
+                          "device", "guitar_device", "guitar_reason", "new_engine", "cpu", "ram", "disk",
+                          "components", "install", "problems", "notes", "ok"}
         assert set(r["components"]) == {"ffmpeg", "node", "scan_chart", "autochart", "demucs", "librosa",
                                         "matplotlib", "torchaudio"} | ({"autochart_cuda", "allin1"} if full else set())
         assert r["ok"] == (not r["problems"]) and json.loads(json.dumps(r)) == r
@@ -510,7 +510,7 @@ def test_the_doctor_command(tmp_path, monkeypatch, capsys):
     assert main(["doctor", "--json", str(tmp_path / "out" / "doctor.json")]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[-1] == "doctor: OK" and "GPU: NVIDIA GeForce RTX 4070 (12.0 GB), driver 581.57, compute capability 8.9" \
-        in out and "device: GPU (cuda)" in out and "guitar: on the GPU" in out
+        in out and "device: GPU (cuda)" in out and "the engine from 0.5: its guitar on the GPU" in out
     assert "note: Windows has 11.7 GB of RAM, under 16 GB" in out
     assert json.loads((tmp_path / "out" / "doctor.json").read_text(encoding="utf-8")) == doctor_report() | {
         "written": "2026-11-03T18:00:00+0000"}

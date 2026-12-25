@@ -157,7 +157,7 @@ def test_the_options_become_the_command_line(tmp_path, monkeypatch):
     defaults = J.parse_options({})
     assert J.chart_command(Path("/s.mp3"), out, defaults, None)[5:] == [
         f"--out={out}", "--events", "--instruments=guitar,bass,drums", "--levels=expert", "--solos=labels",
-        "--device=auto"]
+        "--device=auto", "--engine=fretformer2"]
     assert J.parse_options(None) == defaults and J.parse_options({"solos": "OFF", "takes": None}).solos == "off"
 
 

@@ -836,7 +836,8 @@ def test_the_page_rates_marks_and_charts_it_differently(tmp_path):
     assert out["synced"]["done"] == out["synced"]["row"] == "How did it play? 2 of 5, 1 spot marked"
     assert json.loads(out["synced"]["listed"]) == [[2, 1], [None, 0], [None, 0]] and out["synced"]["key"] is True
     # (breaks: syncFeedback not called; the list as read not patched, so its next read makes the rows again)
-    assert out["failed"] == {"version": True, "parts": ["actions", "small", "chart-again", "small again-msg"]}
+    assert out["failed"] == {"version": False,   # a failed chart says who made it too
+                              "parts": ["actions", "small", "chart-again", "small again-msg"]}
     assert out["none"] == [True, True]
     assert out["queueRow"] == "First Song.wav (version 3)"
     html = S.static_files()["index.html"].decode()

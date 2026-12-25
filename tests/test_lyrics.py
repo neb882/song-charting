@@ -16,7 +16,7 @@ import pytest
 from songcharter import lyrics as L
 from songcharter.assemble import find_scan_chart, lyric_rules, verify_folder
 from songcharter.chart import Chart, SongInfo, write_chart
-from songcharter.cli import main, read_lyrics
+from songcharter.cli import read_lyrics
 from songcharter.engines import lyrics as E
 from songcharter.errors import InputError
 from songcharter.importers import _chart_sections, _decode
@@ -25,7 +25,7 @@ from songcharter.quantize import RULES
 from songcharter.tempo import Tempo, TempoMap
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_pipeline import SR, standins, write_song  # noqa: E402
+from test_pipeline import SR, main, standins, write_song  # noqa: E402
 
 TEXT = ("zorp blen-dak quiv\n"
         "fim, wob's 12 — 東京\n"

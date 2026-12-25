@@ -15,11 +15,10 @@ from songcharter import audio as A
 from songcharter import listen as LI
 from songcharter import package as PK
 from songcharter.assemble import audio_file_issues, find_scan_chart
-from songcharter.cli import main
 from songcharter.errors import InputError
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_pipeline import standin_key, standins, write_song  # noqa: E402
+from test_pipeline import main, standin_key, standins, write_song  # noqa: E402
 
 SR = A.SAMPLE_RATE
 SPLIT = ["bass.ogg", "drums.ogg", "guitar.ogg", "song.ogg"]

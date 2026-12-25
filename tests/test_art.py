@@ -22,11 +22,10 @@ import songcharter.pipeline as P  # noqa: E402
 from songcharter import art as ART  # noqa: E402
 from songcharter import audio as A  # noqa: E402
 from songcharter.assemble import find_scan_chart, parse_config  # noqa: E402
-from songcharter.cli import main  # noqa: E402
 from songcharter.errors import InputError, ToolError  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_pipeline import standins, write_song  # noqa: E402
+from test_pipeline import main, standins, write_song  # noqa: E402
 
 RED, BLUE, GREEN = (220, 20, 20), (20, 20, 220), (20, 200, 40)
 

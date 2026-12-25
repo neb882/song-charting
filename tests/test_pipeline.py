@@ -31,7 +31,7 @@ from songcharter import device as D
 from songcharter import pipeline as P
 from songcharter.assemble import find_scan_chart
 from songcharter.chart import Chart, DrumHit, FretNote, SongInfo, Track, write_chart
-from songcharter.cli import main
+from songcharter.cli import main as cli
 from songcharter.engines import autochart as AC
 from songcharter.engines.autochart import DEFAULT_SEED
 from songcharter.errors import InputError, ToolError
@@ -175,6 +175,13 @@ def _write(path: Path, track: Track) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     chart = Chart(SongInfo("stand-in", "songcharter"), TempoMap(480, [Tempo(0, 120000)]), [], [track])
     path.write_text(write_chart(chart), encoding="utf-8", newline="")
+
+
+def main(argv: list[str]) -> int:
+    """The command line with "The one from 0.5" for a chart that names no engine: its takes, its bass and its cache are
+    what this file tests. The default, the new one, has tests/test_pipeline_fretformer3.py and test_new_default.py."""
+    named = argv[:1] != ["chart"] or any(a.split("=")[0] == "--engine" for a in argv)
+    return cli(argv if named else [*argv, "--engine", "fretformer2"])
 
 
 def tick(t: float) -> int:
@@ -539,8 +546,8 @@ def test_a_rerun_reuses_every_stage(charted, monkeypatch, capsys):
     for stage in ("decode", "separate", "drums", "bass", "sections", "guitar"):
         assert any(f"] {stage}: " in line and "(cached)" in line for line in err.splitlines()), stage
     assert "gate: OK" in out and out.splitlines()[-1].startswith("stages: decode ")
-    assert out.splitlines()[-3] == (f"preview: {result.work / 'preview' / 'overview.png'} and 1 pages (flagged: "
-                                    "gap 1)")
+    assert out.splitlines()[-4:-2] == [f"preview: {result.work / 'preview' / 'overview.png'} and 1 pages (flagged: "
+                                       "gap 1)", "guitar and bass by: the engine from 0.5 (fretformer2)"]
     # the work folder's size counts autochart's scratch folder, which holds its engine cache
     assert P.cache.tree_size(result.scratch) == SCRATCH_BYTES
     size = P.cache.tree_size(result.work) + SCRATCH_BYTES
