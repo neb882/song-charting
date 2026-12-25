@@ -4027,6 +4027,11 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     chart he is following on the progress screen still brings its Done screen to the top (M7-10). Over the options
     form the line has no Look, which would drop the form: the song is in the list under it. The lines are at the foot,
     stuck to the window, so that they are seen wherever he has scrolled to and nothing above them moves.
+    **The field he is typing in stays where it is in the window** through such a change, and above those lines
+    (`steady`: the page measures the field before and after and scrolls by the difference). The browser's own scroll
+    anchoring was not enough: it keeps another thing in the window in its place, so the new chart's row, which comes in
+    between, pushed the field about 105 px down, out of a 1280x860 window for good, and the line at the foot lay
+    over it [measured in Chrome].
   - **The sound** stops on every way out of the Done screen (`leaveDone`, called by `show`), and a Listen, a result, a
     Look, an install or a zip's message answered after he went to another song is dropped (the zip itself is saved).
     **A half-typed spot** is kept by its chart's id for as long as the page is loaded, and is there again when he

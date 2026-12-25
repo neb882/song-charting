@@ -683,6 +683,33 @@ def spot(b, box, at="1:28", note="far too dense here"):
     assert b.js("document.activeElement.className") == "spot-note-input"
 
 
+# The field he types in, 10 px from the window's foot, watched before every frame: `moves`, where its top was in the
+# window, and `unseen`, the frames in which it was not in the window whole or something lay over it
+WATCH = """void (() => {
+  const el = document.activeElement;
+  scrollBy(0, el.getBoundingClientRect().bottom - innerHeight + 10);
+  window.watched = { moves: [], unseen: [] };
+  const look = () => {
+    const r = el.getBoundingClientRect(), x = r.left + 20, top = Math.round(r.top);
+    if (top !== watched.moves.at(-1)) watched.moves.push(top);
+    if (![r.top + 2, r.bottom - 2].every((y) => document.elementFromPoint(x, y) === el)) watched.unseen.push(top);
+    requestAnimationFrame(look);
+  };
+  look();
+})()"""
+
+
+def stayed(b):
+    """The field was seen in every frame, and moved once at most: up, to clear the line that says the song is ready."""
+    b.js("new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))")
+    seen = b.js("watched")
+    assert seen["unseen"] == [], seen
+    # each change may leave a part of a pixel, as the browser scrolls by whole ones: 5 px over a song's end is nothing to
+    # see, and the smallest jump of the faults planted was 17
+    clear = [y for y in seen["moves"] if abs(y - seen["moves"][0]) > 5]
+    assert clear and max(clear) - min(clear) <= 5 and max(clear) < seen["moves"][0], seen
+
+
 def test_a_spot_typed_in_your_charts_stays_when_the_last_song_ends(page):
     """He marks a spot in Your charts, the progress screen open, and the last song ends: no Done screen comes over
     him, the cursor stays in the field, a line says the song is ready, and the card says it has finished. The spot
@@ -693,22 +720,72 @@ def test_a_spot_typed_in_your_charts_stays_when_the_last_song_ends(page):
     page.ended("Glass Harbour")
     b.wait("state.job.upload.name.includes('Moth') && state.running && state.charts.length === 1")
     spot(b, "#charts-list .feedback")
+    b.js(WATCH)
     page.end("Moth Parade")
     b.wait("!state.running && !document.getElementById('ready-line').hidden")
     assert b.js(SCREENS) == ["progress-screen"] and b.text("#ready-text") == "Moth Parade? is ready:"
     assert b.js("[document.activeElement.className, document.activeElement.value]") == ["spot-note-input",
                                                                                       "far too dense here"]
-    assert b.js("(() => { const r = document.activeElement.getBoundingClientRect(); "
-                "return r.top >= 0 && r.bottom <= innerHeight; })()")   # still where he can see it
     assert b.text("#progress-title") == "Finished"
-    b.wait("state.charts.length === 2")   # the new chart's row is above it now
+    b.wait("state.charts.length === 2 && !queueCharting()")   # the new chart's row is above it now, the list at rest
+    stayed(b)   # still where he can see it, all the time
     b.js("void (document.activeElement.closest('.feedback').id = 'mine')")
     assert b.js("state.drafts.size") == 1
+    b.js("document.getElementById('mine').scrollIntoView({ block: 'center' })")   # the ready line is over the reasons
     b.click("#mine .spot-reasons input")
     b.js("void ([...document.querySelectorAll('#mine button')].find((x) => x.innerText === 'Mark it').id = 'mark')")
     b.click("#mark")
     b.wait("document.querySelector('#mine .spots li')")
     assert b.js("state.drafts.size") == 0 and b.js("document.querySelector('#mine .spot-at').value") == ""
+
+
+@pytest.mark.parametrize("height", [860, 1080, 1200])
+@pytest.mark.parametrize("paused", [False, True])
+def test_a_spot_typed_in_your_charts_stays_when_the_next_song_starts(page, height, paused):
+    """The same with a song to come: its stages, the lists and the new chart's row come and go above the field, which
+    stays where he sees it; so too when the list was paused meanwhile and the next song does not start."""
+    b = page.open(height=height)
+    page.chart("Glass Harbour", "Moth Parade", "Tin Lanterns")
+    page.end("Glass Harbour")
+    page.ended("Glass Harbour")
+    b.wait("state.job.upload.name.includes('Moth') && state.running && state.charts.length === 1")
+    spot(b, "#charts-list .feedback")
+    b.js(WATCH)
+    if paused:   # in another tab: this page learns it once the song has ended
+        page.hold("GET", "/api/queue")
+        page.app.queue.pause()
+    page.end("Moth Parade")
+    if paused:
+        b.wait("document.getElementById('progress-title').innerText === 'Starting the next song…'")
+        page.ended("Moth Parade")
+        b.js("refreshStatus()")   # as askForUpdate does: its answer holds the list too
+        page.let_go()
+        b.wait("document.getElementById('progress-title').innerText === 'Paused' && state.charts.length === 2")
+    else:
+        b.wait("state.job.upload.name.includes('Tin') && state.running && state.charts.length === 2 && "
+               "document.querySelectorAll('#stages .running').length === 1 && state.stages.guitar.started")
+    stayed(b)
+    assert b.js("document.activeElement.value") == "far too dense here"
+
+
+def test_the_page_does_not_scroll_against_him(page):
+    """He scrolls the field he typed in half under the ready line, to see what is above it: what comes next from the
+    server leaves the page where he put it."""
+    b = page.open()
+    page.chart("Glass Harbour", "Moth Parade")
+    page.end("Glass Harbour")
+    page.ended("Glass Harbour")
+    b.wait("state.job.upload.name.includes('Moth') && state.running && state.charts.length === 1")
+    spot(b, "#charts-list .feedback")
+    page.end("Moth Parade")
+    b.wait("state.charts.length === 2 && !queueCharting()")
+    top = "Math.round(document.activeElement.getBoundingClientRect().top)"
+    b.js("scrollBy(0, document.activeElement.getBoundingClientRect().top + 15 - "
+         "document.getElementById('notice').getBoundingClientRect().top)")
+    was = b.js(top)
+    b.js("refreshQueue()")
+    b.js("refreshCharts()")
+    assert b.js(top) == was and b.js("document.activeElement.value") == "far too dense here"
 
 
 def library(page, name, parts, old_spots=()):
