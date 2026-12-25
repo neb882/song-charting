@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -137,3 +138,22 @@ def test_alive_counts_a_zombie_as_gone():
         time.sleep(0.02)
     assert not proc.alive(p.pid)
     assert p.wait() == 0 and not proc.alive(p.pid)
+
+
+def test_alive_counts_a_zombie_reaped_while_it_looks_as_gone(monkeypatch):
+    """What failed on CI on 2026-12-25: the process was there for the signal and reaped before /proc was read."""
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    read = Path.read_text
+
+    def reaped_first(self, *args, **kwargs):
+        p.wait()
+        return read(self, *args, **kwargs)
+    monkeypatch.setattr(Path, "read_text", reaped_first)
+    assert not proc.alive(p.pid)
+
+
+def test_alive_without_proc_goes_by_the_signal(monkeypatch):
+    def none(self, *args, **kwargs):
+        raise FileNotFoundError(self)
+    monkeypatch.setattr(Path, "read_text", none)
+    assert proc.alive(os.getpid())

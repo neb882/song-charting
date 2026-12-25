@@ -1,7 +1,7 @@
 # Order 6: are the app's guitar and bass what the fair test measured?
 
 Branch f3-proof, head 941af0f, five commits on a9b45cb. The 24 songs were read **once** (reading 1, 25 December 2026, 00:40 to 03:41 UTC), after the
-review's findings were fixed and pushed. Songs by label; the rows are in `fair24-rows.csv`, all tables in `fair24/result.md`.
+review's findings were fixed and pushed. Songs by label; the rows are in `f3-proof-rows.csv` beside this report, all tables in the scratch folder's `fair24/result.md`.
 
 ## The answer
 
@@ -177,6 +177,10 @@ https://github.com/neb882/song-charting/actions/runs/51696150550
   engine's parts. They are no longer trimmed by their stem. At most the whole song's level may take a note away: before anything plays, or
   after everything has stopped. That rule has no number chosen on these songs. The old engine keeps its trim: there 0.159 of the trimmed
   notes had a human partner (docs/reports/M8-video-review3.md).
+- **That is right on balance, not on every song** (an advisor's reading, worked out from the rows): of the trimmed guitar notes about .74 (f03),
+  .85 (f09), .86 (f11) and 1.00 (f13) had a human partner, but only about .15 on f01, and 15 of 59 on the public kimochi_warui, seed 1. A song
+  like those two gets its unsupported notes back, and f01's row falls to about .756. The loss of taking out every note over silence (-0.030) also
+  comes mostly from two songs, f03 and f09. A rule to try on other songs: silence in the guitar, other and piano stems together.
 - The same bars are then read a second time on these songs, and the report will say so. That reading can show that our rules
   take nothing away any more; it cannot be a fresh test of a trim.
 - With this commit the install hook's list of files that a healthy install may change also names `uv-cache.key.part` (a file being replaced),
