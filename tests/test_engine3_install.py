@@ -244,34 +244,128 @@ def test_offline_the_install_ends_well_too(pc, monkeypatch):
     assert pc.runtime["engine3"]["missing"][0] == "src3 (it is not here)" and len(pc.runtime["warnings"]) == 1
 
 
-def test_a_checkouts_setup_sh_makes_the_same_engine(pc):
-    """eval/tools/autochart/setup.sh, for people who build from the repository: the program and the models an install
-    has, in the folder songcharter looks in there. Run again it fetches nothing; with a file damaged it does not say ok."""
-    engine = pc.app / "eval" / "tools" / "autochart"
-    pc.engine = engine
-    script = shutil.copy(ROOT / "eval/tools/autochart/setup.sh", engine)
-    (pc.app / "songcharter").symlink_to(ROOT / "songcharter")
-    provider = engine / "node_modules/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime_providers_cuda.so"
-    provider.parent.mkdir(parents=True)
-    provider.write_bytes(b"npm ci has run")
-    shutil.copy(engine / "package-lock.json", engine / "node_modules/.setup-lock.json")
-    for rel, data in pc.models.items():   # the models' hosts are constants: they are here already, the program is not
-        if rel not in LICENCES:
-            (engine / "models3" / rel).parent.mkdir(parents=True, exist_ok=True)
-            (engine / "models3" / rel).write_bytes(data)
+class Checkout:
+    """eval/tools/autochart/setup.sh in a checkout, for people who build from the repository: a stand-in npm, and git with
+    a small repository in the older engine's place. The new engine's models are there already (their hosts are constants),
+    its program is not."""
 
-    def setup(**env):
-        pc.server.requests.clear()
-        return subprocess.run(["bash", script, "fretformer3"], capture_output=True, text=True, env={
-            **os.environ, "SONGCHARTER_AUTOCHART3_URL": pc.server.url + "/3.zip", "PYTHONDONTWRITEBYTECODE": "1", **env})
+    def __init__(self, pc: PC, tmp: Path):
+        self.pc, self.bin, self.log = pc, tmp / "bin", tmp / "commands"
+        self.engine = pc.engine = pc.app / "eval" / "tools" / "autochart"
+        (pc.app / "songcharter").symlink_to(ROOT / "songcharter")
+        for rel, data in pc.models.items():
+            if rel not in LICENCES:
+                (self.engine / "models3" / rel).parent.mkdir(parents=True, exist_ok=True)
+                (self.engine / "models3" / rel).write_bytes(data)
+        modules = self.engine / "node_modules"
+        self.marker = modules / ".setup-lock.json"
+        self.provider = modules / "onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime_providers_cuda.so"
+        self.old = tmp / "the older engine"
+        self.git("init", "-q", str(self.old))
+        (self.old / "engine.txt").write_text("the pinned one")
+        self.git("-C", str(self.old), "add", ".")
+        self.git("-C", str(self.old), "commit", "-qm", "pinned")
+        commit = self.git("-C", str(self.old), "rev-parse", "HEAD")
+        (self.old / "engine.txt").write_text("a later one")
+        self.git("-C", str(self.old), "commit", "-qam", "later")
+        script, n = re.subn(r"(?m)^COMMIT=.*$", f"COMMIT={commit}",
+                            (ROOT / "eval/tools/autochart/setup.sh").read_text(encoding="utf-8"))
+        assert n == 1
+        (self.engine / "setup.sh").write_text(script, encoding="utf-8")
+        self.stand_in(self.engine / "fetch_models.sh", 'echo "fetch_models" >> "$LOG"')
+        # npm ci: node_modules is emptied, then filled; NPM=fails stops it half way
+        self.stand_in(self.bin / "npm", f'''echo "npm $1" >> "$LOG"
+rm -rf node_modules; mkdir -p "{self.provider.parent.relative_to(self.engine)}"
+[ "$NPM" != fails ] || exit 1
+echo provider > "{self.provider.relative_to(self.engine)}"''')
+        # git: a clone comes from the stand-in; CLONE=killed ends it and setup.sh outright, as a power cut would
+        self.stand_in(self.bin / "git", f'''[ "$1" = clone ] || exec "{shutil.which("git")}" "$@"
+echo "git clone" >> "$LOG"
+[ "$CLONE" != killed ] || {{ "{shutil.which("git")}" init -q "$3"; kill -9 "$PPID"; exit 1; }}
+exec "{shutil.which("git")}" clone -q "{self.old}" "$3"''')
 
-    done = setup()
+    @staticmethod
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-c", "user.name=somebody", "-c", "user.email=somebody@example.com", *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    @staticmethod
+    def stand_in(path: Path, body: str) -> None:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("#!/bin/bash\n" + body + "\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    def setup(self, *which: str, **env: str) -> subprocess.CompletedProcess:
+        self.pc.server.requests.clear()
+        self.log.write_text("")
+        return subprocess.run(["bash", str(self.engine / "setup.sh"), *which], capture_output=True, text=True, timeout=60,
+                              env={**os.environ, "SONGCHARTER_AUTOCHART3_URL": self.pc.server.url + "/3.zip",
+                                   "PYTHONDONTWRITEBYTECODE": "1", "PATH": f"{self.bin}:{os.environ['PATH']}",
+                                   "LOG": str(self.log), "NPM": "", "CLONE": "", **env})
+
+    @property
+    def ran(self) -> list[str]:
+        return self.log.read_text().splitlines()
+
+    def older(self) -> bool:
+        """The older engine is there at its pinned commit, and nothing half made is."""
+        return ((self.engine / "src" / "engine.txt").read_text() == "the pinned one"
+                and not (self.engine / "src.part").exists())
+
+
+@pytest.fixture
+def checkout(pc, tmp_path):
+    return Checkout(pc, tmp_path)
+
+
+def test_a_checkouts_setup_sh_makes_the_same_engine(pc, checkout):
+    """The program and the models an install has, in the folder songcharter looks in there. Run again it fetches nothing;
+    with a file damaged it does not say ok."""
+    done = checkout.setup("fretformer3")
     assert done.returncode == 0 and "ok: Fretformer 3" in done.stdout, done.stderr
-    assert pc.whole() and pc.asked == ["/3.zip"] and not (engine / "src").exists()
-    assert setup().returncode == 0 and pc.asked == []
-    (engine / "models3" / ONE).write_bytes(b"half")
-    lost = setup(SONGCHARTER_OFFLINE="1")
+    assert pc.whole() and pc.asked == ["/3.zip"] and checkout.ran == ["npm ci"]
+    assert not (checkout.engine / "src").exists()
+    assert checkout.setup("fretformer3").returncode == 0 and pc.asked == checkout.ran == []
+    (checkout.engine / "models3" / ONE).write_bytes(b"half")
+    lost = checkout.setup("fretformer3", SONGCHARTER_OFFLINE="1")
     assert lost.returncode == 1 and "Fretformer 3 is not whole" in lost.stderr and "setup ok" not in lost.stdout
+
+
+def test_a_checkouts_setup_sh_makes_both_engines_unless_one_is_named(pc, checkout):
+    """README's own line names none."""
+    done = checkout.setup()
+    assert done.returncode == 0 and "setup ok" in done.stdout, done.stderr
+    assert pc.whole() and checkout.older() and sorted(checkout.ran) == ["fetch_models", "git clone", "npm ci"]
+    again = checkout.setup()
+    assert again.returncode == 0 and pc.asked == [] and checkout.ran == ["fetch_models"]   # it checks its own files
+    shutil.rmtree(checkout.engine / "src3")
+    assert checkout.setup("fretformer2").returncode == 0 and not (checkout.engine / "src3").exists()
+
+
+def test_a_checkouts_setup_sh_runs_again_after_a_clone_that_was_killed(pc, checkout):
+    """The older engine's clone, killed outright, never passes for whole, and never keeps the new engine away. `src` as
+    an earlier setup.sh could leave it is made again too."""
+    checkout.git("init", "-q", str(checkout.engine / "src"))
+    killed = checkout.setup(CLONE="killed")
+    assert killed.returncode == -9 and "git clone" in checkout.ran and "ok: Fretformer 3" in killed.stdout
+    done = checkout.setup()
+    assert done.returncode == 0 and "setup ok" in done.stdout, done.stderr
+    assert checkout.older() and pc.whole()
+    shutil.rmtree(checkout.engine / "src")
+    assert checkout.setup(CLONE="killed").returncode == -9 and not (checkout.engine / "src").exists()
+    assert checkout.setup().returncode == 0 and checkout.older()
+
+
+def test_a_checkouts_setup_sh_runs_npm_until_it_finished(checkout):
+    """A failed npm ci stops setup.sh and is not taken for finished; nor is a folder without the marker, with another
+    lock's, or without the CUDA provider."""
+    failed = checkout.setup("fretformer3", NPM="fails")
+    assert failed.returncode != 0 and "setup ok" not in failed.stdout and not checkout.marker.exists()
+    assert checkout.setup("fretformer3").returncode == 0 and checkout.ran == ["npm ci"]
+    for spoil in (checkout.marker.unlink, lambda: checkout.marker.write_text("another lock"), checkout.provider.unlink):
+        spoil()
+        assert checkout.setup("fretformer3").returncode == 0 and checkout.ran == ["npm ci"]
+        assert checkout.provider.exists() and checkout.setup("fretformer3").returncode == 0 and checkout.ran == []
 
 
 @pytest.mark.parametrize("short, in_wsl", [("the disk", False), ("the disk", True), ("drive C:", True)])

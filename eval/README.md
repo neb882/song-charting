@@ -576,7 +576,7 @@ the kept folders made from the container's will not answer; use the same file.
 ### 6. autochart, both engines (about 15 minutes, 2 GB)
 
 ```sh
-eval/tools/autochart/setup.sh        # npm ci, then Fretformer 2 (src/, models/) and Fretformer 3 (src3/, models3/)
+eval/tools/autochart/setup.sh        # npm ci, then Fretformer 3 (src3/, models3/) and Fretformer 2 (src/, models/)
 export SONGCHARTER_AUTOCHART=$PWD/eval/tools/autochart
 ```
 

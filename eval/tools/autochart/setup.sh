@@ -21,12 +21,7 @@ if ! cmp -s "$HERE/package-lock.json" "$LOCK" || [ ! -s "$PROVIDER" ]; then
   cp "$HERE/package-lock.json" "$LOCK"
 fi
 
-if [ "$WANT" != fretformer3 ]; then
-  [ -d "$HERE/src/.git" ] || git clone https://github.com/dvar0/autochart "$HERE/src"
-  git -C "$HERE/src" checkout -q "$COMMIT"
-  "$HERE/fetch_models.sh"
-fi
-
+# the default engine first, so that nothing wrong with the older one keeps it away
 if [ "$WANT" != fretformer2 ]; then
   # as an install gets it (songcharter/runtime.py): the same commit, the same two lists of sizes and SHA-256s
   # (packaging/autochart/*3-files.sha256), each file or folder moved into place only once it is whole
@@ -52,5 +47,19 @@ except (SongcharterError, OSError) as e:
 print("ok: Fretformer 3, every file as pinned")
 PY
   )
+fi
+
+if [ "$WANT" != fretformer3 ]; then
+  # through src.part: a clone that is killed leaves a .git without the commit, and src/ is there only once it is whole.
+  # A src/ without the commit is such a leftover of an earlier setup.sh, or an older pin's: it is made again
+  if ! git --git-dir="$HERE/src/.git" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+    rm -rf "$HERE/src.part"
+    git clone https://github.com/dvar0/autochart "$HERE/src.part"
+    git -C "$HERE/src.part" checkout -q "$COMMIT"
+    rm -rf "$HERE/src"
+    mv "$HERE/src.part" "$HERE/src"
+  fi
+  git -C "$HERE/src" checkout -q "$COMMIT"
+  "$HERE/fetch_models.sh"
 fi
 echo "setup ok"
