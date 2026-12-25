@@ -79,7 +79,9 @@ CHOICES = (
            # the drums alone: kept in the form, for when another part is ticked, but nothing to tell
            named=lambda values: "guitar" in values["instruments"] or "bass" in values["instruments"]),
     Choice("how", ("quick", "best"), "quick", lambda v: "Best chart", _how,
-           lambda values: "guitar" in values["instruments"] and values["engine"] in TAKES_ENGINES),   # guitar takes
+           lambda values: "guitar" in values["instruments"],   # they are takes of the guitar
+           # with an engine that has none it is ticked out of sight, for when the other engine is, and is not sent
+           named=lambda values: values["engine"] in TAKES_ENGINES),
 )
 
 

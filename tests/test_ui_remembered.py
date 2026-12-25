@@ -363,13 +363,14 @@ def test_an_engine_that_is_gone_is_the_old_one(tmp_path, monkeypatch, first):
 
 
 def test_quick_and_best_go_with_the_old_engine(tmp_path, monkeypatch):
-    """Best is more takes of the old engine: with the new one chosen the form starts with Quick and names no Best, a
-    song by it leaves Quick or Best as it was, and Best is back with the old one; one line would give the new one the
-    same choice (breaks: "Best chart" said of an engine without takes; Best forgotten; the line not read)."""
+    """Best is more takes of the old engine: with the new one chosen the line names no Best, a song by it leaves
+    Quick or Best as it was, and the form still has Best, for when the old one is ticked in it; one line would give the
+    new one the same choice (breaks: "Best chart" said of an engine without takes; Best forgotten; Quick in the form, and
+    kept over Best with the next song; the line not read)."""
     R.keep(tmp_path, {"engine": R.OLD, "takes": 4})
     R.keep(tmp_path, {"engine": R.NEW})
     form = R.form(tmp_path)
-    assert (form["values"]["how"], form["words"]) == ("quick", "The new one for guitar and bass")
+    assert (form["values"]["how"], form["words"]) == ("best", "The new one for guitar and bass")
     gone = R.form(tmp_path, {"engine": (R.OLD,)})   # its files gone: the old one, and Best as it was left
     assert (gone["values"]["how"], gone["words"]) == ("best", "Best chart")
     R.keep(tmp_path, {"engine": R.OLD, "takes": 4})
