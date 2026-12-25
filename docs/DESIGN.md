@@ -3811,7 +3811,8 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     longer read as the current chart.
   - **The page:** "Your charts (n)" under the drop zone and the queue, with the start, progress and Done screens (not
     over the options being filled); open with up to 6 charts, folded beyond, on every read (so an empty library at
-    load does not leave his first chart folded) until he opens or folds it himself, which is then kept, and a "Your
+    load does not leave his first chart folded) until he opens or folds it himself, which is then kept (never folded
+    over a field of it that he is typing in: the first read after he has left the field folds it), and a "Your
     charts" button on the Done screen and under the queue's list that opens it and scrolls to it. Each chart: its
     name and artist, "Passed its check", "Did not pass its check: kept for a look,
     not for Clone Hero" or "Can't be read", the date, "one audio file" or "a sound file per instrument", "stems

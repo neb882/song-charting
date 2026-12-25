@@ -277,7 +277,7 @@ async function showUpdate(up) {
   if (up && !state.later && state.version == null) {   // "you have": the version this server runs
     try { state.version = (await api("GET", "/api/hello")).data.version || ""; } catch (e) { state.version = ""; }
   }
-  renderUpdate(state.update, state.version);
+  steady(() => renderUpdate(state.update, state.version));   // its own: the caller's was over before that answer
 }
 
 // navigator.clipboard is there only in a secure context, which localhost is and the fallback address is not: there
@@ -1022,7 +1022,7 @@ async function askRemaining() {
     const r = await api("GET", "/api/jobs/current");
     if (r.status === 200 && state.job && r.data.job === state.job.job && state.running) {
       state.remaining = r.data.remaining || null;
-      renderRemaining();
+      steady(renderRemaining);
     }
   } catch (e) {
     // the events' own retries say when songcharter is gone
@@ -2494,7 +2494,9 @@ function setCharts(charts) {
     giveFocus(held);
     for (const [fb, c] of remade) freshen(fb, c);
   }
-  if (!state.chartsOwn) $("charts-fold").open = charts.length <= CHARTS_OPEN;   // until he opens or folds it himself
+  // until he opens or folds it himself, and never over the field he is typing in: folded at the next read after that
+  const fold = $("charts-fold"), field = fieldInUse();
+  if (!state.chartsOwn && !(field && fold.contains(field))) fold.open = charts.length <= CHARTS_OPEN;
   state.charts = charts;
   markQueue();
   const title = `Your charts (${charts.length})`;

@@ -683,11 +683,11 @@ def spot(b, box, at="1:28", note="far too dense here"):
     assert b.js("document.activeElement.className") == "spot-note-input"
 
 
-# The field he types in, 10 px from the window's foot, watched before every frame: `moves`, where its top was in the
-# window, and `unseen`, the frames in which it was not in the window whole or something lay over it
+# The field he types in, 10 px over the window's foot or the lines there, watched before every frame: `moves`, where its
+# top was in the window, and `unseen`, the frames in which it was not in the window whole or something lay over it
 WATCH = """void (() => {
-  const el = document.activeElement;
-  scrollBy(0, el.getBoundingClientRect().bottom - innerHeight + 10);
+  const el = document.activeElement, line = document.getElementById("notice");
+  scrollBy(0, el.getBoundingClientRect().bottom - (line.hidden ? innerHeight : line.getBoundingClientRect().top) + 10);
   window.watched = { moves: [], unseen: [] };
   const look = () => {
     const r = el.getBoundingClientRect(), x = r.left + 20, top = Math.round(r.top);
@@ -699,14 +699,18 @@ WATCH = """void (() => {
 })()"""
 
 
-def stayed(b):
-    """The field was seen in every frame, and moved once at most: up, to clear the line that says the song is ready."""
+def stayed(b, up=True):
+    """The field was seen in every frame, and moved once at most: up, to clear the line that says the song is ready
+    (not `up`: no such line came, and it did not move)."""
     b.js("new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))")
     seen = b.js("watched")
     assert seen["unseen"] == [], seen
     # each change may leave a part of a pixel, as the browser scrolls by whole ones: 5 px over a song's end is nothing to
     # see, and the smallest jump of the faults planted was 17
     clear = [y for y in seen["moves"] if abs(y - seen["moves"][0]) > 5]
+    if not up:
+        assert clear == [], seen
+        return
     assert clear and max(clear) - min(clear) <= 5 and max(clear) < seen["moves"][0], seen
 
 
@@ -805,6 +809,74 @@ def library(page, name, parts, old_spots=()):
             for k, (at, reasons, note) in enumerate(old_spots)], "notes_sha": feedback.notes_id(folder),
             "updated": 1.0, "earlier": []}), encoding="utf-8")
     return key
+
+
+def test_the_seventh_chart_does_not_fold_the_list_over_a_spot(page):
+    """Your charts, open by itself with six charts, is folded from the seventh on. Not while he types a spot in it, whose
+    next keys would go nowhere: it stays open until the list is read after he has left the field."""
+    for k in range(6):
+        library(page, f"Old Song {k + 1}", ["guitar"])
+    b = page.open()
+    fold = "document.getElementById('charts-fold').open"
+    b.wait(f"state.charts.length === 6 && {fold}")
+    page.chart("Glass Harbour", "Moth Parade")
+    b.wait("state.job.upload.name.includes('Glass') && state.running")
+    b.js("""void ([...document.querySelectorAll("#charts-list > li")].find((li) => li.innerText.includes("Old Song 3"))
+         .querySelector(".feedback").id = "mine")""")
+    spot(b, "#mine")
+    b.js(WATCH)
+    page.end("Glass Harbour")
+    b.wait("state.job.upload.name.includes('Moth') && state.running && state.charts.length === 7")
+    b.type(" and here")
+    assert b.js("[document.activeElement.className, document.activeElement.value]") == ["spot-note-input",
+                                                                                      "far too dense here and here"]
+    stayed(b)
+    b.js("refreshCharts()")   # read once more under his hand, and no answer on its way when he leaves
+    assert b.js(fold) and b.js("document.activeElement.className") == "spot-note-input"
+    b.click("#progress-title")   # he leaves the field: nothing folds under his hand
+    assert b.js("document.activeElement.id") == "progress-title" and b.js(fold)
+    page.end("Moth Parade")   # the next chart folds the list, as it always did
+    b.wait(f"state.charts.length === 8 && !{fold}")
+    b.click("#charts-title")
+    assert b.js("document.querySelector('#mine .spot-note-input').value") == "far too dense here and here"
+
+
+@pytest.mark.parametrize("height", [950, 1600])
+def test_a_spot_stays_when_the_time_left_comes(page, height):
+    """The next song charts, the line says the last one is ready, and he types a spot just above it: the time left, which
+    comes with the second guitar take, does not push the field under that line."""
+    library(page, "Old Song", ["guitar"])
+    b = page.open(height=height)
+    page.chart("Glass Harbour", "Moth Parade")
+    b.wait("state.job.upload.name.includes('Glass') && state.running && state.charts.length === 1")
+    spot(b, "#charts-list .feedback")
+    page.end("Glass Harbour")
+    b.wait("state.job.upload.name.includes('Moth') && state.running && state.charts.length === 2 && "
+           "document.querySelectorAll('#stages .running').length === 1 && state.stages.guitar.started")
+    assert b.text("#ready-text") == "Glass Harbour? is ready:" and not b.shown("#progress-remaining")
+    b.js(WATCH)
+    page.app.jobs.current.add({"event": "take", "index": 2, "count": 2, "seed": 2, "pids": []})
+    b.wait("!document.getElementById('progress-remaining').hidden")
+    stayed(b, up=False)
+
+
+@pytest.mark.parametrize("height", [860, 1080])
+def test_a_spot_stays_when_a_new_version_is_out(page, monkeypatch, height):
+    """Nothing charts, and he types a spot: the box that says a new songcharter is out comes over it only once the page
+    has asked which version runs, and pushes the field nowhere."""
+    library(page, "Old Song", ["guitar"])
+    b = page.open(height=height)
+    b.wait("state.charts.length === 1")
+    spot(b, "#charts-list .feedback")
+    b.js(WATCH)
+    real = S.App.status
+    monkeypatch.setattr(S.App, "status", lambda app: {**real(app), "update": {
+        "version": "999.0.0", "line": "curl x", "url": "https://example.com", "news": ["A made-up line."]}})
+    assert b.js("state.version") is None   # not asked for until there is an update
+    b.js("refreshStatus()")
+    b.wait("document.getElementById('update').checkVisibility()")
+    stayed(b, up=False)
+    assert b.js("document.activeElement.value") == "far too dense here"
 
 
 def spot_box(b, name, as_id):
