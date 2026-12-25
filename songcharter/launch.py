@@ -25,7 +25,8 @@ being imported instead.
     shortcut, the app and runtime/state, then asks once whether the downloads, the song caches and the charts go too
     (No keeps runtime/, which holds uv's cache, runtime/uv-cache, and the models, so a reinstall downloads only
     install.sh and the app, about 1 MB, none of it with install.sh's --from; it prints the one line that deletes what
-    is left, and where the charts are). The launcher goes last, so an uninstall that was stopped can be run again; a
+    is left but the charts, state/, which holds what the person told the page (ratings, marked spots, notes, the list),
+    and, while a song waits, uploads/; and where these are). The launcher goes last, so an uninstall that was stopped can be run again; a
     file that cannot be deleted ends it with a plain line, the launcher kept (exit 2). It counts and deletes only songcharter's own folders: never the person's ~/.cache/uv, which other uv
     projects share. It offers to restore the .wslconfig songcharter backed up, and never deletes .wslconfig. `--yes`
     answers yes to both questions.
@@ -231,6 +232,16 @@ def _undeleted(e: OSError) -> str:
     return f"{e.filename or 'a file'} could not be deleted ({e.strerror or type(e).__name__})"
 
 
+def _songs_wait(queue: Path) -> bool:
+    """Whether the page's list has a song still to chart: its file is in uploads/ (ui/jobs.queued_uploads, with the
+    standard library alone)."""
+    try:
+        entries = json.loads(queue.read_text(encoding="utf-8"))["entries"]
+        return any(isinstance(e, dict) and e.get("state") in ("waiting", "charting") for e in entries)
+    except (OSError, ValueError, KeyError, TypeError):   # no list, or one the page could not read either
+        return False
+
+
 def _uninstall(yes: bool, ask: Callable[[str, bool], bool], say: Callable[[str], None]) -> int:
     from . import wsl, wslsetup
     from .cache import user_cache
@@ -266,12 +277,20 @@ def _uninstall(yes: bool, ask: Callable[[str, bool], bool], say: Callable[[str],
     else:
         say(f"kept {runtime} and {models}: a reinstall reuses them, and downloads only install.sh and the app "
             "(about 1 MB)")
-        rest = [p for p in (sorted(home.iterdir()) if home.is_dir() else []) if p not in charts] + [cache]
-        say("To delete that too, but not your charts, type this line in Ubuntu: rm -rf "
+        state, uploads = home / "state", home / "uploads"
+        waiting = _songs_wait(state / "queue.json")
+        keep = [*charts, state] + [uploads] * waiting
+        rest = [p for p in (sorted(home.iterdir()) if home.is_dir() else []) if p not in keep] + [cache]
+        say("To delete that and the rest, but not what is named below, type this line in Ubuntu: rm -rf "
             + " ".join(shlex.quote(str(p)) for p in rest if p.exists()))
-        for folder, what in zip(charts, ("Your charts", "The earlier versions of your charts")):
+        rated = any((state / "feedback").glob("*.json"))
+        told = ("Your ratings, marked spots and notes, and your list with the songs still waiting, stay" if rated and waiting
+                else "Your ratings, marked spots and notes stay" if rated
+                else "Your list with the songs still waiting stays" if waiting else "What the page remembers stays")
+        words = ("Your charts stay", "The earlier versions of your charts stay", told, "The song files they need stay")
+        for folder, what in zip(keep, words):
             if folder.is_dir():
-                say(f"{what} stay in {folder}")
+                say(f"{what} in {folder}")
     if _ours(launcher):   # last: until here the command still works
         _remove(launcher, say)
 

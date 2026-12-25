@@ -239,6 +239,51 @@ def test_uninstall_no_keeps_the_downloads(installed):
     assert said[-1].startswith("To remove everything, if this Ubuntu holds nothing else: wsl --unregister Ubuntu")
 
 
+def told_songcharter(home, ratings=True, waiting=True):
+    """state/ as the page leaves it: a rating with a marked spot, by the page's own code, and a list with a song that
+    waits (or one that is done)."""
+    from songcharter.ui import feedback
+    from songcharter.ui import jobs as J
+    entry = {"id": "e1", "state": "waiting" if waiting else "ready", "upload": {"id": "u", "name": "song.mp3"},
+             "options": {}, "run": 1}
+    J.queue_path(home).parent.mkdir(parents=True)
+    J.queue_path(home).write_text(json.dumps({"version": 1, "run": 1, "entries": [entry]}), encoding="utf-8")
+    assert J.queued_uploads(home) == ({"u"} if waiting else set())
+    if ratings:
+        feedback.change(home, "a", {"rating": 4}, 60.0, parts=["guitar"])
+        feedback.change(home, "a", {"add": {"at": "0:20", "reasons": ["missing_notes"], "note": "my own words"}}, 60.0,
+                        parts=["guitar"])
+    return {p: p.read_bytes() for p in sorted((home / "state").rglob("*")) if p.is_file()}
+
+
+@pytest.mark.parametrize("ratings, waiting, says", [
+    (True, True, "Your ratings, marked spots and notes, and your list with the songs still waiting, stay in {}"),
+    (True, False, "Your ratings, marked spots and notes stay in {}"),
+    (False, True, "Your list with the songs still waiting stays in {}"),
+    (False, False, None)])
+def test_the_line_uninstall_prints_takes_nothing_he_typed(installed, ratings, waiting, says):
+    """What he told the page about his charts, and the songs that wait with their files, outlast the printed line, and what
+    is said to stay is what does (breaks: state/ in the line; the waiting song's file in it; ratings said to stay where
+    there are none; the files of songs long charted kept)."""
+    user, home = installed
+    kept = told_songcharter(home, ratings, waiting)
+    song = home / "uploads" / "u" / "song.mp3"
+    said, _ = run_uninstall([], [False])
+    [line] = [x for x in said if "type this line in Ubuntu: " in x]
+    run_rm(line.partition("type this line in Ubuntu: ")[2], user)
+    assert {p: p.read_bytes() for p in sorted((home / "state").rglob("*")) if p.is_file()} == kept
+    assert sorted(p.name for p in home.iterdir()) == ["library", "replaced", "state"] + ["uploads"] * waiting
+    assert song.is_file() == waiting
+    assert line.startswith("To delete that and the rest, but not what is named below, type this line")
+    assert [x for x in said if x.endswith(f" in {home / 'state'}")] == ([says.format(home / "state")] if says else [
+        f"What the page remembers stays in {home / 'state'}"])
+    assert (f"The song files they need stay in {home / 'uploads'}" in said) == waiting
+    if ratings and waiting:   # and a new install finds them
+        from songcharter.ui import feedback
+        from songcharter.ui import jobs as J
+        assert J.queued_uploads(home) == {"u"} and feedback.summary(feedback.read(home, "a", None))["rating"] == 4
+
+
 def test_uninstall_names_only_the_chart_folders_there_are(installed):
     user, home = installed
     launch.shutil.rmtree(home / "replaced")
