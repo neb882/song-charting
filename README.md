@@ -17,7 +17,8 @@ the top: it sets up WSL once, then has one line to paste. The line downloads the
 On Linux (64-bit, Intel or AMD), skip the WSL part and paste the same line in a terminal: the installer leaves the
 Windows steps out. It needs `curl`, `tar`, `xz` and `sha256sum`, which most systems have.
 
-An NVIDIA graphics card makes charting much faster. Without one it works too, slowly.
+An NVIDIA graphics card makes part of the work much faster: separating the instruments, the drums and the sections. The
+guitar and bass are charted on the processor. Without a card it works too, slowly.
 
 ## Using it
 
@@ -33,12 +34,14 @@ songcharter chart "song.mp3" --out "Songs/Artist - Title"
   DIR instead, unless nobody touched its files and the new chart comes out the same.
 - **Expert only by default:** `--levels all` writes every difficulty.
 - **Who charts the guitar and bass:** the page offers two engines, "New" and "The one from 0.5" (`--engine
-  fretformer3` or `fretformer2`; without it, the one from 0.5). The new one finds more of the notes a person would
+  fretformer3` or `fretformer2`). Without a choice it is the new one, and every chart says who made it. If the new
+  one's files are not on the computer, the page says so and charts with the one from 0.5; the command stops and says
+  what to do. The new one finds more of the notes a person would
   chart, above all in fast guitar parts. Its guitar moves along the neck more like a person's chart, and its bass has
   fewer extra notes. It can leave a gap in a song, though, and it runs on the CPU, also on a PC with a graphics card.
 - **Guitar takes,** for the engine from 0.5: one try at the guitar by default. `--takes 4` makes four and joins the
-  best of them, which is slower and only sometimes better.
-- **A take that fails on the GPU** is run again on the CPU, once per chart, and the page says so;
+  best of them (with `--engine fretformer2`), which is slower and only sometimes better.
+- **A take that fails on the GPU** (only the engine from 0.5 charts the guitar there) is run again on the CPU, once per chart, and the page says so;
   `--no-cpu-retry` turns that off.
 - **Solos** go on the sections the section model labels as solos. `--solos "Solo 1,Solo 2"` names them yourself,
   and `--solos off` turns them off.
@@ -98,7 +101,7 @@ You need [uv](https://docs.astral.sh/uv/) 0.13.5 (`pyproject.toml` pins it) and 
 ```sh
 uv sync --frozen --extra cpu --extra app --extra dev   # for an NVIDIA GPU: cu132 (or cu126) instead of cpu
 (cd tools/scan-chart && npm ci)   # the offline chart check (scan-chart, as used by Chorus Encore)
-bash eval/tools/autochart/setup.sh   # the guitar engine and its models; without it: --instruments bass,drums
+bash eval/tools/autochart/setup.sh   # the guitar and bass engines and their models; without it: --instruments bass,drums
 uv run songcharter chart "song.mp3" --out "Songs/Artist - Title"
 ```
 

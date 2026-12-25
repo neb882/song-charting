@@ -1816,14 +1816,21 @@ to detect, from the guitar's pick noise, where our chart is too sparse, and to f
   decode).
 - **Engine B (rules)** is not built for Goal 1. It is the M5 fallback only if non-commercial weights are rejected. Even then it is not free of NC weights while it reads htdemucs_6s stems (§4.2).
 
-#### The new engine: Fretformer 3 (`songcharter chart --engine fretformer3`; not the default)
+#### The new engine: Fretformer 3 (`--engine fretformer3`; the default since 0.6.0)
 `engines/fretformer3.py` [code] makes guitar and bass (drums run the same way) with the newer autochart app at commit
 ced7d2a. The fair test of 2026-12-24 chose it for guitar and bass. autochart.py, its driver and its folders are unchanged.
 - **In a chart** (`pipeline.Options.engine`, one word for guitar and bass together) [code]: one stage where the guitar's is,
   after the audio arrays are let go, reads `work/decode.wav` and makes the parts asked for; `assemble.json` gets its
   `beats.json` as the grid and `"place": "given"` for its parts (§2.3, step 8). The bass rules do not run, and the drums stay
   ADTOF's, on those beats. The stage has its first part's name, which the page has words for. The drums alone never need it.
-  With `fretformer2`, the default, every config, command, record and cache key is what it was.
+  With `fretformer2` every config, record and cache key is what it was.
+- **Who charts when nobody chooses** (0.6.0) [code; decision, the owner's bar on the 24 songs, met]: `remembered.FIRST_ENGINE`,
+  one line, for the page's form and for `songcharter chart` alike. Below those two, no engine named still means
+  `fretformer2`: `pipeline.Options()`, a queue entry, a report, a request from a page of before there were two. So
+  what 0.5.1 left is charted as it was asked, and the page's command line names the engine for every song, whichever it
+  is (`jobs.chart_command`): one left out would be the other one's. Where the new engine's files are not whole, the page
+  ticks and names the one from 0.5, and the command stops before anything runs and names both ways on; neither changes
+  the engine without a word. The one from 0.5 stays for one more release.
 - **Asked for before any audio work:** its files by name, and what the install says (`runtime.json`'s `engine3`, and that this
   version wrote it), as an update that gave way can leave an old program under the right names. The error has both ways on:
   the install line again, or the other engine, named as the page or the command line names it (`for_terminal`).
@@ -3067,10 +3074,12 @@ v1's absolute targets, kept as information only:
     leaves out, is compared beside it;
   - for the six human-charted songs, `score.py`'s F1@50 and F1@100 per part and difficulty, the metronome's beside
     each, and the beat F1.
-- **The new engine's charts** (`run --engine fretformer3`) are an entry of their own, over the same songs, stems, drums and
-  sections. Its output repeats byte for byte in one boot of a machine and need not after a restart (order 2's report), so
-  it is made once, kept apart (`--engine-files`) and fed to every later run through the module that reads it. Two runs that read
-  different files, or that were made with different engines, are flagged by `diff`.
+- **Each engine's charts are a run of their own**, over the same songs, stems, drums and sections: the new engine's by
+  default, since it is songcharter's, the one from 0.5's with `run --engine fretformer2`. The new one's output repeats byte
+  for byte in one boot of a machine and need not after a restart (order 2's report), so it is made once
+  (`--make-engine-files`), kept apart (`--engine-files`) and fed to every later run through the module that reads it; a
+  song without kept files stops the run, which never starts the engine by itself. Two runs that read different files, or
+  that were made with different engines, are flagged by `diff`.
 - **`diff OLD NEW --expect PARTS`.** A part and difficulty whose hash changed (or that appeared or vanished) is
   "changed" when `--expect` names it and UNEXPECTED when not; a song missing from either summary, scored in one run
   only, whose build failed or whose gate changed is UNEXPECTED whatever is expected. F1 is pooled per part and difficulty as
@@ -3177,8 +3186,8 @@ v1's absolute targets, kept as information only:
 
 **As built (M4-07):** `packaging/NOTICE.txt` lists every component with its licence as its package states it, and how
 it arrives; it sits at the release tarball's root, and install.sh's Continue prompt names it: v0.1's one-time
-model-licences notice, in text. On a first install the prompt names the release's copy at its tag (the guide's link,
-`@NOTICE_URL@`), since the app that holds `<app>/NOTICE.txt` is unpacked only after the answer; a rerun names
+model-licences notice, in text. On a first install the prompt names the build's copy at its commit (`@NOTICE_URL@`: a
+candidate that is handed over has no tag, and a dead link where a person agrees to terms is no notice), since the app that holds `<app>/NOTICE.txt` is unpacked only after the answer; a rerun names
 `<app>/NOTICE.txt` (the release gate). Checked on 2026-11-04: the Linux ffmpeg in imageio-ffmpeg 0.8.1 is configured
 `--enable-gpl --enable-version3` (GPL-3.0-or-later); torch's wheels carry Apache-2.0, BSL-1.0, ISC, MIT and Zlib code
 beside its own BSD-3-Clause; lameenc (LGPL-3.0-or-later), soxr (LGPL-2.1-or-later), certifi and tqdm (MPL-2.0) and
@@ -3265,7 +3274,7 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
   included: then no restart follows, and the problem is the next step. [The advisor's finding 7 on the release
   candidate and its skeptic: `docs/reports/rc-advisor.md`.] doctor lists torchaudio among the components.
 
-**The new engine beside the old** (`runtime.step_engine3`; `--engine fretformer3` charts with it, §2.7) [code]:
+**The new engine beside the old** (`runtime.step_engine3`; it charts unless the old one is chosen, §2.7) [code]:
 - **Where.** In the same folder, `runtime/autochart/`: autochart's program at ced7d2a in `src3/` and the models of
   Fretformer 3 in `models3/`, with Node and onnxruntime-node shared. The older engine's own files, and so the key its
   takes are kept by (`autochart.install_key`), do not change.
@@ -3283,9 +3292,9 @@ soundfile's bundled libsndfile (LGPL) are the only non-permissive Python package
   names, put back by the install line.
 - **Space.** 1.01 GB on every lane: a lane needs 9 GB (cpu) or 16 GB, checked in step 3, before an update replaces
   anything, and the rest beside the Python packages is about 2 GB of downloads.
-- **CI.** `30-install.sh` checks that it is whole after a real install and charts the clip with it from the day the
-  command line has `--engine`; `75-update.sh` lets an update fetch it and nothing else. The weekly canary charts with it
-  from the first published release that can.
+- **CI.** `30-install.sh` checks that it is whole after a real install and charts the clip with it, with no engine named,
+  and with the one from 0.5; `75-update.sh` lets an update fetch it and nothing else, and charts with both after it. The
+  weekly canary charts with both from the first published release that has them.
 
 **An install that repairs itself** (order 9, part B; install.sh, `songcharter/runtime.py`, `launch.py`) [code]:
 - **uv's half-linked packages.** uv takes a package for installed once its dist-info folder is there, and links the
@@ -3805,7 +3814,7 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     Chromium's own for the 409 the replace question rests on; no script error.
 - **Two engines for guitar and bass** (the new engine's order 5) [code]: "New" (`fretformer3`) and "The one from 0.5"
   (`fretformer2`), one choice for both parts, at the top of the options.
-  - **Which comes first** is `remembered.FIRST_ENGINE`, one line; it is the old one until the proof on the 24 songs. The
+  - **Which comes first** is `remembered.FIRST_ENGINE`, one line; the new one since 0.6.0 (§2.7). The
     page as written ticks neither: the upload's answer says which. A request that names no engine (a page from before there
     were two, an old queue's song) is the old one's whatever that line says. `remembered.TAKES_ENGINES` holds those that have
     Quick and Best and the "Guitar takes" box.
@@ -3828,8 +3837,15 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
   - **Try again,** with that button or without an engine named, keeps the song's version unless a chart by the engine
     that is not charting now is there, or waits to be: then it is another chart, as above, and that one stays. (A first
     try that failed or was cancelled leaves no chart, so the other engine's song took its version.)
-  - **Which engine made a chart** is said only where a song has a chart by each (Your charts, the Done screen with its
-    preview, two songs of the list).
+  - **Which engine made a chart** is said of every chart: in Your charts, on the Done screen and in the list, there also
+    of a song that waits. (It was said only where a song had a chart by each; with a new default, a person who sees
+    nothing cannot tell whose chart he plays.) A chart of the drums alone names none.
+  - **What the graphics card does,** the header's second line: with New, the instruments and the drums; the guitar only with
+    the one from 0.5. "guitar on the GPU", which it said until 0.5.1, is true of that one alone. In CPU mode there is no
+    second line: the first says it.
+  - **Which build this is:** the page's foot and doctor say the version and the first ten digits of the commit it was built
+    from (`songcharter.BUILD`, which `git archive` fills in: `.gitattributes`). The update notice compares versions only,
+    so nothing else tells a candidate from the release of its version. A checkout has none.
   - **Its time** (`estimate.NEW_FIRST`, `NEW_LATER`): linear in the song's length, from one machine's runs, so wide, and
     called a first estimate. From a fifth of its `progress` share on, the time left comes from its own pace on this PC,
     asked for again at every tenth.

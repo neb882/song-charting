@@ -54,8 +54,8 @@ page.
   needs is no longer on the internet. Get the newest version's line from
   [the releases page](https://github.com/neb882/song-charting/releases). If that is the line you pasted, ask whoever
   sent you this page.
-- If it says the guitar runs on the CPU because the driver is older than 580: update the driver, then paste the line
-  again. It switches to the GPU build (about 3 GB).
+- If it says the engine from 0.5 charts the guitar on the CPU because the driver is older than 580: update the driver,
+  then paste the line again. It switches to the GPU build (about 3 GB). Songs charted by New don't need it.
 - If it says the GPU is out of reach (this can happen after a Windows update): restart Windows, then paste the line
   again. It switches to the GPU build too.
 - At the end, it sets how much memory WSL may use and restarts WSL, and the window closes.
@@ -80,30 +80,32 @@ page.
 
 - **Chart first, play after.** While a song charts, songcharter uses most of the PC's memory: on a 16 GB PC, Windows
   has about 4 GB left until the chart is done. Don't run games then.
-- **Who charts the guitar and bass:** at the top of the options you choose "New" or "The one from 0.5", for both
-  together. New finds more of the notes a person would chart, above all in fast guitar parts. Its guitar moves along
+- **Who charts the guitar and bass:** New does, unless you choose "The one from 0.5" at the top of the options. The
+  choice is for both together, and every chart says who made it: on its own screen, in the list and in "Your charts".
+  New finds more of the notes a person would chart, above all in fast guitar parts. Its guitar moves along
   the neck more like a person's chart, and its bass has fewer extra notes. It can leave a gap in a song, though. The
   drums are heard the same way with either, but their places can shift a little, and their levels below Expert can
   differ. Not sure? Chart a song with one and then with the other: they are two charts of the song, version 1 and 2, and
-  both stay in "Your charts".
+  both stay in "Your charts". Clone Hero has one of them at a time, unless you add a word to the song's title in the
+  options (NEW, say) before you chart it the second time: then both are in the game, each under its own name.
 - **If "New" cannot be chosen,** some of its files (about 1 GB) are not on your PC, and the page says what to do:
   close songcharter, open Ubuntu from the Start menu and paste the install line again, which downloads only what is
   missing. Until then your songs are charted by the one from 0.5.
-- **How long it takes:** with the one from 0.5, about 2 to 7 minutes for a 4-minute song with the default options (a busy or long song
-  takes longer: a 9-minute song can take 20 minutes). The page says how long when the chart starts, and the browser
-  tab's title says what it is doing. Most of that is the guitar. At the top of the options you choose "Quick chart"
-  (1 take of the guitar, the default) or "Best chart" for it, which charts the guitar 4 times over (4 "takes") and combines
+- **How long it takes:** New works on the processor, also on a PC with a graphics card, so it depends on your PC's. The page
+  gives a first estimate when the chart starts, says what it is doing and how much of it is done, and corrects the
+  time left from how fast it goes; the browser tab's title says where it is. With the one from 0.5 it is about 2 to 7
+  minutes for a 4-minute song with a graphics card (a busy or long song takes longer: a 9-minute song can take 20
+  minutes), most of it the guitar. For that one you choose "Quick chart" (1 take of the guitar, the default) or "Best chart", which charts the guitar 4 times over (4 "takes") and combines
   them: about 4 to 14 minutes for a 4-minute song. Best is slower and only sometimes better: in our tests it gained
   very little, and it can make a song's repeated parts less alike, which is why Quick is the default. With Best the
   page shows which take it is on ("take 2 of 4"), and once the first take is done it says how many more minutes it
-  should take. These times are estimates. New makes one chart, always on the CPU: the page gives a first estimate, says what it is
-  doing and how much of it is done, and corrects the time left from how fast it goes on your PC. (On a PC without a graphics card songcharter makes 1 take, and the page
-  says so.)
-- **If a guitar take fails on the graphics card** (a game, Clone Hero or a browser left open can take the memory it
+  should take. These times are estimates. (On a PC without a graphics card it makes 1 take, and the page
+  says so.) New always makes one chart.
+- **If a guitar take of the one from 0.5 fails on the graphics card** (a game, Clone Hero or a browser left open can take the memory it
   needs), songcharter runs that take again on the CPU, once a song, and carries on. The page says so: a note at the
   top, and "(on the CPU)" beside the take. That take takes a few minutes longer. If a second take fails, or a take
   was stopped because the PC ran out of memory, the chart stops and the page says what to try.
-- **A very long or very busy song's guitar** may be transcribed in pieces (more than the guitar model takes in one
+- **A very long or very busy song's guitar** may be transcribed in pieces by the one from 0.5 (more than its guitar model takes in one
   go), which songcharter joins into one chart; the Done screen then shows a note that says so.
 - **Keep the PC awake while a song charts:** a chart takes long enough for the PC to go to sleep. While songcharter's
   page is on screen, it keeps the screen on and the PC awake; behind another tab, or with the browser minimized, it
@@ -147,10 +149,10 @@ page.
   with your notes as you wrote them and the notes that instrument has in the chart around each spot, so we can see
   what to fix.
 - **Chart it differently:** if you don't like how a song's guitar came out, press "Chart it differently" (under
-  "Ready", or beside the chart in "Your charts"). songcharter charts the guitar again another way, with the same
-  options; the bass, drums and sections stay as they were, so it takes about the guitar's time. With both engines on
-  your PC it asks which one this time: "New" charts the guitar and the bass anew. Changing to the other one can also
-  shift the drums and sections a little. The new chart is
+  "Ready", or beside the chart in "Your charts"). It asks which engine this time, when both are on your PC, and charts the
+  song again another way with the same options: New charts the guitar and the bass anew, the one from 0.5 only the
+  guitar of a chart of its own. The drums and sections stay as they were (they can shift a little when you change to
+  the other engine), so it takes about the guitar's time. The new chart is
   "version 2" (then 3, and so on), listed beside the first in "Your charts"; nothing is overwritten. The versions
   install into the same Clone Hero folder, so only one is in the game at a time: Install asks before replacing the
   version that is there ("Version 1 of ... is in Clone Hero now. Replace it with version 2?"). songcharter keeps a
