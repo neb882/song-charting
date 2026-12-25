@@ -137,7 +137,7 @@ def test_the_options_become_the_command_line(tmp_path, monkeypatch):
     assert cmd[:5] == [sys.executable, "-m", "songcharter.cli", "chart", "/s/song.flac"]
     # every value as --flag=VALUE: a title that starts with "-" stays a title
     assert cmd[5:] == [f"--out={out}", "--events", "--instruments=guitar,drums", "--levels=expert,hard",
-                       "--solos=Solo 1,Solo 2", "--device=cpu", "--takes=3", "--threads=7", "--no-preview",
+                       "--solos=Solo 1,Solo 2", "--device=cpu", "--engine=fretformer2", "--takes=3", "--threads=7", "--no-preview",
                        "--title=-Title with spaces", "--year=1999", "--genre=Rock"]
     import songcharter.pipeline as P
     from songcharter.cli import main

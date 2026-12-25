@@ -853,6 +853,33 @@ def test_a_release_installs_with_stand_ins(tmp_path):
     assert i.run("--from", str(i.dist)).returncode == 0 and len(i.log("curl.log")) == 1
 
 
+def test_a_candidate_over_the_release_before_then_the_release_then_back(tmp_path):
+    """0.6.0's candidate is handed over as files and calls itself 0.6.0 as the release will: over 0.5.1 it is an update;
+    the release's line after it, with the same version and another tarball, still puts the release's app in and syncs the
+    environment on it; and 0.5.1's line goes back. What the person has beside app/ and runtime/ is never touched."""
+    i = Install(tmp_path)
+    app, kept = i.share / "app", {}
+
+    def now(version: str, torch: str) -> None:
+        i.release(version, torch=torch)
+        synced = len([x for x in i.log("uv.log") if x.startswith("sync ")])
+        p = i.run("--from", str(i.dist))
+        assert p.returncode == 0, p.stderr
+        assert [x.name for x in app.iterdir()] == [version] and f"songcharter {version} is installed" in p.stdout
+        assert (app / version / ".release-sha256").read_text().strip() == sha(i.app)
+        assert len([x for x in i.log("uv.log") if x.startswith("sync ")]) == synced + 2
+        assert all(path.read_text() == text for path, text in kept.items())
+
+    now("0.5.1", "2.9")
+    for name in ("library/A Song/notes.chart", "state/queue.json", "state/feedback/a.json", "replaced/A Song/notes.chart"):
+        kept[i.share / name] = f"made-up {name}"
+        (i.share / name).parent.mkdir(parents=True, exist_ok=True)
+        (i.share / name).write_text(kept[i.share / name])
+    now("0.6.0", "2.9")
+    now("0.6.0", "2.9.1")   # another tarball of the same version
+    now("0.5.1", "2.9")
+
+
 UI_RANGE = range(8765, 8785)   # songcharter ui's ports from the first, the one the friend's page takes
 
 

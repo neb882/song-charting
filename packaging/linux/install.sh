@@ -27,7 +27,8 @@
 #     <home>/logs/install-<time>.log (record), which a failure names as the file to send, and the diagnostics zip takes.
 #   * Closing the window ends the install, and one runs at a time: from step 6 on it holds a lock (one_at_a_time), so a
 #     line pasted while another install runs stops, exit 2, having changed nothing.
-#   * --from takes the release assets (this script's tarball) from a folder or a URL prefix, for CI;
+#   * --from takes the release assets (this script's tarball) from a folder or a URL prefix: for CI, and for a candidate
+#     that is handed over as files before any release (docs/work-orders/new-engine-pc-check.md);
 #     $SONGCHARTER_RELEASE_URL replaces the release URL prefix (M4-07's check runs the guide's line against a local
 #     server). $SONGCHARTER_HOME moves the install (default ~/.local/share/songcharter).
 #   * uv's cache is songcharter's own, runtime/uv-cache ($UV_CACHE_DIR for every uv call here), never the person's

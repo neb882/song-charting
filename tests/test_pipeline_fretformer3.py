@@ -553,7 +553,7 @@ def test_the_page_drops_a_number_of_takes_that_the_engine_has_not():
     old = J.parse_options({"instruments": ["guitar"], "takes": 4, "seed": 2})
     assert old.engine == "fretformer2" and "engine" not in old.as_dict()
     command = J.chart_command(Path("a.flac"), Path("out"), old, None)
-    assert "--takes=4" in command and not any("--engine" in c for c in command)
+    assert "--takes=4" in command and "--engine=fretformer2" in command   # named: left out, it is the new one's
     new = J.parse_options({"engine": "fretformer3", "takes": 4, "seed": 2})
     command = J.chart_command(Path("a.flac"), Path("out"), new, None)
     assert "--engine=fretformer3" in command and "--seed=2" in command and not any("--takes" in c for c in command)

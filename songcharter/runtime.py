@@ -869,7 +869,8 @@ def engine3_lost(missing: Sequence[str], why: BaseException) -> str:
     else:
         so = "because the download did not finish. Paste the install line again: it fetches only these"
     return (f"the new guitar and bass engine (Fretformer 3) is not whole on this PC. Until it is, songcharter's page "
-            f"charts your songs with \"The one from 0.5\", the engine it used before. Missing: the {', the '.join(engine3_names(missing))}, {so}.")
+            f"charts your songs with \"The one from 0.5\", the engine it used before. Missing: the "
+            f"{', the '.join(engine3_names(missing))}, {so}.")
 
 
 def hf_home() -> Path:
