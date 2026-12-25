@@ -4,6 +4,8 @@ work folders' reports, and never audio (by name or by its first bytes), a chart,
 import importlib.util
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -240,6 +242,55 @@ def test_no_file_in_the_zip_names_the_user(tmp_path, monkeypatch):
     assert "home: ~/.songcharter\n" in manifest and f"cache: {root}\n" in manifest
     assert f"  logs/ui.log  {len(log.encode())}  ~/.songcharter/logs/ui.log\n" in manifest
     assert D.NAMES_LINE in manifest.splitlines()
+
+
+def bash_q(*words: str, locale: str) -> str:
+    """The words as bash's own `printf %q ` writes them (packaging/linux/install.sh's record(), whose command `script`
+    puts on an install log's first line): in the C locale a name that is not ASCII is $'...' with its bytes in octal."""
+    return subprocess.run(["bash", "-c", "printf '%q ' \"$@\"", "_", *words], capture_output=True, check=True,
+                          env={**os.environ, "LC_ALL": locale}).stdout.decode("utf-8")
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+def test_a_shell_quoted_path_names_nobody_either(tmp_path, monkeypatch, locale):
+    """An install from his Downloads folder: the log's first line has the command shell-quoted, a name with spaces, an
+    apostrophe and an accent in it. Nothing of the name stays, in the log or in JSON that quotes the line, and every path
+    goes on after it as it was (breaks: only the first word gone; the bytes in octal kept; the rest of the path eaten; a
+    folder that begins with a space taken for more of the name)."""
+    who = "Tess Orla O'Bri\u00e9n"
+    linux_home = tmp_path / "users" / who
+    monkeypatch.setenv("HOME", str(linux_home))
+    h = linux_home / ".songcharter"
+    rest = "Downloads/sc 0.6 (try)"
+    paths = [f"/mnt/c/Users/{who}/{rest}", f"C:\\Users\\{who}\\{rest}", f"C:/Users/{who}/{rest}",
+             f"\\\\wsl.localhost\\Fixture\\home\\{who}\\{rest}", f"{linux_home}/{rest}", f"/mnt/c/Users/Default User/{rest}"]
+    line = bash_q("bash", "install.sh", *paths, locale=locale)
+    assert ("\\303\\251" in line) == (locale == "C") and "O\\'Bri" in line
+    python = " ".join(shlex.quote(x) for x in paths)
+    first = f'Script started on 2026-01-01 00:00:00+00:00 [COMMAND="{line}" TERM="xterm" COLUMNS="80" LINES="30"]\n'
+    write(h / "logs" / "install-20260101-000000.log", first + "it failed\r\n")
+    write(h / "logs" / "ui.log", python + "\n" + "\n".join(paths) + "\n")
+    write(h / "doctor.json", json.dumps({"ran": line, "python": python}))
+    z = bundle(h, tmp_path / "cache", tmp_path)
+    inside = {n: z.read(n).decode("utf-8") for n in z.namelist()}
+    for name, text in inside.items():
+        for part in ("Tess", "Orla", "Bri", "303", "251", "\u00e9", "u00e9"):
+            assert part not in text.replace("20260101", ""), (name, part, text)
+    log, doctor = inside["logs/install-20260101-000000.log"], json.loads(inside["doctor.json"])
+    quoted = rest if locale == "C" else "Downloads/sc\\ 0.6\\ \\(try\\)"   # $'...' has no need of more backslashes
+    for text in (log, doctor["ran"]):
+        assert text.count(f"<user>/{quoted}") == 2 and text.count(f"<user>\\\\{quoted}") == 2, text
+        assert text.count(f"~/{quoted}") == 1, text
+        assert "Default\\ User" in text   # Windows' own folder
+    assert doctor["python"].count(f"<user>/{rest}") == 2 and doctor["python"].count(f"<user>\\{rest}") == 2
+    assert doctor["python"].count(f"~/{rest}") == 1
+    assert D.scrub("cp '/mnt/c/Users/Tess O'\\''Bri/x' 'C:\\Users\\Tess O'\\''Bri\\x'", None) == (
+        "cp '/mnt/c/Users/<user>/x' 'C:\\Users\\<user>\\x'")   # as he types it himself
+    # a folder that begins with a space or a bracket is no part of the name
+    for text in ("C:\\Users\\tess\\ music\\x", "C:\\Users\\tess\\(x)\\y"):
+        assert D.scrub(text, None) == text.replace("tess", "<user>")
+        assert D.scrub(json.dumps(text), None) == json.dumps(text).replace("tess", "<user>")
 
 
 def test_the_guard_and_the_sizes_are_judged_on_what_is_written(tmp_path, monkeypatch):

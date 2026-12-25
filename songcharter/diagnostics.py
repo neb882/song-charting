@@ -35,10 +35,11 @@ $SONGCHARTER_HOME and the cache root outside it stay as they are. A Windows prof
 inside JSON, or forward slashes), `/mnt/c/Users/<user>`, and the Linux home as Windows sees it,
 `\\\\wsl.localhost\\<distro>\\home\\<user>` and `\\\\wsl$\\...`. The name is found by a pattern on the paths, so a log
 that holds what another run wrote goes the same way: it runs to the next separator or a character Windows forbids in a
-name (a JSON `\\uXXXX` escape counts as part of it), so a profile folder that ends a path inside a sentence takes the
-words after it up to such a character; Public, Default, Default User and All Users are not names and stay. A bare
-user name elsewhere in the text is not chased (it could be any word). The guard (`refused`) and the sizes in the
-manifest are judged on what is written; a file over MAX_BYTES on disk is still left out unread.
+name (a JSON `\\uXXXX` escape counts as part of it, and so do the escapes of a path that a shell quoted, as on the
+first line of an install's log: `Made\\ Up`, `O\\'Up`, bash's `$'M\\303\\240deup'`), so a profile folder that ends a path
+inside a sentence takes the words after it up to such a character; Public, Default, Default User and All Users are not
+names and stay. A bare user name elsewhere in the text is not chased (it could be any word). The guard (`refused`) and
+the sizes in the manifest are judged on what is written; a file over MAX_BYTES on disk is still left out unread.
 
 **Never** (`refused`, each candidate checked by its name, its size and its first bytes, the files made here too): an audio extension or audio
 magic bytes (packaging/ci/check_no_audio.py's test, copied here since that script is not part of the package), a
@@ -85,32 +86,45 @@ PREVIEW_KEYS = ("ok", "flags", "flags_by_kind", "remarks", "pages", "skipped", "
 USER = "<user>"
 _SEP = r"(?:\\+|/)"                         # \, \\ as JSON writes it, \\\\ for a repr inside JSON, or /
 _PART = r"[^\\/<>:\"|?*\x00-\x1f]"          # a character Windows allows in a folder's name
-_NAME = rf"(?:\\u[0-9a-fA-F]{{4}}|{_PART})+"   # ... or a JSON \u escape of one
-PROFILE = re.compile(rf"(?P<pre>(?:\b[a-z]:|/mnt/[a-z]){_SEP}users{_SEP})(?P<name>{_NAME})", re.IGNORECASE)
-WSL_HOME = re.compile(rf"(?P<pre>(?<![^\\/])wsl(?:\.localhost|\$){_SEP}{_PART}+{_SEP}home{_SEP})(?P<name>{_NAME})",
+# An apostrophe where a shell's '...' is left for it and begun again, '\'' or '"'"' (as JSON writes them too)
+_QUOTE = r"""'(?:\\+'|\\*"'\\*")'"""
+# The separator before the name, and a shell's escape in the name: a backslash before a character that is no letter or
+# digit, or bash's $'...\303\251' (UTF-8 bytes in octal). Where the separators are backslashes, a shell has doubled them,
+# so an escape has half as many: a \ before a folder that begins with a space or a bracket is a separator, not one
+_LAST = r"(?:(?P<slash>/)|(?P<half>\\{1,8})(?P=half)(?!\\)|\\+)"
+_ESCAPED = rf"(?(slash)\\+|(?(half)(?<!\\)(?P=half)|(?!)))(?:(?![0-9a-z]){_PART}|[23][0-7]{{2}})"
+_NAME = rf"(?P<name>(?:\\u[0-9a-f]{{4}}|{_QUOTE}|{_ESCAPED}|{_PART})+)"   # \u: a JSON escape of one character
+PROFILE = re.compile(rf"(?P<pre>(?:\b[a-z]:|/mnt/[a-z]){_SEP}users{_LAST}){_NAME}", re.IGNORECASE)
+WSL_HOME = re.compile(rf"(?P<pre>(?<![^\\/])wsl(?:\.localhost|\$){_SEP}{_PART}+{_SEP}home{_LAST}){_NAME}",
                       re.IGNORECASE)
 NOT_USERS = {"public", "default", "default user", "all users"}   # Windows' own folders in C:\Users
 NAMES_LINE = ("The user's folders are written without his name: the Linux home as ~, a Windows profile as "
               "C:\\Users\\<user>.")
 
 
+def _spelled(c: str) -> str:
+    """One character of the home's path as text may spell it: as it is, as JSON writes it, or as a shell quotes it."""
+    if c.isalnum() and c.isascii() or c == "/":
+        return c
+    if c.isascii():   # with a backslash before it or not
+        return (f"(?:{_QUOTE}|" if c == "'" else "(?:") + rf"\\*{re.escape(c)})"
+    octal = "".join(rf"\\+{b:03o}" for b in os.fsencode(c))
+    return f"(?:{re.escape(c)}|{re.escape(json.dumps(c)[1:-1])}|{octal})"
+
+
 def home_pattern() -> re.Pattern | None:
-    """Path.home() as text may spell it (as it is, its real path when a link leads there, and as JSON writes each,
-    non-ASCII escaped or not), not followed by more of a name (/home/x2, /home/x.old); None when there is no home to
-    hide (none found, or the root folder)."""
+    """Path.home() as text may spell it (as it is, its real path when a link leads there, as JSON writes each,
+    non-ASCII escaped or not, and as a shell quotes each), not followed by more of a name (/home/x2, /home/x.old); None
+    when there is no home to hide (none found, or the root folder)."""
     try:
         home = Path.home()
         homes = {str(home), os.path.realpath(home)}
     except (RuntimeError, OSError, KeyError):
         return None
-    spelled = set()
-    for h in homes:
-        h = h.rstrip("/")
-        if h.startswith("/"):
-            spelled |= {h, json.dumps(h)[1:-1], json.dumps(h, ensure_ascii=False)[1:-1]}
+    spelled = [h.rstrip("/") for h in sorted(homes, key=len, reverse=True) if h.startswith("/") and h.rstrip("/")]
     if not spelled:
         return None
-    spellings = "|".join(re.escape(h) for h in sorted(spelled, key=len, reverse=True))
+    spellings = "|".join("".join(map(_spelled, h)) for h in spelled)
     return re.compile(f"(?:{spellings})" + r"(?!\w|[.\-]\w)")
 
 
@@ -118,7 +132,7 @@ def scrub(text: str, home: re.Pattern | None) -> str:
     """`text` with the user's folders written without his name: a Windows profile's name as USER in each spelling,
     then the Linux home (`home`, home_pattern()'s) as ~ (the module docstring)."""
     def user(m: re.Match) -> str:
-        return m[0] if m["name"].strip().lower() in NOT_USERS else m["pre"] + USER
+        return m[0] if m["name"].replace("\\", "").strip().lower() in NOT_USERS else m["pre"] + USER
     text = WSL_HOME.sub(user, PROFILE.sub(user, text))
     return home.sub("~", text) if home is not None else text
 
