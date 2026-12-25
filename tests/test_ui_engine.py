@@ -1118,6 +1118,21 @@ def test_a_chart_of_drums_alone_says_when_neither_engine_heard_more(web):
     assert "still try" not in b.text("#played") and "Chart it differently" not in b.text("#played")
 
 
+@pytest.mark.parametrize("new_here", [True, False])
+def test_neither_engine_is_not_said_before_new_has_tried(web, monkeypatch, new_here):
+    """A drums-only chart by the engine from 0.5, and New never tried: the sentence is not there, and the button only where
+    New is (break: "Neither engine heard a guitar or a bass" on every such chart; on a PC without New it stands alone)."""
+    whole(monkeypatch, new_here)
+    key = library(web, "Paper Lighthouse", ("drums",))
+    folder = web.home / "library" / key / "The Placeholders - Paper Lighthouse"
+    (folder / "report.json").write_text(json.dumps(heard_by(OLD, ("drums",), ALL, "asked")))
+    b = web.open()
+    b.wait("document.querySelector('#charts-list > li')")
+    said = b.text("#charts-list > li")
+    assert "Paper Lighthouse" in said and "Neither engine" not in said
+    assert ("Chart it differently" in said) == new_here
+
+
 def test_the_done_screen_names_only_what_is_left_to_try(web):
     """The Done screen of New's drums-only version 1, after the one from 0.5 heard no bass but was never asked for a guitar:
     its line and its panel name the guitar alone (breaks: "can still try the guitar and bass" on either)."""
