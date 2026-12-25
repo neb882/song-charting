@@ -114,7 +114,7 @@ def _spelled(c: str) -> str:
 
 def home_pattern() -> re.Pattern | None:
     """Path.home() as text may spell it (as it is, its real path when a link leads there, as JSON writes each,
-    non-ASCII escaped or not, and as a shell quotes each), not followed by more of a name (/home/x2, /home/x.old); None
+    non-ASCII escaped or not, and as a shell quotes each), not followed by more of a name (x2, x.old); None
     when there is no home to hide (none found, or the root folder)."""
     try:
         home = Path.home()
