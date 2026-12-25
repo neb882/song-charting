@@ -656,6 +656,40 @@ def test_the_owners_sheet_asks_for_the_room_the_installer_wants(tmp_path, lane, 
         assert low <= float(re.search(r"^about ([\d.]+) GB: ", p.stdout, re.M)[1]) <= high
 
 
+def test_the_sheets_commands_print_no_names(tmp_path):
+    """What a session on the owner's PC sends back holds no title, file or account name, so the commands of rows 0, 1 and 4
+    print none. On what doctor, the installer and a chart write, with made-up names. This test goes
+    when the sheet does."""
+    rows = {row[2]: re.findall(r"`([^`]+)`", row.split(" | ")[2].replace("\\|", "|"))
+            for row in (ROOT / "docs/work-orders/new-engine-pc-check.md").read_text(encoding="utf-8").splitlines()
+            if re.match(r"\| \d ", row)}
+    share, bin_ = tmp_path / "somebody" / "share", tmp_path / "bin"
+    for folder in ("logs", "runtime/autochart/src3", "runtime/autochart/models3"):
+        (share / folder).mkdir(parents=True)
+    bin_.mkdir()
+    lines = device.summary({
+        "songcharter": "0.6.0", "build": "abcdef0123", "python": {"version": "3.12", "executable": "/home/me/python"},
+        "wsl": {"documents": {"windows": r"C:\Users\<name>\Documents"}, "windows_build": "10.0"},
+        "new_engine": {"ready": True}, "problems": ["somebody's disk is full"]})
+    (bin_ / "songcharter").write_text("#!/bin/sh\ncat <<'END'\n" + "\n".join([*lines, "doctor: 1 problem"]) + "\nEND\n")
+    (bin_ / "songcharter").chmod(0o755)
+    (share / "logs/install-1.log").write_text("lane cpu needs about 12 GB (unpacked)\nfree: 90 GB in /home/me\n"
+                                              "about 2.8 GB: the Python packages\nContinue? [Y/n] \n")
+    (share / "logs/job-1.log").write_text(
+        "[1/7] decode: First Song, 1.0 s.mp3\n[1/7] decode: 240.96 s of audio in decode.wav (cached), 2.4 s\n"
+        "[6/7] assemble: gate OK (0 errors), /home/me/library/Somebody - First Song, 39.4 s\n")
+
+    def said(row: str, command: str) -> list[str]:
+        [line] = [x for x in rows[row] if x.startswith(command)]
+        return subprocess.run(["bash", "-c", line], capture_output=True, text=True, check=True, cwd=tmp_path,
+                              env={**os.environ, "H": str(share), "PATH": f"{bin_}:{os.environ['PATH']}"}).stdout.splitlines()
+    assert said("0", "songcharter doctor |") == ["build: abcdef0123", "the new engine: ready", "doctor: 1 problem"]
+    assert said("4", "sed ") == ["[1/7] decode 2.4 s", "[6/7] assemble 39.4 s"]
+    assert [x.split("\t")[1] for x in said("1", "(cd $H/runtime/autochart ")] == ["src3", "models3"]
+    assert said("1", "grep ") == ["lane cpu needs about 12 GB (unpacked)", "about 2.8 GB: the Python packages"]
+    assert not any(x.startswith("du ") for x in rows["1"]) and "; (cd $H && du -sm runtime)" in rows["1"][0]
+
+
 # ------------------------------------------------------------------------------------------------ the pins, the licences
 
 def test_the_lists_are_the_engines_catalogue():

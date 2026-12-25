@@ -51,15 +51,20 @@ To paste a line: copy it, right-click in the Ubuntu window, press Enter.
 5. **Chart your songs again, one at a time.** Close Clone Hero and other games first. Drop a song file on the page, leave
    **New** ticked, and in the box **Title** add the word **NEW** at the end. Then press "Chart it". You should see, when
    it is done: `Guitar and bass: New.` Then press "Install into Clone Hero". It should not ask about replacing
-   anything. If it does, the title has no NEW in it: press Cancel, and chart the song again with it.
+   anything. If it does, the title has no NEW in it: press "Leave it", and chart the song again with it.
 
 6. **Play both.** In Clone Hero, scan your songs again. Each song is there twice: as it was (0.5.1), and with NEW
    (0.6.0). Play one after the other, guitar and then bass, and look for:
    - notes that come late or early;
    - a stretch with no notes where the instrument plays;
+   - notes while the guitar or the bass is not playing (before it comes in, or while it rests);
    - a run that is boring, or that nobody can play;
    - held notes that are missing, or that should not be held;
    - the bass: does it follow the song?
+
+   **A song came out badly?** It is worth a second try, as each try comes out a little different: under "Your charts", press
+   "Chart it differently" at its NEW chart, then "New (as now)". When you install that one, songcharter asks whether it may
+   replace the first NEW chart: here, press "Replace it". The first one stays under "Your charts".
 
 7. **Say what you found.** On songcharter's page, under "Your charts", open "How did it play?" at each chart, the old and
    the NEW one: give it 1 to 5, and mark the bad spots with the time that Clone Hero shows. You should see your rating in
@@ -111,11 +116,11 @@ First, in the Ubuntu window: `H=~/.local/share/songcharter; mkdir -p ~/check; cd
 
 | | What | Command | Write down |
 |---|---|---|---|
-| 0 | The right build | `songcharter doctor` | the line `build:`, and whether it is the commit handed over; `the new engine:`; the last line (`doctor: OK`, or its problems) |
-| 1 | Disk | before the install: `df -BM --output=avail ~ /mnt/c; du -sm $H/runtime`; after it, the same, and `du -sm $H/runtime/autochart/{src3,models3}`; `grep -hE "needs about\|will be downloaded\|Continue" $H/logs/install-*.log \| tail -n 5` | free before and after; what the new engine takes (about 1.0 GB expected); what the installer said it needs, and whether that was enough |
+| 0 | The right build | `songcharter doctor \| sed -nE -e '/^build:/p' -e '/^doctor:/p' -e 's/^(the new engine: [^,]+).*/\1/p'` (three lines; the whole of `songcharter doctor` is *names*) | the build, and whether it is the commit handed over; `the new engine: ready` or not; `doctor: OK`, or how many problems, each in your own words |
+| 1 | Disk | before the install: `df -BM --output=avail ~ /mnt/c; (cd $H && du -sm runtime)`; after it, the same, and `(cd $H/runtime/autochart && du -sm src3 models3)`; `grep -h -e "^lane " -e "^about " $H/logs/install-*.log \| tail -n 2` | free before and after; what the new engine takes (about 1.0 GB expected); what the installer said it needs, and whether that was enough |
 | 2 | The update keeps everything | before the install, songcharter closed: `(cd $H && find library state -type f -print0 \| sort -z \| xargs -0 sha256sum) > before.txt` (*names*); after it, **before** songcharter is opened: the same into `after.txt`; `cmp before.txt after.txt && wc -l < after.txt` | the same or not, and the number of files; then on the page: do the ratings, "Your charts" and a list that waited look as before, and does each old chart say "the one from 0.5" |
 | 3 | Memory | in a second Ubuntu window, from before "Chart it" until Done: the loop below, once for song 1 and once for song 2; in Windows, Task Manager > Memory, the highest "In use" and what "VmmemWSL" holds | the highest use (`sort -nk3 mem.txt \| tail -n 1`), the least left (`sort -nk2 mem.txt \| head -n 1`), swap used, the graphics card's highest; expected: the engine 4.1 to 4.4 GB on a long song, the rest 1.3 to 1.8 GB. Did songcharter or Windows say anything about memory? |
-| 4 | Time | the page's first estimate, its "time left" every minute, "Charted in"; afterwards `grep -hE "^\[[0-9]+/[0-9]+\] " "$(ls -t $H/logs/job-*.log \| head -n 1)"` (the stages with their seconds) | song 1 and song 2: length, first estimate, the real time, each stage's seconds, and how far off "time left" was at a quarter, half and three quarters |
+| 4 | Time | the page's first estimate, its "time left" every minute, "Charted in"; afterwards `sed -nE 's/^(\[[0-9]+\/[0-9]+\] [a-z]+): .*, ([0-9.]+ s)$/\1 \2/p' "$(ls -t $H/logs/job-*.log \| head -n 1)"` (the stages with their seconds; the log itself is *names*) | song 1 and song 2: length, first estimate, the real time, each stage's seconds, and how far off "time left" was at a quarter, half and three quarters |
 | 5 | With the game open | Clone Hero open in its menu, then song 1 charted again ("Chart it differently", New); then a song played while it charts | time and memory as in 3 and 4; does the game stutter, does the chart finish |
 | 6 | One song end to end | song 1, as the owner's steps 5 and 6 | the Done screen says that it passed its check, and `Guitar and bass: New.`; in the game: miss the guitar on purpose and its sound stops; "Built with Autochart" is on the page's foot and the engine's box, and opens its page |
 | 7 | The one from 0.5 | song 1 with "The one from 0.5" ticked, Quick; while the guitar's stage runs, `/usr/lib/wsl/lib/nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv` | the guitar's stage ran on the graphics card (the log's guitar line, and nvidia-smi busy); its time; the Done screen says `Guitar and bass: the one from 0.5.` |
