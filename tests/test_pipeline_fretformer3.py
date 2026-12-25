@@ -440,7 +440,7 @@ def test_no_notes_at_all_has_its_own_sentence(new, monkeypatch, capsys, tmp_path
                     "--engine fretformer2 and chart it again.")
     assert run(new, tmp_path, "--instruments", instruments, "--events") == 2
     [error] = [e for e in map(J.parse_line, capsys.readouterr().err.splitlines()) if e and e["event"] == "error"]
-    assert error["kind"] == "song"   # not the machine's: the page's list goes on
+    assert error["kind"] == "song"   # not the machine's: it does not stop the list
 
 
 # ------------------------------------------------------------------------------------------------ what a person reads
