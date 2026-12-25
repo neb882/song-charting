@@ -1019,9 +1019,9 @@ def test_a_paused_queue_does_not_say_the_next_song_starts(page):
     b.wait("!document.getElementById('queue-paused').hidden && !state.running")
     assert b.text("#progress-title") == "Paused" and b.text("#done-title") == "It did not finish"
     assert b.text("#queue-paused-text").startswith("Two songs in a row did not finish")
-    page.end("Tin Lanterns", "stop")
     b.click("#carry-on")
     page.charting()
+    page.end("Tin Lanterns", "stop")   # only now: ended before Carry on is answered, it never gets the progress screen
     b.wait("!state.running")
     assert b.text("#progress-title") == "Stopped"
 
