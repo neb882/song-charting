@@ -599,7 +599,7 @@ def test_the_results_name_the_chart_in_the_library(lib):
     status, _, body = call(lib.port, "GET", by_id(V2, "/results"))
     assert status == 200 and json.loads(body)["library"] == {"id": V2, "version": 2, "guitar": True, "lyrics": False,
                                                              "engine": "fretformer2", "again": ["fretformer2"],
-                                                             "parts": ["guitar", "bass"], "silent": [],
+                                                             "parts": ["guitar", "bass"], "silent": [], "heard_none": {},
                                                              "rating": None, "spots": 0}
     status, answer = post(lib, by_id(V2, "/again"), {})
     assert status == 202
@@ -608,7 +608,7 @@ def test_the_results_name_the_chart_in_the_library(lib):
     res = json.loads(body)
     assert res["library"] == {"id": f"{A}:{FIRST}:v3", "version": 3, "guitar": True, "lyrics": False, "rating": None,
                               "spots": 0, "engine": "fretformer2", "again": ["fretformer2"],
-                              "parts": ["guitar"], "silent": []}
+                              "parts": ["guitar"], "silent": [], "heard_none": {}}
     assert post(lib, f"/api/jobs/{answer['job']}/feedback", {"rating": 5})[1]["chart"] == f"{A}:{FIRST}:v3"
     assert json.loads(call(lib.port, "GET", f"/api/jobs/{answer['job']}/results")[2])["library"]["rating"] == 5
 

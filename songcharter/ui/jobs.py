@@ -1433,10 +1433,6 @@ UPLOAD_HEX = re.compile(r"^[0-9a-f]{16}$")   # a library folder's upload: cache.
 LIBRARY_ID = re.compile(r"^([0-9a-f]{16}):([^/\\\x00:]+)(?::v([1-9][0-9]{0,6}))?$")
 VERSION_DIR = re.compile(r"^v([2-9]|[1-9][0-9]{1,6})$")   # <16 hex>/v<N>/: version N's charts (N >= 2, M8-14)
 STRINGS = ("guitar", "bass")       # the parts that one engine or the other charts (the drums have their own)
-# what a chart's warnings say of a part that its engine heard nothing in: pipeline.py's two (the tests hold these to
-# the lines it writes)
-SILENT_PART = re.compile(r"(\w+): the engine found no notes \(")
-ONLY_DRUMS = re.compile(r"The new engine found (no \w+(?: and no \w+)*) notes in this song, so only the drums are charted")
 VERSIONS = ("state", "versions.json")   # <home>/state/versions.json (versions_kept)
 FAILED = ".failed"                 # pipeline.failed_folder's suffix: a build the gate failed, kept for a look
 STEMS_SUFFIX = " (stems)"          # pipeline.STEMS_SUFFIX (not imported: the pipeline is the child's)
@@ -1458,22 +1454,24 @@ def chart_folders(home: Path) -> list[Path]:
     """The library's charts: <home>/library/<16 hex>/<name>/ folders that hold a report.json (readable or not), and
     the versions' in <16 hex>/v<N>/<name>/ (VERSION_DIR, M8-14); not a hidden one (assemble's .partial staging), not
     a link."""
-    found = []
     try:
         uploads = sorted((home / LIBRARY).iterdir()) if (home / LIBRARY).is_dir() else []
     except OSError:
         return []
-    for up in uploads:
-        if not UPLOAD_HEX.match(up.name) or up.is_symlink() or not up.is_dir():
-            continue
-        found += _charts_in(up)
-        try:
-            versions = sorted(v for v in up.iterdir() if VERSION_DIR.match(v.name) and not v.is_symlink()
-                              and v.is_dir() and not (v / "report.json").exists())
-        except OSError:
-            continue
-        for v in versions:
-            found += _charts_in(v)
+    return [f for up in uploads if UPLOAD_HEX.match(up.name) and not up.is_symlink() and up.is_dir()
+            for f in _song_charts(up)]
+
+
+def _song_charts(up: Path) -> list[Path]:
+    """One song file's charts, of its folder in the library (<16 hex>): version 1's, then the others'."""
+    found = _charts_in(up)
+    try:
+        versions = sorted(v for v in up.iterdir() if VERSION_DIR.match(v.name) and not v.is_symlink()
+                          and v.is_dir() and not (v / "report.json").exists())
+    except OSError:
+        return found
+    for v in versions:
+        found += _charts_in(v)
     return found
 
 
@@ -1649,22 +1647,42 @@ def _parts(report: Any) -> list[str]:
 
 def silent_parts(report: Any) -> list[str]:
     """The guitar and the bass that a chart was asked for and does not have, as the engine heard nothing in them: from
-    report.json's `pipeline.asked`. A chart from before that was recorded: from what else its record says, the parts the
-    new engine found empty, the old one's engines that ran, or a warning (SILENT_PART, ONLY_DRUMS)."""
+    report.json's `pipeline.asked`. A chart from before that was recorded: from the parts the new engine found empty, or
+    the old one's engines that ran. Two older charts cannot tell by themselves: a later version made by 0.5.1, which was
+    asked only for the parts that the version before it had (`heard` looks at those), and a chart from 0.4, whose report
+    has no `pipeline` and does not say that a part was asked for."""
     report = report if isinstance(report, dict) else {}
     pipeline = report.get("pipeline") if isinstance(report.get("pipeline"), dict) else {}
     asked = _asked(report).get("instruments")
     if not isinstance(asked, list):
         new, ran = (pipeline.get(k) if isinstance(pipeline.get(k), dict) else {} for k in (remembered.NEW, "engines"))
-        empty, warnings = new.get("empty"), report.get("warnings")
+        empty = new.get("empty")
         asked = [*ran, *(empty if isinstance(empty, list) else [])]
-        for text in map(str, warnings if isinstance(warnings, list) else []):
-            if m := SILENT_PART.match(text):
-                asked.append(m[1])
-            elif m := ONLY_DRUMS.match(text):
-                asked += re.findall(r"no (\w+)", m[1])
     parts = _parts(report)
     return [p for p in STRINGS if p in asked and p not in parts]
+
+
+def heard(folder: Path, report: Any) -> tuple[list[str], dict[str, list[str]]]:
+    """What the song's charts in the library say of the guitar and the bass that this one does not have: those asked for
+    that its engine heard nothing in (silent_parts, and for a chart without `pipeline.asked` also its engine's earlier
+    versions'), and for each of these the engines that were asked for it, in any version, and heard nothing in it every
+    time."""
+    if set(STRINGS) <= set(_parts(report)):
+        return [], {}
+    song = [(version_of(f), read_report(f)) for f in _song_charts(folder.parents[1 if version_of(folder) > 1 else 0])]
+
+    def silent(version: int, rec: Any) -> list[str]:
+        lost = silent_parts(rec)
+        if not isinstance(_asked(rec or {}).get("instruments"), list):
+            lost += [p for v, r in song if v < version and _ran(r) == _ran(rec) for p in silent_parts(r)]
+        return [p for p in STRINGS if p in lost and p not in _parts(rec)]
+
+    def nothing(engine: str, part: str) -> bool:
+        its = [(v, r) for v, r in song if _ran(r) == engine]
+        return any(part in silent(v, r) for v, r in its) and not any(part in _parts(r) for _, r in its)
+
+    mine = silent(version_of(folder), report)
+    return mine, {p: [e for e in remembered.ENGINES if nothing(e, p)] for p in mine}
 
 
 def _asked(report: Mapping[str, Any]) -> dict:
@@ -1680,15 +1698,15 @@ def read_chart(folder: Path, root: Path | None) -> dict:
     "look" (the work folder is still in the cache: the preview and Listen), and since M8-14 "upload" (the song
     file's 16 hex), "version", "seed", "guitar" (it has a guitar part: "Chart it differently") and "lyrics" (it was
     made with pasted lyrics), "engine" (`chart_engine`; null when the report cannot be read), and of the guitar and the
-    bass "parts" (those in it), "silent" (those asked for that the engine heard nothing in) and "tried" (that engine,
-    or the one that made the parts)}."""
+    bass "parts" (those in it), "silent" (those asked for that the engine heard nothing in), "tried" (that engine, or
+    the one that made the parts) and "heard_none" (of each silent part, the engines that never heard it: `heard`)}."""
     base = folder.name[:-len(FAILED)] if folder.name.endswith(FAILED) else folder.name
     try:
         when = (folder / "report.json").stat().st_mtime
     except OSError:
         when = None
     report = read_report(folder)
-    parts, silent = _parts(report), silent_parts(report)
+    parts, (silent, none) = _parts(report), heard(folder, report)
     gate = report.get("gate") if isinstance(report, dict) else None
     readable = isinstance(gate, dict) and isinstance(gate.get("ok"), bool)
     ini = _song_ini(folder)
@@ -1705,6 +1723,7 @@ def read_chart(folder: Path, root: Path | None) -> dict:
             "upload": upload_of(folder), "version": version_of(folder), "seed": chart_seed(folder, report),
             "guitar": readable and "guitar" in parts, "engine": chart_engine(report) if readable else None,
             "parts": [p for p in STRINGS if readable and p in parts], "silent": silent if readable else [],
+            "heard_none": none if readable else {},
             "tried": _ran(report) if readable and (silent or chart_engine(report)) else None,
             "lyrics": readable and isinstance(report.get("lyrics"), dict)}
 
@@ -1720,12 +1739,12 @@ def library(home: Path, root: Path | None) -> list[dict]:
                                          c["time"] is None, -(c["time"] or 0), -c["version"], c["id"]))
 
 
-def rechart(report: Mapping[str, Any], engine: str | None = None) -> dict:
+def rechart(report: Mapping[str, Any], engine: str | None = None, silent: Sequence[str] | None = None) -> dict:
     """The page's options (as POST /api/jobs takes them) that make a chart of the library again (M8-14, "Chart it
     differently") with `engine` (None: the one that made it), from its report.json: the instruments it charted (its
     config's parts: an engine that found no note left one out, as it would again) and, for the other engine, those that
-    were asked for too (silent_parts; for the same engine they are its `unheard`: only recorded, so that the new version
-    still says so), the levels, the solos, one audio file or split, the song.ini's name, artist, album, genre and year (as given: the same song.ini, and the same folder name), the engine (named when it is the new
+    were asked for too (`silent`: read_chart's, or by default what the report alone says; for the same engine
+    they are its `unheard`: only recorded, so that the new version still says so), the levels, the solos, one audio file or split, the song.ini's name, artist, album, genre and year (as given: the same song.ini, and the same folder name), the engine (named when it is the new
     one), the device and the takes asked for (report.json's `pipeline`; the defaults for a chart made before it was
     recorded). Not the seed (the caller's), the stems (they do not change with the seed: the first chart's are the
     same) or the pictures and lyrics (the caller's: an image given is the folder's own, the pasted lyrics were never
@@ -1742,7 +1761,7 @@ def rechart(report: Mapping[str, Any], engine: str | None = None) -> dict:
                                                                   ("album", "album"), ("genre", "genre"),
                                                                   ("year", "year"))
                            if isinstance(meta.get(name), (str, int)) and str(meta[name]).strip()}
-    silent = silent_parts(report)
+    silent = silent_parts(report) if silent is None else list(silent)
     more = silent if engine not in (None, _ran(report)) else []
     out["instruments"] = [i for i in INSTRUMENTS if i in parts or i in more]
     if silent and not more:
@@ -1773,6 +1792,13 @@ def again_engines(chart: Mapping[str, Any], new: bool) -> list[str]:
     can = [e for e in remembered.ENGINES if tried and (e != remembered.NEW or new) and
            (e != tried or own and (e == remembered.NEW or chart.get("guitar")))]
     return sorted(can, key=lambda e: e != own)
+
+
+def offered_engines(chart: Mapping[str, Any], new: bool) -> list[str]:
+    """What the page offers of `again_engines`: for a chart of the drums alone, not an engine that has heard nothing in the
+    missing parts either (`heard_none`)."""
+    can = again_engines(chart, new)
+    return can if chart["parts"] else [e for e in can if any(e not in by for by in chart["heard_none"].values())]
 
 
 class Charted:

@@ -106,7 +106,7 @@ def test_the_library_lists_every_chart_newest_first(tmp_path):
           for c in charts}
     # M8-14: each chart's song file, version and seed (all the first's here: tests/test_ui_feedback.py has versions)
     assert all((c["upload"], c["version"], c["seed"]) == (c["id"][:16], 1, 0) for c in charts)
-    strings = {"parts": [], "silent": [], "tried": None}   # none of these says a guitar or a bass
+    strings = {"parts": [], "silent": [], "heard_none": {}, "tried": None}   # none of these says a guitar or a bass
     assert by[FIRST] == {"folder": FIRST, "name": "First Song", "artist": "Made-Up Band", "readable": True, "ok": True,
                          "audio": "split", "stems": True, "look": True, "guitar": False, "lyrics": False,
                          "engine": None, **strings}

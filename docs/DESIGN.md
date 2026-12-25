@@ -3875,10 +3875,15 @@ A stdlib `ThreadingHTTPServer` on 127.0.0.1 serves a vanilla-JS page (no CDN; CS
     not, a panel asks which first (`jobs.again_engines`). The old one again moves only the guitar, so a chart of its own
     without one is offered New alone. The other engine is asked for every part the song was asked for, also those the
     first one heard nothing in (`jobs.silent_parts`, from the report's `pipeline.asked`; for an older chart from the
-    engines that ran, the new one's empty parts and the warnings), and the panel says it tries them; the same one only for
+    engines that ran, and for a later version by 0.5.1, which forgot such a part, from its engine's earlier versions of the
+    song: `jobs.heard`; a chart from 0.4 does not say), and the panel says it tries them; the same one only for
     the parts it found, with the others recorded in the new version (`--unheard`), so that the other engine is asked for
     them from there too, and from a version that failed. So a chart left with the drums alone, because its engine heard
-    no guitar and no bass, can go to the other one; drums that were asked for alone cannot.
+    no guitar and no bass, can go to the other one; drums that were asked for alone cannot. An engine that heard nothing in a
+    part in any version of the song, and has it in none, has tried it (`heard_none`): the panel no longer says that it
+    tries that part, and a drums-only chart whose missing parts both have tried has no button, but the sentence "Neither
+    engine heard a guitar or a bass in this song" (`jobs.offered_engines`: only what is offered; the server refuses no more
+    than before).
   - **When the new engine cannot,** its error names the old one where that is the way on, and the song's row and Done
     screen then have "Chart it with the one from 0.5" before Try again (`jobs.other_engine`).
   - **Try again,** with that button or without an engine named, keeps the song's version unless a chart by the engine
