@@ -398,19 +398,35 @@ def test_on_a_graphics_card_the_engine_stays_on_the_processor(new):
 
 # ------------------------------------------------------------------------------------------------ parts without notes
 
+def asked_again(result, parts, solos):
+    """"Chart it differently" of this chart: the engine from 0.5 is asked for every part and the solos asked for (`solos`:
+    without the record of them, by a chart from before it), the same one for `parts`, the ones it has."""
+    report = J.read_report(result.folder)
+    older = {**report, "pipeline": {k: v for k, v in report["pipeline"].items() if k != "asked"}}
+    for rec, wanted in ((report, "off"), (older, solos)):
+        there = J.rechart(rec, "fretformer2")
+        assert there["instruments"] == list(report["pipeline"]["asked"]["instruments"]) and "engine" not in there
+        assert there.get("solos", "labels") == wanted
+        assert J.rechart(rec, "fretformer3")["instruments"] == J.rechart(rec)["instruments"] == parts
+
+
 def test_a_part_without_notes_is_left_out_and_the_other_goes_on(new):
     new.behave(**TUNE, bass={"empty": True})
-    result = new.chart(instruments=("guitar", "bass"))
+    result = new.chart(instruments=("guitar", "bass"), solos="off")
     assert result.ok and {i for i, _ in read_song(result.folder).parts} == {"guitar"}
     assert any("bass" in w and "left out" in w for w in result.warnings)
+    asked_again(result, ["guitar"], "off")
 
 
 def test_no_guitar_and_no_bass_leaves_the_drums(new):
     new.behave(**TUNE, empty=True)
-    result = new.chart()
+    result = new.chart(solos="off")
     assert result.ok and {i for i, _ in read_song(result.folder).parts} == {"drums"}
-    assert ("The new engine found no guitar and no bass notes in this song, so only the drums are charted."
-            in result.warnings)
+    said = "The new engine found no guitar and no bass notes in this song, so only the drums are charted."
+    assert said in result.warnings
+    asked_again(result, ["drums"], "labels")
+    drums = {"config": {"parts": [{"instrument": "drums"}]}}
+    assert J.silent_parts({**drums, "warnings": [said]}) == ["guitar", "bass"] and J.silent_parts(drums) == []
 
 
 @pytest.mark.parametrize("instruments, words", [("guitar,bass", "no guitar and no bass notes"),

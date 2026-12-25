@@ -576,6 +576,13 @@ def test_an_engine_without_notes_leaves_its_part_out(tmp_path, own_cache, monkey
     work = default_work(own_cache, tmp_path / "song.flac")
     cfg = json.loads((work / "assemble.json").read_text(encoding="utf-8"))
     assert [p["instrument"] for p in cfg["parts"]] == ["drums"] and cfg["solos"] == "off"
+    from songcharter.ui import jobs as J   # "Chart it differently" asks the other engine for the bass too
+    report = J.read_report(tmp_path / "Song")
+    assert report["pipeline"]["asked"] == {"instruments": ["bass", "drums"], "solos": "labels"}
+    older = {**report, "pipeline": {k: v for k, v in report["pipeline"].items() if k != "asked"}}
+    for rec in (report, older):   # and for a chart from before `asked`, by the engines that ran
+        assert J.silent_parts(rec) == ["bass"] and J.rechart(rec)["instruments"] == ["drums"]
+        assert J.rechart(rec, "fretformer3")["instruments"] == ["bass", "drums"]
     # no guitar, so no autochart scratch folder: the summary names none (pipeline.json and the marker keep its path,
     # for a later run with the guitar)
     scratch = own_cache / "ac" / work.name[-16:-8]

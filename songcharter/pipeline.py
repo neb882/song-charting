@@ -396,8 +396,10 @@ def folder_record(record: Mapping) -> dict:
     """report.json's `pipeline` (assemble's `pipeline=`): what the song folder keeps of pipeline.json's `record`, so
     that a chart made with less than was meant can be told from a good one once the work folder is pruned ("Your
     charts", a diagnostics zip; v0.5.0's advisor, finding 2), and so that it can be made again (the recorded
-    configuration, M8-14): the song file (`song`, the hash its work folder and its "Your charts" id go by, so that
-    Clone Hero's copy of another file of the same song can be told from this one's); the seed asked for (`seed`); the threads asked for (`threads`, None for the default);
+    configuration, M8-14): the parts and the solos asked for (`asked`: the report's `config` has only the parts that an
+    engine found notes in, and no solos without a guitar); the song file (`song`, the hash its work folder and its
+    "Your charts" id go by, so that Clone Hero's copy of another file of the same song can be told from this one's);
+    the seed asked for (`seed`); the threads asked for (`threads`, None for the default);
     the device asked for and chosen; the guitar's takes (None without a guitar): asked for (None: the default),
     planned, made (1 when the first of several takes on CUDA was run again on the CPU or moved there), each take's
     seed, each take's transcriber device, the seeds run again on the CPU, and each take's engine stages' devices
@@ -407,7 +409,9 @@ def folder_record(record: Mapping) -> dict:
     has its app's commit, the seeds, the device, the threads, the beats' hash and each part. Numbers, short words and
     short hashes only: no reason, as an engine's line can hold a path."""
     opts, dev, takes = record.get("options") or {}, record.get("device") or {}, record.get("takes")
-    return {"song": record.get("cache_key"), "seed": opts.get("seed", 0), "threads": opts.get("threads"),
+    return {"song": record.get("cache_key"),
+            "asked": {"instruments": opts.get("instruments"), "solos": opts.get("solos")},
+            "seed": opts.get("seed", 0), "threads": opts.get("threads"),
             "device": {"asked": dev.get("asked"), "chosen": dev.get("chosen")},
             "takes": None if takes is None else {
                 "asked": takes.get("asked"), "planned": takes.get("planned"), "made": takes.get("takes"),

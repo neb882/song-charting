@@ -1426,6 +1426,11 @@ UPLOAD_HEX = re.compile(r"^[0-9a-f]{16}$")   # a library folder's upload: cache.
 # a chart's id: its upload's 16 hex, its folder's name, and for version 2 on (M8-14) its version
 LIBRARY_ID = re.compile(r"^([0-9a-f]{16}):([^/\\\x00:]+)(?::v([1-9][0-9]{0,6}))?$")
 VERSION_DIR = re.compile(r"^v([2-9]|[1-9][0-9]{1,6})$")   # <16 hex>/v<N>/: version N's charts (N >= 2, M8-14)
+STRINGS = ("guitar", "bass")       # the parts that one engine or the other charts (the drums have their own)
+# what a chart's warnings say of a part that its engine heard nothing in: pipeline.py's two (the tests hold these to
+# the lines it writes)
+SILENT_PART = re.compile(r"(\w+): the engine found no notes \(")
+ONLY_DRUMS = re.compile(r"The new engine found (no \w+(?: and no \w+)*) notes in this song, so only the drums are charted")
 VERSIONS = ("state", "versions.json")   # <home>/state/versions.json (versions_kept)
 FAILED = ".failed"                 # pipeline.failed_folder's suffix: a build the gate failed, kept for a look
 STEMS_SUFFIX = " (stems)"          # pipeline.STEMS_SUFFIX (not imported: the pipeline is the child's)
@@ -1618,9 +1623,12 @@ def chart_seed(folder: Path, report: Any) -> int:
 def chart_engine(report: Any) -> str | None:
     """Which engine charted a chart's guitar and bass: the new one when its record is in report.json's `pipeline`, the
     old one for every other chart (all from before there were two); None for a chart with neither part."""
-    if not {"guitar", "bass"} & set(_parts(report)):
-        return None
-    pipeline = report.get("pipeline")
+    return _ran(report) if set(STRINGS) & set(_parts(report)) else None
+
+
+def _ran(report: Any) -> str:
+    """The engine that a chart's guitar and bass were asked of, whether or not it found any."""
+    pipeline = report.get("pipeline") if isinstance(report, dict) else None
     return remembered.NEW if isinstance(pipeline, dict) and isinstance(pipeline.get(remembered.NEW), dict) else \
         remembered.OLD
 
@@ -1633,19 +1641,48 @@ def _parts(report: Any) -> list[str]:
         if isinstance(parts, list) else []
 
 
+def silent_parts(report: Any) -> list[str]:
+    """The guitar and the bass that a chart was asked for and does not have, as the engine heard nothing in them: from
+    report.json's `pipeline.asked`. A chart from before that was recorded: from what else its record says, the parts the
+    new engine found empty, the old one's engines that ran, or a warning (SILENT_PART, ONLY_DRUMS)."""
+    report = report if isinstance(report, dict) else {}
+    pipeline = report.get("pipeline") if isinstance(report.get("pipeline"), dict) else {}
+    asked = _asked(report).get("instruments")
+    if not isinstance(asked, list):
+        new, ran = (pipeline.get(k) if isinstance(pipeline.get(k), dict) else {} for k in (remembered.NEW, "engines"))
+        empty, warnings = new.get("empty"), report.get("warnings")
+        asked = [*ran, *(empty if isinstance(empty, list) else [])]
+        for text in map(str, warnings if isinstance(warnings, list) else []):
+            if m := SILENT_PART.match(text):
+                asked.append(m[1])
+            elif m := ONLY_DRUMS.match(text):
+                asked += re.findall(r"no (\w+)", m[1])
+    parts = _parts(report)
+    return [p for p in STRINGS if p in asked and p not in parts]
+
+
+def _asked(report: Mapping[str, Any]) -> dict:
+    pipeline = report.get("pipeline")
+    asked = pipeline.get("asked") if isinstance(pipeline, dict) else None
+    return asked if isinstance(asked, dict) else {}
+
+
 def read_chart(folder: Path, root: Path | None) -> dict:
     """One chart of the library as GET /api/library lists it: {"id", "folder" (its folder's name), "name", "artist"
     (song.ini's; the folder's name when it has none), "time" (report.json's, seconds), "readable" (report.json read,
     with its gate), "ok" (the gate passed: Install), "audio" ("one", "split" or null), "stems" (saved beside it),
     "look" (the work folder is still in the cache: the preview and Listen), and since M8-14 "upload" (the song
     file's 16 hex), "version", "seed", "guitar" (it has a guitar part: "Chart it differently") and "lyrics" (it was
-    made with pasted lyrics), and "engine" (`chart_engine`; null when the report cannot be read)}."""
+    made with pasted lyrics), "engine" (`chart_engine`; null when the report cannot be read), and of the guitar and the
+    bass "parts" (those in it), "silent" (those asked for that the engine heard nothing in) and "tried" (that engine,
+    or the one that made the parts)}."""
     base = folder.name[:-len(FAILED)] if folder.name.endswith(FAILED) else folder.name
     try:
         when = (folder / "report.json").stat().st_mtime
     except OSError:
         when = None
     report = read_report(folder)
+    parts, silent = _parts(report), silent_parts(report)
     gate = report.get("gate") if isinstance(report, dict) else None
     readable = isinstance(gate, dict) and isinstance(gate.get("ok"), bool)
     ini = _song_ini(folder)
@@ -1660,7 +1697,9 @@ def read_chart(folder: Path, root: Path | None) -> dict:
             "ok": readable and gate["ok"] is True and not folder.name.endswith(FAILED), "audio": audio,
             "stems": _stems(folder) is not None, "look": _work(folder, root)[0] is not None,
             "upload": upload_of(folder), "version": version_of(folder), "seed": chart_seed(folder, report),
-            "guitar": readable and "guitar" in _parts(report), "engine": chart_engine(report) if readable else None,
+            "guitar": readable and "guitar" in parts, "engine": chart_engine(report) if readable else None,
+            "parts": [p for p in STRINGS if readable and p in parts], "silent": silent if readable else [],
+            "tried": _ran(report) if readable and (silent or chart_engine(report)) else None,
             "lyrics": readable and isinstance(report.get("lyrics"), dict)}
 
 
@@ -1675,16 +1714,16 @@ def library(home: Path, root: Path | None) -> list[dict]:
                                          c["time"] is None, -(c["time"] or 0), -c["version"], c["id"]))
 
 
-def rechart(report: Mapping[str, Any]) -> dict:
+def rechart(report: Mapping[str, Any], engine: str | None = None) -> dict:
     """The page's options (as POST /api/jobs takes them) that make a chart of the library again (M8-14, "Chart it
-    differently"), from its report.json: the instruments it charted (its config's parts: an engine that found no
-    note left one out, as it would again), the levels, the solos, one audio file or split, the song.ini's name,
-    artist, album, genre and year (as given: the same song.ini, and the same folder name), the engine (named when it is
-    the new one), the device and the takes asked for (report.json's `pipeline`; the defaults for a chart made before it
-    was recorded). Not the seed (the
-    caller's), the stems (they do not change with the seed: the first chart's are the same) or the pictures and
-    lyrics (the caller's: an image given is the folder's own, the pasted lyrics were never kept). An InputError when
-    the report does not say enough (no config, or no part)."""
+    differently") with `engine` (None: the one that made it), from its report.json: the instruments it charted (its
+    config's parts: an engine that found no note left one out, as it would again) and, for the other engine, those that
+    were asked for too (silent_parts), the levels, the solos, one audio file or split, the song.ini's name, artist,
+    album, genre and year (as given: the same song.ini, and the same folder name), the engine (named when it is the new
+    one), the device and the takes asked for (report.json's `pipeline`; the defaults for a chart made before it was
+    recorded). Not the seed (the caller's), the stems (they do not change with the seed: the first chart's are the
+    same) or the pictures and lyrics (the caller's: an image given is the folder's own, the pasted lyrics were never
+    kept). An InputError when the report does not say enough (no config, or no part)."""
     config = report.get("config") if isinstance(report.get("config"), dict) else None
     parts = _parts(report)
     if config is None or not parts:
@@ -1697,11 +1736,13 @@ def rechart(report: Mapping[str, Any]) -> dict:
                                                                   ("album", "album"), ("genre", "genre"),
                                                                   ("year", "year"))
                            if isinstance(meta.get(name), (str, int)) and str(meta[name]).strip()}
-    out["instruments"] = [i for i in INSTRUMENTS if i in parts]
+    more = silent_parts(report) if engine not in (None, _ran(report)) else []
+    out["instruments"] = [i for i in INSTRUMENTS if i in parts or i in more]
     levels = config.get("levels")
     if isinstance(levels, list) and all(isinstance(x, str) for x in levels):
         out["levels"] = list(levels)
-    solos = config.get("solos")
+    # a chart without a guitar has them "off", whatever was asked for
+    solos = _asked(report).get("solos") if "guitar" in more else config.get("solos")
     if isinstance(solos, str) or isinstance(solos, list) and all(isinstance(x, str) for x in solos):
         out["solos"] = solos
     if isinstance(config.get("split_audio"), bool):
@@ -1710,7 +1751,7 @@ def rechart(report: Mapping[str, Any]) -> dict:
         out["device"] = device
     if isinstance(takes, int) and not isinstance(takes, bool):
         out["takes"] = takes
-    if chart_engine(report) == remembered.NEW:
+    if (engine or chart_engine(report)) == remembered.NEW:
         out["engine"] = remembered.NEW
     return out
 
@@ -1718,9 +1759,10 @@ def rechart(report: Mapping[str, Any]) -> dict:
 def again_engines(chart: Mapping[str, Any], new: bool) -> list[str]:
     """The engines a chart of the library (read_chart's) can be charted again with, its own first; `new`: the new one is
     ready on this PC. The old one's other versions differ in the guitar alone, so a chart of its own without one is not
-    offered it."""
-    own = chart.get("engine")
-    can = [e for e in remembered.ENGINES if own and (new if e == remembered.NEW else own != e or chart.get("guitar"))]
+    offered it. A chart left with the drums alone is offered the engine that was not `tried`."""
+    own, tried = chart.get("engine"), chart.get("tried")
+    can = [e for e in remembered.ENGINES if tried and (e != remembered.NEW or new) and
+           (e != tried or own and (e == remembered.NEW or chart.get("guitar")))]
     return sorted(can, key=lambda e: e != own)
 
 
