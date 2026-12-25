@@ -82,7 +82,9 @@ folders that differ in the chart alone, and DIR.zip to send; which is which is i
 Whether the app's guitar and bass charts are still what the new engine wrote, and what the app's own rules cost against the
 human charts. It puts a comparison's kept engine files where the app keeps the engine's output, charts the songs with
 `songcharter chart` (the engine itself cannot start), and compares: every onset within 5 ms, with its frets and its
-strum, HOPO or tap, or the named rule that changed it. The bars are in the script, fixed before any number.
+strum, HOPO or tap, or the named rule that changed it (the clip at the audio's end, the chord limits, the 20 ms spacing). A
+silent stem is no such rule, as the app does not trim these parts: a note gone there is unexplained. The bars are in the
+script, fixed before any number.
 
 ```sh
 export SONGCHARTER_AUTOCHART=... SONGCHARTER_ALLIN1_PYTHON=...   # the engine's folder (only its files are read), allin1's Python
