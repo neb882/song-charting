@@ -63,13 +63,16 @@ def test_changes_md_is_written_as_it_says():
 
 
 def test_the_two_engines_are_said_alike():
-    """The page, README.md and the guide say the same of the two engines, by the page's names, with what the new one costs
-    a player who shares charts, once in the guide (breaks: a name changed in one place; the drawback left out)."""
+    """The page, README.md and the guide say the same of the two engines, by the page's names, what the fair
+    test measured and no more, with what the new one costs a player who shares charts, once in the guide (breaks: a name
+    changed in one place; the drawback left out; closer timing promised)."""
     from songcharter.ui import remembered
     page, readme, guide = (" ".join(read(n).split()) for n in ("songcharter/ui/static/index.html", "README.md", GUIDE))
     for text in (page, readme, guide):
-        assert "of the notes a person would chart, above all in fast parts, and its timing is closer. It can leave a gap in " \
-               "a song, though" in text
+        assert "of the notes a person would chart, above all in fast guitar parts. Its guitar moves along the neck more " \
+               "like a person's chart, and its bass has fewer extra notes. It can leave a gap in a song, though" in text
+        assert "timing" not in text[text.index("a person would chart"):][:400]   # level at equal counts, in the fair test
+        assert "drums are the same" not in text   # they go on the beats of the engine that charts the rest
     for name in remembered.NAMES.values():
         assert f"> {name}</label>" in page and f'"{name}"' in readme and f'"{name}"' in guide, name
     assert guide.count("is for non-commercial use only, so it may not be sold") == 1 and "about 1 GB" in guide

@@ -9,7 +9,7 @@ newest entry at the top of the release's guide as "What's new", and refuses to b
 
 ## Next
 
-- A new engine for guitar and bass, if you choose it: more of the right notes, closer timing. Good charts are no longer refused over style.
+- A new engine for guitar and bass, if you choose it: more of the right notes. Good charts are no longer refused over style.
 - Chart a song again and your earlier chart is kept, hand changes too. Install says what is in Clone Hero already, and can keep both.
 - Shuffled songs keep their swing: notes land where the band plays them, not on straight lines.
 - Long songs fit on a 16 GB PC: finding the sections takes less than half the memory. A bad spot you mark now says which instrument.

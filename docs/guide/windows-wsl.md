@@ -81,9 +81,11 @@ page.
 - **Chart first, play after.** While a song charts, songcharter uses most of the PC's memory: on a 16 GB PC, Windows
   has about 4 GB left until the chart is done. Don't run games then.
 - **Who charts the guitar and bass:** at the top of the options you choose "New" or "The one from 0.5", for both
-  together. New finds more of the notes a person would chart, above all in fast parts, and its timing is closer. It
-  can leave a gap in a song, though. The drums are the same with either. Not sure? Chart a song with one and then with
-  the other: they are two charts of the song, version 1 and 2, and both stay in "Your charts".
+  together. New finds more of the notes a person would chart, above all in fast guitar parts. Its guitar moves along
+  the neck more like a person's chart, and its bass has fewer extra notes. It can leave a gap in a song, though. The
+  drums are heard the same way with either, but their places can shift a little, and their levels below Expert can
+  differ. Not sure? Chart a song with one and then with the other: they are two charts of the song, version 1 and 2, and
+  both stay in "Your charts".
 - **If "New" cannot be chosen,** some of its files (about 1 GB) are not on your PC, and the page says what to do:
   close songcharter, open Ubuntu from the Start menu and paste the install line again, which downloads only what is
   missing. Until then your songs are charted by the one from 0.5.
@@ -147,7 +149,8 @@ page.
 - **Chart it differently:** if you don't like how a song's guitar came out, press "Chart it differently" (under
   "Ready", or beside the chart in "Your charts"). songcharter charts the guitar again another way, with the same
   options; the bass, drums and sections stay as they were, so it takes about the guitar's time. With both engines on
-  your PC it asks which one this time: New charts the guitar and the bass anew. The new chart is
+  your PC it asks which one this time: "New" charts the guitar and the bass anew. Changing to the other one can also
+  shift the drums and sections a little. The new chart is
   "version 2" (then 3, and so on), listed beside the first in "Your charts"; nothing is overwritten. The versions
   install into the same Clone Hero folder, so only one is in the game at a time: Install asks before replacing the
   version that is there ("Version 1 of ... is in Clone Hero now. Replace it with version 2?"). songcharter keeps a

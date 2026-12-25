@@ -34,8 +34,8 @@ songcharter chart "song.mp3" --out "Songs/Artist - Title"
 - **Expert only by default:** `--levels all` writes every difficulty.
 - **Who charts the guitar and bass:** the page offers two engines, "New" and "The one from 0.5" (`--engine
   fretformer3` or `fretformer2`; without it, the one from 0.5). The new one finds more of the notes a person would
-  chart, above all in fast parts, and its timing is closer. It can leave a gap in a song, though, and it runs on the
-  CPU, also on a PC with a graphics card.
+  chart, above all in fast guitar parts. Its guitar moves along the neck more like a person's chart, and its bass has
+  fewer extra notes. It can leave a gap in a song, though, and it runs on the CPU, also on a PC with a graphics card.
 - **Guitar takes,** for the engine from 0.5: one try at the guitar by default. `--takes 4` makes four and joins the
   best of them, which is slower and only sometimes better.
 - **A take that fails on the GPU** is run again on the CPU, once per chart, and the page says so;
