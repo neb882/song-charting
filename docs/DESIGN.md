@@ -1946,7 +1946,8 @@ ced7d2a. The fair test of 2026-12-24 chose it for guitar and bass. autochart.py,
       report.json's `silent_onsets` still has the count, and the gap flag stays.
     - **What it costs:** on a song where the guitar rests while others play, the engine's stray notes stay. Of the five
       songs one, f01, scored better with the trim (6 % of its notes over silence had a partner). Nothing in the app
-      tells such a song from the others.
+      tells such a song from the others. Read again without the trim, guitar is +0.0003 F1@50 (-0.0001 to +0.0009) from the
+      engine's own files, where it was -0.0048; f01 fell from .777 to .756, as only 4 of the 137 notes it got back had a partner.
     - A rule for where the whole song is silent (nothing at -60 dBFS around the note, before the first sound or after
       the last) took none of 201,861 onsets in 228 kept charts, so it is not built. In two songs padded with 45 s of
       digital silence before, in the middle and after, the engine wrote no note there. Hiss and crowd noise: not tried.
