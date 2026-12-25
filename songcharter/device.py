@@ -760,7 +760,7 @@ def summary(r: dict) -> list[str]:
     new = r.get("new_engine")
     if new:   # what charts when nobody chooses, so it comes first
         lines.append("the new engine: ready, guitar and bass on the CPU" if new.get("ready") else
-                     f"the new engine: not whole here, so songs are charted by the one from 0.5 until it is: {new.get('error')}")
+                     f"the new engine: not whole here, so the page charts with the one from 0.5 until it is: {new.get('error')}")
     if r.get("guitar_device") == "cuda":
         lines.append("the engine from 0.5: its guitar on the GPU"
                      + ("" if ac else " (the CUDA provider not checked: --quick)"))

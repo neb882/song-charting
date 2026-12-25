@@ -157,7 +157,7 @@ def test_doctor_names_the_build_and_who_charts():
     at = lines.index("the new engine: ready, guitar and bass on the CPU")
     assert lines[1] == "build: 0123456789" and lines[at + 1] == "the engine from 0.5: its guitar on the GPU"
     lines = D.summary({**r, "build": "", "new_engine": {"ready": False, "error": "made up"}})
-    assert ("the new engine: not whole here, so songs are charted by the one from 0.5 until it is: made up") in lines
+    assert ("the new engine: not whole here, so the page charts with the one from 0.5 until it is: made up") in lines
     assert not any(line.startswith("build:") for line in lines)
 
 
