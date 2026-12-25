@@ -192,8 +192,8 @@ EXTRA_SEED_STEP = 101    # takes after the first use seeds 101, 202, 303, ... (t
 MAX_SEED = 999_999       # `seed` at most this: the engine's seed stays far inside a 32-bit integer [judgement]
 SHORT = 12               # a short hash in report.json's `engines`: this many hex characters
 CUDA_TAKES = 1           # guitar takes by default on CUDA too (guitar_takes; the owner, 2026-11-09), as on the CPU
-ENGINES = ("fretformer2", "fretformer3")   # who charts guitar and bass (Options.engine): today's engine for the guitar
-                         # with our rules for the bass, or the new one for both
+ENGINES = ("fretformer2", "fretformer3")   # who charts guitar and bass (Options.engine): the one from 0.5 (the guitar,
+                         # with our rules for the bass) or the new one (both)
 CPU_RETRIES = 1          # guitar takes a chart runs again on the CPU after their CUDA run failed (cpu_retry)
 REASON_CHARS = 120       # at most this much of the engine's error line goes into a retry's reason (engine_line)
 GUITAR_END_GAP_S = 10.0  # a continued guitar take whose last note is this long before its stem stops playing, and
