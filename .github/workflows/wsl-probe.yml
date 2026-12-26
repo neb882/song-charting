@@ -1,0 +1,50 @@
+# A question for the 0.7 plan, on its own branch and never on main: does a hosted Windows machine start a real WSL2
+# Ubuntu, and with how much memory, processor and disk? Three machines at once, so one lucky start is not taken for a rule.
+name: wsl-probe
+on:
+  push:
+    branches: [wsl-probe]
+permissions:
+  contents: read
+jobs:
+  start:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        try: [1, 2, 3]
+    env:
+      WSL_UTF8: "1"
+    steps:
+      - name: What is there
+        shell: pwsh
+        run: |
+          wsl --version
+          wsl --status
+          Get-CimInstance Win32_ComputerSystem | Format-List NumberOfLogicalProcessors, TotalPhysicalMemory, HypervisorPresent
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
+          exit 0
+      - name: Install Ubuntu and start it
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $t = Get-Date
+          wsl --install -d Ubuntu-24.04 --no-launch
+          "install: exit $LASTEXITCODE after $([int]((Get-Date) - $t).TotalSeconds) s"
+          $t = Get-Date
+          wsl -d Ubuntu-24.04 -u root -- bash -c "uname -r; nproc; free -m; df -h / /mnt/c; ls /mnt/c | wc -l"
+          "first start: exit $LASTEXITCODE after $([int]((Get-Date) - $t).TotalSeconds) s"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          wsl -l -v
+      - name: A memory limit in .wslconfig holds after a restart, systemd and Windows programs work
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          "[wsl2]`nmemory=12GB`nswap=8GB" | Set-Content -Encoding ascii "$env:USERPROFILE\.wslconfig"
+          wsl --shutdown
+          wsl -d Ubuntu-24.04 -u root -- bash -c "free -m; ps -p 1 -o comm=; /mnt/c/Windows/System32/cmd.exe /c ver"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Start-Process wsl -ArgumentList '-d','Ubuntu-24.04','-u','root','--','python3','-m','http.server','8765','--bind','127.0.0.1' -WindowStyle Hidden
+          Start-Sleep 8
+          "a page served inside, asked from Windows: $((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/).StatusCode)"
