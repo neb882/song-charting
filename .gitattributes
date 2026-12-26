@@ -1,1 +1,2 @@
 songcharter/__init__.py export-subst
+*.sh text eol=lf

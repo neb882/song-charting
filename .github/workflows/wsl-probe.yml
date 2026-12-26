@@ -1,5 +1,6 @@
-# A question for the 0.7 plan, on its own branch and never on main: does a hosted Windows machine start a real WSL2
-# Ubuntu, and with how much memory, processor and disk? Three machines at once, so one lucky start is not taken for a rule.
+# A question for the 0.7 plan, on its own branch and never on main: does the published 0.6.0 install, chart a song of
+# ordinary length and show its page in a real WSL2 Ubuntu on Windows? Two machines, so one lucky run is not taken for a rule.
+# The first form of this file (the commit before) asked only whether WSL2 starts: it did, three times of three.
 name: wsl-probe
 on:
   push:
@@ -7,44 +8,62 @@ on:
 permissions:
   contents: read
 jobs:
-  start:
+  play:
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
-        try: [1, 2, 3]
+        try: [1, 2]
     env:
       WSL_UTF8: "1"
+    defaults:
+      run:
+        shell: pwsh
     steps:
-      - name: What is there
-        shell: pwsh
+      - uses: actions/checkout@v4
+      - name: A made-up song of 4 minutes
         run: |
-          wsl --version
-          wsl --status
-          Get-CimInstance Win32_ComputerSystem | Format-List NumberOfLogicalProcessors, TotalPhysicalMemory, HypervisorPresent
-          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Used, Free
-          exit 0
-      - name: Install Ubuntu and start it
-        shell: pwsh
-        timeout-minutes: 12
+          python -m pip install --quiet numpy soundfile
+          python packaging/ci/make_clip.py clip.wav 240
+          (Get-Item clip.wav).Length
+      - name: Ubuntu, as the guide says, with an ordinary user
+        timeout-minutes: 10
         run: |
-          $t = Get-Date
-          wsl --install -d Ubuntu-24.04 --no-launch
-          "install: exit $LASTEXITCODE after $([int]((Get-Date) - $t).TotalSeconds) s"
-          $t = Get-Date
-          wsl -d Ubuntu-24.04 -u root -- bash -c "uname -r; nproc; free -m; df -h / /mnt/c; ls /mnt/c | wc -l"
-          "first start: exit $LASTEXITCODE after $([int]((Get-Date) - $t).TotalSeconds) s"
+          wsl --install -d Ubuntu --no-launch
+          wsl -d Ubuntu -u root -- bash -c "useradd -m -s /bin/bash player && printf '[user]\ndefault=player\n[boot]\nsystemd=true\n' >/etc/wsl.conf"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          wsl -l -v
-      - name: A memory limit in .wslconfig holds after a restart, systemd and Windows programs work
-        shell: pwsh
-        timeout-minutes: 6
+          wsl --terminate Ubuntu
+          wsl -d Ubuntu -- id
+      - name: The published install line's steps
+        timeout-minutes: 30
         run: |
-          "[wsl2]`nmemory=12GB`nswap=8GB" | Set-Content -Encoding ascii "$env:USERPROFILE\.wslconfig"
+          $repo = (wsl -d Ubuntu -- wslpath -a ($PWD.Path -replace '\\','/')).Trim()
+          "REPO=$repo" >> $env:GITHUB_ENV
+          wsl -d Ubuntu -- bash "$repo/.github/wsl-probe.sh" install "$repo"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: What the install left in Windows
+        run: |
+          Get-Content "$env:USERPROFILE\.wslconfig" -ErrorAction SilentlyContinue
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *ongcharter* | ForEach-Object { "shortcut: " + $_.Name }
           wsl --shutdown
-          wsl -d Ubuntu-24.04 -u root -- bash -c "free -m; ps -p 1 -o comm=; /mnt/c/Windows/System32/cmd.exe /c ver"
+      - name: Doctor, then the song
+        timeout-minutes: 40
+        run: |
+          wsl -d Ubuntu -- bash "$env:REPO/.github/wsl-probe.sh" chart "$env:REPO"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Start-Process wsl -ArgumentList '-d','Ubuntu-24.04','-u','root','--','python3','-m','http.server','8765','--bind','127.0.0.1' -WindowStyle Hidden
-          Start-Sleep 8
-          "a page served inside, asked from Windows: $((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/).StatusCode)"
+      - name: The page, started from the shortcut and asked from Windows
+        if: success() || failure()
+        timeout-minutes: 5
+        run: |
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *ongcharter*.lnk | Select-Object -First 1
+          if (-not $lnk) { "RESULT no shortcut"; exit 1 }
+          Start-Process $lnk.FullName
+          foreach ($i in 1..40) {
+            Start-Sleep 3
+            try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 http://localhost:8765/api/hello; break } catch { $r = $null }
+          }
+          if (-not $r) { "RESULT the page never answered"; wsl -d Ubuntu -- bash -c "ls -t ~/.local/share/songcharter/logs | head; ps -ef | grep -i songcharter | head"; exit 1 }
+          "RESULT the page answered after about $($i * 3) s: $($r.StatusCode)"
+          $l = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 http://localhost:8765/
+          "RESULT the page itself: $($l.StatusCode), $($l.Content.Length) characters, names 0.6.0: $($l.Content -match '0\.6\.0')"
