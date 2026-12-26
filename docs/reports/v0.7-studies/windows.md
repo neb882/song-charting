@@ -5,7 +5,7 @@ page, [G] my guess. No worktree was changed. "New" = Fretformer 3.
 
 ## Findings
 
-1. **Not the headline, and not in v0.7 as an install.** The friend's WSL install works. What he would gain is small (below), and the cost is
+1. **Not the headline, and not in v0.7 as an install.** The friend's WSL install is taken to work (not on record: the plan, section 1). What he would gain is small (below), and the cost is
    an install, a process layer and a support duty for a second system, about the size of putting New in. Its real use is new users.
 2. **The plan's route has a new problem: Anaconda's terms.** The Dec 23 study called them "a grey area". The page defines the word: Embed means
    making their content "a built-in component or continually updating dependency of a larger software application", and embedding it in a product

@@ -204,7 +204,7 @@ About 1,300 lines more. Later, after the drummer's verdict.
 | real players | crash and ride, uneven drums, which no number of ours showed | the point of it all |
 
 **Waiting** [M, GitHub's run times since Dec 23]: 79 full runs, median 23 minutes, longest 46; 17 short ones, about 1 minute. The suite is the longest job (20 to 26 minutes),
-the hooks 17 to 20. Main is no longer run twice. **Start of a session** [M]: PROGRESS.json 102 KB (deferred 41, milestones 35), PIPELINE.md 21, CLAUDE.md 5.
+the hooks 17 to 20. Main is no longer run twice. **Start of a session** [M]: PROGRESS.json 102 KB (deferred 41, milestones 35), PIPELINE.md 21, the project's rules 5.
 
 **Five changes, for the start of v0.7**
 
