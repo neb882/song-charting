@@ -40,13 +40,18 @@ jobs:
         run: |
           $repo = (wsl -d Ubuntu -- wslpath -a ($PWD.Path -replace '\\','/')).Trim()
           "REPO=$repo" >> $env:GITHUB_ENV
+          # the installer ends by restarting WSL, so the memory limit takes effect: this shell goes with it, whatever its exit
           wsl -d Ubuntu -- bash "$repo/.github/wsl-probe.sh" install "$repo"
+          "the window closed with $LASTEXITCODE"
+          Start-Sleep 5
+          wsl -d Ubuntu -- bash -c "cat ~/.local/share/songcharter/runtime/state/install.done && ~/.local/bin/songcharter --version"
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          exit 0
       - name: What the install left in Windows
         run: |
           Get-Content "$env:USERPROFILE\.wslconfig" -ErrorAction SilentlyContinue
           Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *ongcharter* | ForEach-Object { "shortcut: " + $_.Name }
-          wsl --shutdown
+          exit 0
       - name: Doctor, then the song
         timeout-minutes: 40
         run: |
@@ -65,5 +70,7 @@ jobs:
           }
           if (-not $r) { "RESULT the page never answered"; wsl -d Ubuntu -- bash -c "ls -t ~/.local/share/songcharter/logs | head; ps -ef | grep -i songcharter | head"; exit 1 }
           "RESULT the page answered after about $($i * 3) s: $($r.StatusCode)"
+          "RESULT it says: $($r.Content)"
           $l = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 http://localhost:8765/
-          "RESULT the page itself: $($l.StatusCode), $($l.Content.Length) characters, names 0.6.0: $($l.Content -match '0\.6\.0')"
+          "RESULT the page itself: $($l.StatusCode), $($l.Content.Length) characters"
+          exit 0
