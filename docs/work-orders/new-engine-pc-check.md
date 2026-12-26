@@ -1,4 +1,7 @@
-# Songcharter 0.6.0 on your PC, before it is released
+# Songcharter 0.6.0 on your PC
+
+*0.6.0 was released on 2026-12-25, before this was done. The files of `songcharter-0.6.0-try` with build 108ff83fbd are the
+released ones, so these steps still hold.*
 
 0.6.0 charts the guitar and bass with a new engine. In our tests it came closer to charts made by people. Whether its
 charts are better to play is what you are asked to find out, before anybody else gets it.
